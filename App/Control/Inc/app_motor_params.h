@@ -35,6 +35,28 @@ typedef struct {
 } app_motor_encoder_t;
 
 /**
+ * @brief 保护模型参数（热降额 / 堵转 / 再生；追加字段，前缀迁移）
+ *
+ * 这些参数属于"驱动保护模型"，与电机本体参数一起存放，便于 `param save` 持久化。
+ * 热模型只用比例关系（i_rated 与 i_peak_10s），峰值/RMS 口径差异只会更保守。
+ */
+typedef struct {
+    float thermal_t_lower_c;      /**< 热降额起点 [℃] */
+    float thermal_t_upper_c;      /**< 热降额终点 [℃]（此后保持 i_rated） */
+    float thermal_t_trip_c;       /**< 热 TRIP 阈值 [℃]（0 = 关闭） */
+    float thermal_tau_s;          /**< 一阶热模型时间常数 [s] */
+    float stall_vel_rad_s;        /**< 堵转判据：命令速度下限 [rad/s]（轴端） */
+    float stall_vel_floor_rad_s;  /**< 堵转判据：反馈速度上限 [rad/s]（轴端） */
+    float stall_iq_ratio;         /**< 堵转判据：iq / i_limit 下限 [0,1] */
+    uint16_t stall_ms;            /**< 堵转判据：持续时间 [ms] */
+    uint16_t reserved;            /**< 对齐保留 */
+    float regen_i_max_a;          /**< 再生母线电流上限 [A]（0 = 关闭） */
+    float regen_vbus_start_v;     /**< 再生限幅起点 [V] */
+    float regen_vbus_stop_v;      /**< 再生限幅终点 [V]（转矩→0） */
+    float regen_omega_min_rad_s;  /**< 再生功率换算的最小 |ω| [rad/s] */
+} app_protection_params_t;
+
+/**
  * @brief 电机机械/电磁参数（工厂默认）
  */
 typedef struct {
@@ -55,6 +77,7 @@ typedef struct {
     float reducer_ratio;         /**< 减速比（出轴/转子）；多圈游标、转矩/速度换算统一使用 */
     app_motor_encoder_t encoder; /**< 编码器齿系与电角度标定 */
     float load_inertia_kgm2;     /**< 轴端负载/减速器附加惯量 [kg·m²]（cal inertia 写入，≥0） */
+    app_protection_params_t protection; /**< 热/堵转/再生保护模型（追加字段） */
 } app_motor_params_t;
 
 /** @brief 增加 load_inertia 前的旧 MPRM 负载长度（前缀迁移用） */

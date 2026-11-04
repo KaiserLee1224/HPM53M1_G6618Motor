@@ -9,7 +9,11 @@
 #include "algo_mit.h"
 #include "algo_motion.h"
 #include "algo_ramp.h"
+#include "algo_regen.h"
+#include "algo_stall.h"
+#include "app_analog_signal.h"
 #include "app_cogging.h"
+#include "app_fault.h"
 #include "app_encoder.h"
 #include "app_foc_current.h"
 #include "app_foc.h"
@@ -113,6 +117,17 @@ static float s_input_pos, s_input_vel_ff, s_input_torque_ff; /**< 位置模式�
 static float s_pos_gain, s_pos_filter_bw;     /**< 位置环增益（init/gains 消费；0=禁用/直通） */
 static algo_motion_pos_filter_t s_pos_filter; /**< 输入二阶滤波（15kHz CH0 拍） */
 static float s_vel_cmd_rad_s;                 /**< 位置环输出（同拍 position→velocity 交接） */
+static algo_stall_state_t s_stall_state;      /**< STALL 判据状态（15 kHz 推进） */
+
+/**
+ * @brief STALL HOLD 是否生效（锁存 + policy=HOLD）
+ * @note actions_enable=false 时 policy 退为 WARN，只记录不冻结。
+ */
+APP_ATTR_RAMFUNC
+static bool motion_hold_latched(void) {
+    return ((app_fault_get_latched() & APP_FAULT_STALL) != 0U)
+           && (app_fault_get_policy(APP_FAULT_STALL) == APP_FLT_ACT_HOLD);
+}
 static float s_active_direction, s_active_kt, s_active_reducer;
 static float s_calibrated_direction;
 static uint32_t s_hold_samples;               /**< 当前连续坏拍数（active质量类保持窗口） */
@@ -245,6 +260,10 @@ static void motion_clear_output(app_motion_reason_t reason) {
     s_motion.accel_cmd_rad_s2 = 0;
     s_hold_samples = 0;
     s_velocity_gap = false;
+    s_stall_state = (algo_stall_state_t){0};
+    s_motion.hold_active = false;
+    s_motion.regen_limited = false;
+    s_motion.regen_p_allow_w = 0.0f;
     /* 输出已撤销：下次位置命令从测量速度重新起算，避免沿用上一次轨迹的规划速度
      * （运动中 stop 时旧速度非零，直接用于重规划会产生一次反向冲击）。 */
     s_traj_primed = false;
@@ -587,6 +606,11 @@ static int motion_command_ex(float target, float vel_ff, float torque_ff, app_mo
      * 放进 IRQ 锁内会拉长关中断时间。 */
     const app_software_params_t* sw = app_software_params_current();
 
+    /* STALL HOLD：冻结输出期间拒绝新的运动命令（策略层仍可清除） */
+    if (motion_hold_latched()) {
+        return APP_MOTION_CMD_HOLD;
+    }
+
     uint32_t st = intf_sys_irq_save();
     bool was_active = s_motion.active;
     app_motion_mode_t old_mode = s_motion.mode;
@@ -788,6 +812,9 @@ int app_motion_mit(float position_rad, float vel_rad_s, float kp_nm_per_rad,
                    float kd_nm_per_rad_s, float torque_ff_nm) {
     const app_software_params_t* sw = app_software_params_current();
 
+    if (motion_hold_latched()) {
+        return APP_MOTION_CMD_HOLD;
+    }
     if (sw->mit.enable == 0U) {
         return APP_MOTION_CMD_MIT_DISABLED;
     }
@@ -1243,12 +1270,40 @@ void app_motion_step(void) {
     float torque;
     float inertia_ff_raw_nm = 0.0f;
     bool speed_limited = false;
+    bool hold = motion_hold_latched();
+    float speed_target = 0.0f;
 
     if (!s_target_ramp_primed) {
         /* 首次进入或切换模式：速度从当前反馈起算，力矩从 0 起算。 */
         s_target_effective =
             (s_motion.mode == APP_MOTION_MODE_SPEED) ? s_motion.speed_rad_s : 0.0f;
         s_target_ramp_primed = true;
+    }
+
+    /* STALL 判据：POSITION/SPEED/MIT；TORQUE 模式不判。
+     * 三条件：命令在动 + 轴基本不动 + 电流顶到限幅，持续 stall_ms。 */
+    {
+        const app_motor_params_t* motor = s_motion_motor_params;
+        algo_stall_cfg_t stall_cfg = {
+            .vel_rad_s = motor->protection.stall_vel_rad_s,
+            .vel_floor_rad_s = motor->protection.stall_vel_floor_rad_s,
+            .iq_ratio = motor->protection.stall_iq_ratio,
+            .time_s = (float)motor->protection.stall_ms * 0.001f,
+        };
+        float vel_cmd = 0.0f;
+
+        if (s_motion.mode == APP_MOTION_MODE_POSITION) {
+            vel_cmd = s_vel_cmd_rad_s;
+        } else if (s_motion.mode == APP_MOTION_MODE_SPEED) {
+            vel_cmd = s_target_effective;
+        } else if (s_motion.mode == APP_MOTION_MODE_MIT) {
+            vel_cmd = s_mit_cmd.v_des_rad_s;
+        }
+        if (algo_stall_step(&s_stall_state, &stall_cfg, s_motion.active,
+                            s_motion.mode != APP_MOTION_MODE_TORQUE, vel_cmd,
+                            s_motion.speed_rad_s, s_motion.iq_a, motion_iq_limit, ramp_dt)) {
+            app_fault_raise(APP_FAULT_STALL);
+        }
     }
 
     if (s_motion.mode == APP_MOTION_MODE_MIT) {
@@ -1304,8 +1359,10 @@ void app_motion_step(void) {
         } else {
             float previous_target = s_target_effective;
 
-            s_target_effective = algo_motion_ramp(
-                s_target_effective, s_target, s_velocity_ramp_rate, ramp_dt);
+            if (!hold) {
+                s_target_effective = algo_motion_ramp(
+                    s_target_effective, s_target, s_velocity_ramp_rate, ramp_dt);
+            }
             target = s_target_effective;
             /* 速度斜坡率为 0 表示命令直通，不是受控加速度；此时不得用
              * (target-current)/dt 生成巨大的惯量脉冲。 */
@@ -1323,9 +1380,18 @@ void app_motion_step(void) {
         if (s_motion.mode == APP_MOTION_MODE_POSITION)
             torque += s_input_torque_ff;
     } else {
-        s_target_effective = algo_motion_ramp(
-            s_target_effective, s_target, s_torque_ramp_rate, ramp_dt);
+        if (!hold) {
+            s_target_effective = algo_motion_ramp(
+                s_target_effective, s_target, s_torque_ramp_rate, ramp_dt);
+        }
         torque = s_target_effective;
+    }
+    if (s_motion.mode == APP_MOTION_MODE_POSITION) {
+        speed_target = s_vel_cmd_rad_s;
+    } else if (s_motion.mode == APP_MOTION_MODE_SPEED) {
+        speed_target = s_target_effective;
+    } else if (s_motion.mode == APP_MOTION_MODE_MIT) {
+        speed_target = s_mit_cmd.v_des_rad_s;
     }
 
     /* 惯量前馈语义：
@@ -1355,8 +1421,30 @@ void app_motion_step(void) {
     }
     s_motion.speed_limited = speed_limited;
     app_cogging_set_speed_limited(speed_limited);
+    /* 再生限幅：仅制动方向；母线电压快通道；限幅时冻结速度积分 */
+    {
+        const app_motor_params_t* motor = s_motion_motor_params;
+        algo_regen_cfg_t regen_cfg = {
+            .i_max_a = motor->protection.regen_i_max_a,
+            .vbus_start_v = motor->protection.regen_vbus_start_v,
+            .vbus_stop_v = motor->protection.regen_vbus_stop_v,
+            .omega_min_rad_s = motor->protection.regen_omega_min_rad_s,
+        };
+        algo_regen_result_t regen;
+        float vbus = app_analog_signal_vbus_fast();
+
+        algo_regen_limit(&regen_cfg, torque, s_motion.speed_rad_s, vbus, &regen);
+        if (regen.limited) {
+            torque = regen.torque_nm;
+            s_velocity_pi.saturated = true;
+        }
+        s_motion.regen_limited = regen.limited;
+        s_motion.regen_p_allow_w = regen.p_allow_w;
+    }
     s_motion.torque_nm = torque;
     s_motion.iq_a = torque / (reducer * kt);
+    s_motion.speed_target_rad_s = speed_target;
+    s_motion.hold_active = hold;
     app_foc_current_request_t request = {0, s_motion.iq_a, ++s_request_sequence, s_epoch, true};
     if (app_foc_submit_current(&request) != 0)
         motion_clear_output(APP_MOTION_REASON_SUBMIT);
@@ -1367,6 +1455,9 @@ void app_motion_position_step(void) {
      * 反馈（shaft_rad 单圈绝对角）取自上一拍 app_motion_step 的反馈快照；
      * 单 tick 内 position→velocity 串行，零 SPI。 */
     if (!s_motion.active || s_motion.mode != APP_MOTION_MODE_POSITION || !s_motion.feedback_valid)
+        return;
+    /* HOLD：冻结位置设定点，位置环继续工作（保留主动阻尼与重力保持） */
+    if (motion_hold_latched())
         return;
 
     float pos_setpoint;

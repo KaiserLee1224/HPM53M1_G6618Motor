@@ -190,10 +190,11 @@ OC_FAST_U / OC_FAST_V / OC_FAST_W
 OC_SLOW_U / OC_SLOW_V / OC_SLOW_W
 VBUS_OV / VBUS_UV
 ADC_TMO / ENC_ERR / OC_TRIP
+COMM_TIMEOUT / STALL / THERMAL
 ```
 
-> 已知缺口：`COMM_TIMEOUT` 目前只在状态/文本位图里出现，**不在** `fault policy/inject`
-> 的名称表中；要注入通信超时需先补名称表。
+动作级别：`warn | derate | hold | stop | trip`。`hold` 只对 STALL 有意义：冻结当前指令并
+拒绝新运动命令，**不卸力**。
 
 ### 4.6 `profiler dump`
 
@@ -351,6 +352,7 @@ position: sp vel_cmd err
 travel: pos sp valid rebase
 diag: now cur tgt vff gain
 mit: kp kd err tq sat gsat eclamp
+protect: hold regen p_allow t_mod i_lim speed_tgt
 reject: sample duplicate vernier timing margin
 ```
 
@@ -460,6 +462,10 @@ param save
 - `param reset`：FOC OFF；只改 RAM，**不写 flash**。`reset motor` 会清编码器标定标志。
 - `storage`（`software.storage`，编译期）：`keep` 用 flash；`reset` 忽略 flash、SPRM/MPRM 回 YAML 并写回、清 FCUR；`override` 本次启动用 YAML 但不写回。
 - 单改某一项（例如 MIT 增益）建议 `param set` + `param save`，不要整体 `reset software`。
+- 保护模型参数在 `motor.protection.*`（热降额 / 堵转 / 再生，MPRM 持久化）：
+  `thermal_t_lower_c`、`thermal_t_upper_c`、`thermal_t_trip_c`、`thermal_tau_s`、
+  `stall_vel_rad_s`、`stall_vel_floor_rad_s`、`stall_iq_ratio`、`stall_ms`、
+  `regen_i_max_a`、`regen_vbus_start_v`、`regen_vbus_stop_v`、`regen_omega_min_rad_s`。
 
 ---
 
@@ -526,7 +532,8 @@ foc on
 5. **`motion off` 与 `foc off` 都会走到 OFF + 关 +12V**；`motion off` 额外先撤销运动输出，
    `foc off` 直接对 FOC 发起软停。高速时两者都可能需要数秒。
 6. **`motor iq/id` 需要 DIRECT 电流源**；跑过 motion 后先 `motion off`，必要时 `foc off` + `motion direct`。
-7. **`COMM_TIMEOUT` 不在 `fault policy/inject` 名称表**；通信看门狗只能由实际超时触发。
+7. **`COMM_TIMEOUT` / `STALL` / `THERMAL` 已加入 `fault policy/inject` 名称表**；
+   `STALL` 的默认动作是 `hold`，`THERMAL` 是 `trip`。
 8. **`storage: keep` 时 flash 覆盖 YAML**；改参数后必须 `param save`，否则重启回旧值。
 9. **MIT 默认开启**，但需要已标定、FOC READY/RUN、位置误差 ≤90°。
 10. **`adc diag` 需连续两次、间隔 <8.9 s**（32 位 cycle 回绕）。

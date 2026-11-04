@@ -76,9 +76,11 @@ int app_can_dm_plan(const app_can_dm_frame_t* frame, uint8_t active_mode, bool a
  * @param latched app_fault_get_latched() 位图
  * @param feedback_valid 反馈（位置/速度）是否可信
  * @param enabled FOC 是否 READY/RUN
+ * @param stall_hold STALL 锁存且动作为 HOLD（仅此时映射 F；warn-only 不改 ERR）
  * @return DM ERR 码（0/1/8/9/A/D/F）
  */
-uint8_t app_can_dm_err_from_fault(uint32_t latched, bool feedback_valid, bool enabled);
+uint8_t app_can_dm_err_from_fault(uint32_t latched, bool feedback_valid, bool enabled,
+                                  bool stall_hold);
 
 #ifdef __cplusplus
 }

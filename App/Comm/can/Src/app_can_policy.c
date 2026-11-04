@@ -74,10 +74,13 @@ int app_can_dm_plan(const app_can_dm_frame_t* frame, uint8_t active_mode, bool a
     return 0;
 }
 
-uint8_t app_can_dm_err_from_fault(uint32_t latched, bool feedback_valid, bool enabled) {
+uint8_t app_can_dm_err_from_fault(uint32_t latched, bool feedback_valid, bool enabled,
+                                  bool stall_hold) {
     const uint32_t oc_mask = APP_FAULT_OC_FAST_U | APP_FAULT_OC_FAST_V | APP_FAULT_OC_FAST_W
                              | APP_FAULT_OC_SLOW_U | APP_FAULT_OC_SLOW_V | APP_FAULT_OC_SLOW_W
                              | APP_FAULT_OC_TRIP;
+    /* STALL 在 warn-only 时只是诊断计数，不得把 DM 反馈 ERR 抬成 F */
+    const uint32_t effective = latched & ~(uint32_t)APP_FAULT_STALL;
 
     if ((latched & oc_mask) != 0U) {
         return 0xAU;
@@ -91,7 +94,10 @@ uint8_t app_can_dm_err_from_fault(uint32_t latched, bool feedback_valid, bool en
     if ((latched & APP_FAULT_COMM_TIMEOUT) != 0U) {
         return 0xDU;
     }
-    if (!feedback_valid || (latched != 0U)) {
+    if (stall_hold) {
+        return 0xFU; /* STALL HOLD：DM 无专用码，归入 F */
+    }
+    if (!feedback_valid || (effective != 0U)) {
         return 0xFU;
     }
     return enabled ? 0x1U : 0x0U;

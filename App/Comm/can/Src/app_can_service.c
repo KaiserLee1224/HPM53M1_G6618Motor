@@ -150,7 +150,9 @@ static void can_send_feedback(void) {
         }
     }
 
-    uint8_t err = app_can_dm_err_from_fault(app_fault_get_latched(), valid, enabled);
+    bool stall_hold = ((app_fault_get_latched() & APP_FAULT_STALL) != 0U)
+                      && (app_fault_get_policy(APP_FAULT_STALL) == APP_FLT_ACT_HOLD);
+    uint8_t err = app_can_dm_err_from_fault(app_fault_get_latched(), valid, enabled, stall_hold);
 
     if (app_can_dm_encode_feedback(data, s_node_id, err, pos_rad, vel_rad_s, torque_nm,
                                    can_temp_u8(ADC_CH_NTC0), can_temp_u8(ADC_CH_NTC1),
@@ -182,8 +184,9 @@ static void can_exec_action(app_can_dm_action_t action, const app_can_dm_frame_t
         }
         break;
     case APP_CAN_DM_ACT_CLEAR:
-        if (app_foc_get_state() != APP_FOC_STATE_OFF) {
-            rc = -1; /* 清故障只允许在 OFF；FAULT 态需先失能 */
+        if ((app_foc_get_state() != APP_FOC_STATE_OFF)
+            && (app_fault_get_blocking_latched() != 0U)) {
+            rc = -1; /* STOP/TRIP 锁存仍需先失能；WARN/HOLD（如 STALL）允许使能态清除 */
         } else {
             rc = app_fault_clear();
         }

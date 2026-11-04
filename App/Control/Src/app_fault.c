@@ -28,7 +28,7 @@ volatile uint32_t g_fault_state __attribute__((section(".noncacheable.bss")));
 volatile uint32_t g_fault_codes __attribute__((section(".noncacheable.bss")));
 volatile uint32_t g_fault_latched __attribute__((section(".noncacheable.bss")));
 
-#define APP_FAULT_EVENT_COUNT (12U) /* bit0..11 事件计数 */
+#define APP_FAULT_EVENT_COUNT (14U) /* bit0..13 事件计数 */
 #define APP_FAULT_OC_COUNT    (3U)
 
 /**
@@ -99,6 +99,8 @@ static const app_fault_action_t s_policy_design[APP_FAULT_CODE_COUNT] = {
     APP_FLT_ACT_WARN,   /* 9  ENC_READ   —— 事件型，先观察 */
     APP_FLT_ACT_TRIP,   /* 10 OC_TRIP    —— 电流环自身快跳（硬编码动作） */
     APP_FLT_ACT_STOP,   /* 11 COMM_TIMEOUT —— 主机失联：受控停机（不硬断桥） */
+    APP_FLT_ACT_HOLD,   /* 12 STALL      —— 堵转：冻结指令，绝不卸力 */
+    APP_FLT_ACT_TRIP,   /* 13 THERMAL    —— 热模型越限：硬件安全底线 */
 };
 static app_fault_action_t s_policy[APP_FAULT_CODE_COUNT];
 static uint32_t s_action_mask; /**< 生效表中 policy ∈ {STOP,TRIP} 的码位 */
@@ -662,8 +664,10 @@ int app_fault_clear(void) {
 APP_ATTR_RAMFUNC /* FOC ISR 门控 */
 app_fault_state_t app_fault_get_state(void) { return s_fault_ctx.state; }
 
+APP_ATTR_RAMFUNC /* motion ISR 读取（STALL HOLD 判定） */
 uint32_t app_fault_get_codes(void) { return fault_effective_active(); }
 
+APP_ATTR_RAMFUNC
 uint32_t app_fault_get_latched(void) { return fault_effective_latched(); }
 
 uint32_t app_fault_get_injected(void) { return s_injected; }

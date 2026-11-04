@@ -35,9 +35,11 @@ extern "C" {
 #define APP_FAULT_ENC_READ    (1UL << 9)  /* 健康：编码器错误计数增量 */
 #define APP_FAULT_OC_TRIP     (1UL << 10) /* 快跳：电流环内置 i_trip_a 连续超限 */
 #define APP_FAULT_COMM_TIMEOUT (1UL << 11) /* CAN 通信看门狗超时（首帧后 arm） */
+#define APP_FAULT_STALL        (1UL << 12) /* 堵转/失速（POLICY=HOLD；不卸力） */
+#define APP_FAULT_THERMAL      (1UL << 13) /* 热模型越限（POLICY=TRIP；硬件安全底线） */
 
-/* 故障码位数（bit0..10）：policy 表与"带动作码掩码"的规模 */
-#define APP_FAULT_CODE_COUNT  (12U)
+/* 故障码位数（bit0..13）：policy 表与"带动作码掩码"的规模 */
+#define APP_FAULT_CODE_COUNT  (14U)
 
 /* DERATE 生效时的 iq 限幅倍率（待接入 YAML；见计划 Task 7） */
 #define APP_FAULT_DERATE_SCALE_DEFAULT (0.5f)
@@ -177,8 +179,9 @@ bool app_fault_get_snapshot(app_fault_snapshot_t* out);
 typedef enum {
     APP_FLT_ACT_WARN = 0,   /**< 只计数/告警（= v1 全部行为） */
     APP_FLT_ACT_DERATE = 1, /**< 压低 iq 上限（`app_fault_get_limit_scale`）；条件恢复自动解除 */
-    APP_FLT_ACT_STOP = 2,   /**< 受控停机（发起 + deadline，由慢保护推进） */
-    APP_FLT_ACT_TRIP = 3,   /**< 立即关桥（force_low + 关 +12V + 锁存抑制） */
+    APP_FLT_ACT_HOLD = 2,   /**< 冻结当前指令并拒绝新运动命令；保持使能，不卸力 */
+    APP_FLT_ACT_STOP = 3,   /**< 受控停机（发起 + deadline，由慢保护推进） */
+    APP_FLT_ACT_TRIP = 4,   /**< 立即关桥（force_low + 关 +12V + 锁存抑制） */
 } app_fault_action_t;
 
 /**

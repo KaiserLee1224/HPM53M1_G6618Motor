@@ -90,6 +90,11 @@ typedef struct {
     float traj_cur_rad;     /**< 轨迹 current [rad] */
     float traj_tgt_rad;     /**< 轨迹 target [rad] */
     float pos_gain_used;    /**< 本拍位置环 P 增益 [1/s] */
+    /* —— 保护（STALL / 再生）追加字段，2026-11-04 —— */
+    float speed_target_rad_s; /**< 本拍生效速度目标 [rad/s]（内部物理坐标） */
+    bool hold_active;         /**< STALL HOLD 生效中（冻结指令、拒绝新命令） */
+    bool regen_limited;       /**< 本拍再生限幅生效 */
+    float regen_p_allow_w;    /**< 本拍允许的再生功率 [W]（0 = 未限幅/关闭） */
 } app_motion_snapshot_t;
 /** @brief 初始化/恢复参数；采样计时回调停止期间调用，不使能 */
 void app_motion_init(void);
@@ -227,6 +232,7 @@ typedef enum {
     APP_MOTION_CMD_OWNER_DENIED = -9,   /**< 生产者授权被拒（校准/vtest占用） */
     APP_MOTION_CMD_MIT_DISABLED = -10,  /**< MIT 未启用（software.control.mit.enable=0） */
     APP_MOTION_CMD_TRAJ_DISABLED = -11, /**< 多圈位置需要梯形轨迹（velocity/accel limit = 0） */
+    APP_MOTION_CMD_HOLD = -12,          /**< STALL HOLD 锁存：拒绝新的运动命令 */
 } app_motion_cmd_status_t;
 /** @brief 观测一致副本 */
 void app_motion_get_snapshot(app_motion_snapshot_t* out);

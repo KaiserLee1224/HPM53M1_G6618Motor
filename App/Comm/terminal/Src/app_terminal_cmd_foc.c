@@ -23,6 +23,8 @@
 #include "app_analog_signal.h"
 #include "app_fault.h"
 #include "app_foc.h"
+#include "app_foc_current.h"
+#include "app_thermal.h"
 #include "app_friction_identify.h"
 #include "app_motion.h"
 #include "app_motor_params.h"
@@ -657,7 +659,9 @@ static int cmd_motion(int argc, char** argv) {
             "position: sp=%.2fdeg vel_cmd=%.2frpm err=%.3fdeg\r\n"
             "travel: pos=%.2fdeg sp=%.2fdeg valid=%u rebase=%lu\r\n"
             "diag: now=%.2fdeg cur=%.2fdeg tgt=%.2fdeg vff=%.2frpm gain=%.1f\r\n"
-            "mit: kp=%.3f kd=%.4f err=%.2fdeg tq=%.4fNm sat=%u gsat=%u eclamp=%u\r\n",
+            "mit: kp=%.3f kd=%.4f err=%.2fdeg tq=%.4fNm sat=%u gsat=%u eclamp=%u\r\n"
+            "protect: hold=%u regen=%u p_allow=%.1fW t_mod=%.1fC i_lim=%.2fA "
+            "speed_tgt=%.2frpm\r\n",
             (unsigned)state.mode, state.calibrated, state.zero_valid, state.feedback_valid,
             (unsigned)state.angle_valid, state.active, state.calibrating,
             (unsigned long)state.calibration_samples, (unsigned)state.reason,
@@ -682,7 +686,10 @@ static int cmd_motion(int argc, char** argv) {
             (double)state.mit_kp_eff_nm_per_rad, (double)state.mit_kd_eff_nm_per_rad_s,
             (double)(mit_err_user * APP_TERMINAL_FOC_DEG_PER_RAD), (double)mit_torque_user,
             (unsigned)state.mit_saturated, (unsigned)state.mit_gain_limited,
-            (unsigned)state.mit_err_clamped);
+            (unsigned)state.mit_err_clamped, (unsigned)state.hold_active,
+            (unsigned)state.regen_limited, (double)state.regen_p_allow_w,
+            (double)app_thermal_get_temp_c(), (double)app_foc_current_get_i_limit(),
+            (double)(state.speed_target_rad_s * out_dir * 60.0f / 6.28318530718f));
         return 0;
     }
     if (strcmp(sub, "help") == 0) {

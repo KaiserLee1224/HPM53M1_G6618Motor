@@ -1113,3 +1113,39 @@ make build BOARD=<board_name> CMAKE_BUILD_TYPE=Release HPM_BUILD_TYPE=flash_xip
 - **台架**：USB-CAN 按 1 kHz 发四类帧，反馈随每帧返回；跨模式切换先释放再接受；
   TRIP 后按上述顺序恢复。拔线验证 `COMM_TIMEOUT` 需 `fault protect on` 或
   YAML `fault.actions_enable=true`（出厂仍为只告警）。
+
+### 过载热降额 / STALL HOLD / 再生限幅（2026-11-04）
+
+- **优先级**：`TRIP（OC_FAST/i_trip/OV 40V） > STOP（OV/UV/通信） > HOLD（STALL） >
+  热降额 > boost I²t > 基础限值`。热降额与再生限幅都不产生 STOP/TRIP 动作。
+- **STALL 判据**（`app_motion_step`，15 kHz；TORQUE 模式不判）：
+  `|vel_cmd| ≥ stall_vel_rad_s` **且** `|vel_fb| ≤ stall_vel_floor_rad_s` **且**
+  `|iq| ≥ stall_iq_ratio × i_limit`，持续 `stall_ms`。
+  三条缺一不可——**重载但仍在转不触发**，这是与"转矩饱和"区分的关键。
+- **HOLD 动作**（新动作级 `APP_FLT_ACT_HOLD=2`，位于 DERATE 与 STOP 之间）：
+  - `actions_enable=false`：policy 退 WARN，只锁存计数，输出与命令不受影响；
+  - `actions_enable=true`：冻结指令（POSITION 跳过 `position_step`；SPEED/TORQUE 跳过
+    ramp；MIT 保持 `s_mit_cmd`），新运动命令返回 `APP_MOTION_CMD_HOLD(-12)`；
+  - **绝不卸力**；`foc off` 始终可用。
+- **清除**：`0x17N` 在使能态允许清除 WARN/HOLD 锁存（`blocking_latched()==0`）；
+  STOP/TRIP 仍要求先 OFF。清除后解除命令拒绝：位置模式按冻结前的目标继续，
+  速度/MIT 保持原指令，新命令可随时覆盖。
+- **CAN ERR**：STALL 仅在 HOLD 生效时映射 `F`；warn-only 时从 ERR 位图中剔除 STALL，
+  不把正常重载刷成 F。
+- **热模型**（`algo_thermal`，1 kHz `app_thermal_step`）：
+  `dT/dt = [(I/i_rated)²×105K − (T−25)] / τ`，τ 默认 115 s（由 7 A 连续 / 24.3 A 10 s /
+  48.6 A 2 s 拟合）。100→130 ℃ 线性降额 24.3 A→7 A，≥130 ℃ 保持 7 A；
+  ≥`thermal_t_trip_c`（默认 150 ℃）→ `APP_FAULT_THERMAL` TRIP。
+  热限值在 `app_foc_current_get_i_limit()` 与 boost/DERATE 取 min，FOC 与 motion 共用。
+- **再生限幅**（`algo_regen`，`app_motion_step` 提交前）：
+  `headroom=(vbus_stop−vbus)/(vbus_stop−vbus_start)`，
+  `T_brake = vbus×regen_i_max_a×headroom / max(|ω|,ω_min)`，仅制动方向；
+  限幅时置 `s_velocity_pi.saturated`。默认 4 A / 30 V / 35 V / 1 rad/s。
+- **参数**：全部在 `config/motor.yaml` 的 `protection:` 段，存 MPRM（88→136 B，
+  148 B 余量），前缀迁移；`param save` 持久化。`i_rated_a` / `i_peak_10s_a` 复用现字段。
+- **观测**：`motion show` 新增 `protect: hold= regen= p_allow= t_mod= i_lim= speed_tgt=`；
+  `fault policy show` 含 STALL/THERMAL，`fault policy STALL hold` 可运行期改。
+- **测试**：`scripts/tests/protection`（57 checks：热模型时间常数/降额曲线/再生限幅/
+  堵转判据）；control 新增 HOLD 命令拒绝与热限值取 min；CAN ERR 新增 STALL 映射。
+- **待台架**：热模型 τ / i_rated 口径（12 A/60 s 温升）、STALL 夹轴 300 ms、
+  重载不误报、`speed 30→0` 再生 A/B（vbus 峰值 <36 V）。

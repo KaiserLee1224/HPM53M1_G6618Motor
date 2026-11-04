@@ -94,13 +94,19 @@ void test_can_dm_policy(void) {
 }
 
 void test_can_dm_err_map(void) {
-    CHECK(app_can_dm_err_from_fault(APP_FAULT_OC_FAST_U | APP_FAULT_VBUS_OV, true, true) == 0xAU);
-    CHECK(app_can_dm_err_from_fault(APP_FAULT_OC_SLOW_W | APP_FAULT_VBUS_UV, true, true) == 0xAU);
-    CHECK(app_can_dm_err_from_fault(APP_FAULT_VBUS_OV | APP_FAULT_COMM_TIMEOUT, true, true) == 0x8U);
-    CHECK(app_can_dm_err_from_fault(APP_FAULT_VBUS_UV, true, true) == 0x9U);
-    CHECK(app_can_dm_err_from_fault(APP_FAULT_COMM_TIMEOUT, true, true) == 0xDU);
-    CHECK(app_can_dm_err_from_fault(APP_FAULT_ENC_READ, true, true) == 0xFU);
-    CHECK(app_can_dm_err_from_fault(0U, false, true) == 0xFU);
-    CHECK(app_can_dm_err_from_fault(0U, true, true) == 0x1U);
-    CHECK(app_can_dm_err_from_fault(0U, true, false) == 0x0U);
+    CHECK(app_can_dm_err_from_fault(APP_FAULT_OC_FAST_U | APP_FAULT_VBUS_OV, true, true, false) == 0xAU);
+    CHECK(app_can_dm_err_from_fault(APP_FAULT_OC_SLOW_W | APP_FAULT_VBUS_UV, true, true, false) == 0xAU);
+    CHECK(app_can_dm_err_from_fault(APP_FAULT_VBUS_OV | APP_FAULT_COMM_TIMEOUT, true, true, false) == 0x8U);
+    CHECK(app_can_dm_err_from_fault(APP_FAULT_VBUS_UV, true, true, false) == 0x9U);
+    CHECK(app_can_dm_err_from_fault(APP_FAULT_COMM_TIMEOUT, true, true, false) == 0xDU);
+    CHECK(app_can_dm_err_from_fault(APP_FAULT_ENC_READ, true, true, false) == 0xFU);
+    CHECK(app_can_dm_err_from_fault(0U, false, true, false) == 0xFU);
+    CHECK(app_can_dm_err_from_fault(0U, true, true, false) == 0x1U);
+    CHECK(app_can_dm_err_from_fault(0U, true, false, false) == 0x0U);
+
+    /* STALL：仅 HOLD 映射 F；warn-only 不改 ERR，但仍保留其它故障优先级 */
+    CHECK(app_can_dm_err_from_fault(APP_FAULT_STALL, true, true, true) == 0xFU);
+    CHECK(app_can_dm_err_from_fault(APP_FAULT_STALL, true, true, false) == 0x1U);
+    CHECK(app_can_dm_err_from_fault(APP_FAULT_STALL | APP_FAULT_VBUS_UV, true, true, false) == 0x9U);
+    CHECK(app_can_dm_err_from_fault(APP_FAULT_STALL, true, false, false) == 0x0U);
 }

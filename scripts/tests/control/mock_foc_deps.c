@@ -52,6 +52,10 @@ float g_mock_vbus_fast = NAN;
 
 float app_analog_signal_vbus_fast(void) { return g_mock_vbus_fast; }
 
+/* 热模型替身：默认 0 = 关闭（不改变既有用例的电流上限） */
+float g_mock_thermal_limit_a;
+float app_thermal_get_limit_a(void) { return g_mock_thermal_limit_a; }
+
 void mock_vbus_fast_reset(void) { g_mock_vbus_fast = NAN; }
 
 /* ---- 编码器 ---- */
@@ -110,6 +114,15 @@ uint32_t g_mock_fault_raise_calls;
 uint32_t g_mock_fault_raise_last;
 
 uint32_t app_fault_get_blocking_latched(void) { return g_mock_fault_blocking; }
+
+/* STALL 锁存 / HOLD policy 替身（默认未锁存） */
+uint32_t g_mock_fault_latched;
+app_fault_action_t g_mock_fault_stall_policy = APP_FLT_ACT_HOLD;
+uint32_t app_fault_get_latched(void) { return g_mock_fault_latched; }
+app_fault_action_t app_fault_get_policy(uint32_t code) {
+    (void)code;
+    return g_mock_fault_stall_policy;
+}
 void app_fault_raise(uint32_t code) {
     g_mock_fault_raise_calls++;
     g_mock_fault_raise_last = code;

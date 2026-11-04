@@ -39,3 +39,17 @@ encoder:
   electrical_offset_rad: 0.0    # 电角度零点 [rad]（cal encoder 写入；V1 RAM，flash V2）
   direction: 1.0                # 编码器方向（合法值仅 +1.0 / −1.0；cal encoder 写入）
   electrical_offset_valid: false # 测试夹具：默认未确认标定
+
+protection:
+  thermal_t_lower_c: 100.0        # [℃]
+  thermal_t_upper_c: 130.0        # [℃]
+  thermal_t_trip_c: 150.0         # [℃]
+  thermal_tau_s: 115.0            # [s]
+  stall_vel_rad_s: 1.0            # [rad/s]
+  stall_vel_floor_rad_s: 0.1      # [rad/s]
+  stall_iq_ratio: 0.9             # [0,1]
+  stall_ms: 300                   # [ms]
+  regen_i_max_a: 4.0              # [A]
+  regen_vbus_start_v: 30.0        # [V]
+  regen_vbus_stop_v: 35.0         # [V]
+  regen_omega_min_rad_s: 1.0      # [rad/s]
