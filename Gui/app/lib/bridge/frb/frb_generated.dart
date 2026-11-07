@@ -906,6 +906,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  double dco_decode_box_autoadd_f_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
+  }
+
+  @protected
   double dco_decode_f_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as double;
@@ -939,6 +945,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<StatusDto> dco_decode_list_status_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_status_dto).toList();
+  }
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_f_32(raw);
   }
 
   @protected
@@ -1025,8 +1037,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StatusDto dco_decode_status_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 18)
+      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
     return StatusDto(
       faultFlags: dco_decode_u_32(arr[0]),
       motorRunning: dco_decode_bool(arr[1]),
@@ -1040,6 +1052,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ntcTemp: dco_decode_f_32(arr[9]),
       encRotorDeg: dco_decode_f_32(arr[10]),
       encOutputDeg: dco_decode_f_32(arr[11]),
+      ntc1Temp: dco_decode_opt_box_autoadd_f_32(arr[12]),
+      iD: dco_decode_opt_box_autoadd_f_32(arr[13]),
+      iQ: dco_decode_opt_box_autoadd_f_32(arr[14]),
+      speedRadS: dco_decode_opt_box_autoadd_f_32(arr[15]),
+      torqueNm: dco_decode_opt_box_autoadd_f_32(arr[16]),
+      posRad: dco_decode_opt_box_autoadd_f_32(arr[17]),
     );
   }
 
@@ -1102,6 +1120,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  double sse_decode_box_autoadd_f_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_f_32(deserializer));
+  }
+
+  @protected
   double sse_decode_f_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getFloat32();
@@ -1144,6 +1168,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ans_.add(sse_decode_status_dto(deserializer));
     }
     return ans_;
+  }
+
+  @protected
+  double? sse_decode_opt_box_autoadd_f_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_f_32(deserializer));
+    } else {
+      return null;
+    }
   }
 
   @protected
@@ -1233,6 +1268,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_ntcTemp = sse_decode_f_32(deserializer);
     var var_encRotorDeg = sse_decode_f_32(deserializer);
     var var_encOutputDeg = sse_decode_f_32(deserializer);
+    var var_ntc1Temp = sse_decode_opt_box_autoadd_f_32(deserializer);
+    var var_iD = sse_decode_opt_box_autoadd_f_32(deserializer);
+    var var_iQ = sse_decode_opt_box_autoadd_f_32(deserializer);
+    var var_speedRadS = sse_decode_opt_box_autoadd_f_32(deserializer);
+    var var_torqueNm = sse_decode_opt_box_autoadd_f_32(deserializer);
+    var var_posRad = sse_decode_opt_box_autoadd_f_32(deserializer);
     return StatusDto(
       faultFlags: var_faultFlags,
       motorRunning: var_motorRunning,
@@ -1246,6 +1287,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ntcTemp: var_ntcTemp,
       encRotorDeg: var_encRotorDeg,
       encOutputDeg: var_encOutputDeg,
+      ntc1Temp: var_ntc1Temp,
+      iD: var_iD,
+      iQ: var_iQ,
+      speedRadS: var_speedRadS,
+      torqueNm: var_torqueNm,
+      posRad: var_posRad,
     );
   }
 
@@ -1323,6 +1370,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_f_32(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_f_32(self, serializer);
+  }
+
+  @protected
   void sse_encode_f_32(double self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putFloat32(self);
@@ -1363,6 +1416,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_status_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_32(double? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_f_32(self, serializer);
     }
   }
 
@@ -1441,6 +1504,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_32(self.ntcTemp, serializer);
     sse_encode_f_32(self.encRotorDeg, serializer);
     sse_encode_f_32(self.encOutputDeg, serializer);
+    sse_encode_opt_box_autoadd_f_32(self.ntc1Temp, serializer);
+    sse_encode_opt_box_autoadd_f_32(self.iD, serializer);
+    sse_encode_opt_box_autoadd_f_32(self.iQ, serializer);
+    sse_encode_opt_box_autoadd_f_32(self.speedRadS, serializer);
+    sse_encode_opt_box_autoadd_f_32(self.torqueNm, serializer);
+    sse_encode_opt_box_autoadd_f_32(self.posRad, serializer);
   }
 
   @protected

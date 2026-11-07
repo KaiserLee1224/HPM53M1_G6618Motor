@@ -331,6 +331,22 @@ v1.2 增量 `MP_CTRL_SET_TORQUE=0x08`、`MP_CTRL_SET_SPEED=0x09`、
 
 **响应载荷**：`status`（u8）。详情与联锁见 §9。
 
+### 3.13 `MP_CMD_STATUS_EXT = 0x0F`（v1.7：扩展状态快照）
+
+请求载荷为空。响应载荷为 42 字节标准 `STATUS_GET` 状态体，后接 6 个 f32 LE：
+
+| 偏移 | 字段 | 类型 | 说明 |
+| :--- | :--- | :--- | :--- |
+| 42–45 | `ntc1_temp` | f32 | NTC1/驱动侧温度 [°C] |
+| 46–49 | `i_d` | f32 | d 轴反馈电流 [A] |
+| 50–53 | `i_q` | f32 | q 轴反馈电流 [A] |
+| 54–57 | `speed_rad_s` | f32 | observer 轴端速度 [rad/s] |
+| 58–61 | `torque_nm` | f32 | motion 模型转矩请求 [Nm] |
+| 62–65 | `pos_rad` | f32 | motion 内部输出轴位置 [rad] |
+
+旧固件返回 `BAD_CMD` 时主机自动回退到 `STATUS_GET`；新固件保留
+标准 42 字节前缀，旧主机仍可忽略尾部字段。
+
 ---
 
 ## 4. 状态码表（`mp_status_t`）

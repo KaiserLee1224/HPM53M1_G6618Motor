@@ -7,8 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `client`, `ctrl_op`, `f32_at`, `map_err`, `on_tokio`, `parse_proto_info_body`, `parse_status`, `request`, `runtime`, `status_sample`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `client`, `ctrl_op`, `f32_at`, `map_err`, `on_tokio`, `pack_reset_payloads`, `parse_proto_info_body`, `parse_status`, `request`, `runtime`, `status_sample`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AnyTransport`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `read_some`, `write_all`
 
 Future<void> connect({required String addr}) =>
     RustLib.instance.api.crateApiConnect(addr: addr);
@@ -39,6 +40,10 @@ Future<void> paramCommit() => RustLib.instance.api.crateApiParamCommit();
 /// v1.3：把指定参数恢复为出厂默认值（独立命令字 `PARAM_RESET`）。
 /// 空 `names` = 全部参数恢复出厂（`count=0`）。
 /// 运行中或故障锁存 → `LOCKED (0x04)`；名单含未知名 → `BAD_PARAM (0x02)`。
+///
+/// 单帧请求体上限为 `MP_MAX_PAYLOAD (512)`；名单整体超出时**自动按帧分片**逐条下发，
+/// 避免旧的「整份编码 → BadPayload → 0x1FF」缺陷。名字编码失败（>255 字节）仍属
+/// 内部错误，返回 `0x1FF`。
 Future<void> paramResetFactory({required List<String> names}) =>
     RustLib.instance.api.crateApiParamResetFactory(names: names);
 
@@ -237,6 +242,12 @@ class StatusDto {
   final double ntcTemp;
   final double encRotorDeg;
   final double encOutputDeg;
+  final double? ntc1Temp;
+  final double? iD;
+  final double? iQ;
+  final double? speedRadS;
+  final double? torqueNm;
+  final double? posRad;
 
   const StatusDto({
     required this.faultFlags,
@@ -251,6 +262,12 @@ class StatusDto {
     required this.ntcTemp,
     required this.encRotorDeg,
     required this.encOutputDeg,
+    this.ntc1Temp,
+    this.iD,
+    this.iQ,
+    this.speedRadS,
+    this.torqueNm,
+    this.posRad,
   });
 
   @override
@@ -266,7 +283,13 @@ class StatusDto {
       vbus.hashCode ^
       ntcTemp.hashCode ^
       encRotorDeg.hashCode ^
-      encOutputDeg.hashCode;
+      encOutputDeg.hashCode ^
+      ntc1Temp.hashCode ^
+      iD.hashCode ^
+      iQ.hashCode ^
+      speedRadS.hashCode ^
+      torqueNm.hashCode ^
+      posRad.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -284,5 +307,11 @@ class StatusDto {
           vbus == other.vbus &&
           ntcTemp == other.ntcTemp &&
           encRotorDeg == other.encRotorDeg &&
-          encOutputDeg == other.encOutputDeg;
+          encOutputDeg == other.encOutputDeg &&
+          ntc1Temp == other.ntc1Temp &&
+          iD == other.iD &&
+          iQ == other.iQ &&
+          speedRadS == other.speedRadS &&
+          torqueNm == other.torqueNm &&
+          posRad == other.posRad;
 }

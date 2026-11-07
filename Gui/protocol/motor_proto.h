@@ -42,7 +42,8 @@ typedef enum {
     MP_CMD_STREAM_SUB       = 0x0B, /* 订阅一级流（v1.4 起支持，1kHz） */
     MP_CMD_STREAM_UNSUB     = 0x0C, /* 取消订阅 */
     MP_CMD_PARAM_RESET      = 0x0D, /* v1.3：按名单/全部恢复出厂默认值（独立命令字） */
-    MP_CMD_BOOT_INFO        = 0x0E  /* v1.6：active/backup 槽与启动控制状态 */
+    MP_CMD_BOOT_INFO        = 0x0E, /* v1.6：active/backup 槽与启动控制状态 */
+    MP_CMD_STATUS_EXT       = 0x0F  /* v1.7：STATUS_GET + NTC1 / dq / motion 扩展字段 */
 } mp_cmd_t;
 
 /* v1.4：设备→主机遥测数据帧（非响应，SEQ 为帧计数，主机按 CMD 识别） */
@@ -132,6 +133,7 @@ typedef struct {
 /* CTRL_CMD req: opcode u8 | value f32; resp: status */
 /* FAULT_GET resp: status | fault_flags u32 | latched_flags u32 */
 /* FAULT_CLEAR req: 空; resp: status */
+/* STATUS_EXT resp: 同 STATUS_GET 的 42B 体，后接 ntc1 f32 | i_d f32 | i_q f32 | speed_rad_s f32 | torque_nm f32 | pos_rad f32 (24B) */
 /* BOOT_INFO req: 空
  * resp: status | running_slot u8 | active_slot u8 | pending_slot u8 | attempts u8
  *              | confirmed u8 | target_slot u8 | target_valid u8 | image_version u32

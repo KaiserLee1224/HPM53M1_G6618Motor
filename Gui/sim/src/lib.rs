@@ -216,6 +216,11 @@ impl SimDevice {
                 self.advance_angle_ramp();
                 (status::OK, self.status_body())
             }
+            cmd::STATUS_EXT => {
+                self.tick = self.tick.wrapping_add(1);
+                self.advance_angle_ramp();
+                (status::OK, self.status_ext_body())
+            }
             cmd::CTRL_CMD => self.ctrl_cmd(payload),
             cmd::FAULT_GET => {
                 let mut body = Vec::with_capacity(8);
@@ -516,6 +521,31 @@ impl SimDevice {
         body.extend_from_slice(&self.freq_hz.to_le_bytes());
         body.extend_from_slice(&self.mod_pct.to_le_bytes());
         for value in [i_u, i_v, i_w, vbus, ntc_temp, enc_rotor_deg, enc_output_deg] {
+            body.extend_from_slice(&value.to_le_bytes());
+        }
+        body
+    }
+
+    /// Extended status: original 42-byte body + NTC1 / dq / motion values.
+    fn status_ext_body(&self) -> Vec<u8> {
+        const TAU: f32 = std::f32::consts::TAU;
+        let mut body = self.status_body();
+        let t = self.tick as f32;
+        let ntc1 = 38.0 + 2.0 * (TAU * t / 70.0).sin();
+        let i_d = 0.12 * (TAU * t / 31.0).sin();
+        let i_q = 4.2 + 0.6 * (TAU * t / 19.0).sin();
+        let speed = if self.motor_running && self.mode == 2 {
+            self.speed_setpoint_rpm * TAU / 60.0
+        } else {
+            0.0
+        };
+        let torque = if self.motor_running && self.mode == 1 {
+            self.torque_setpoint_nm
+        } else {
+            0.0
+        };
+        let pos = self.angle_current_deg * TAU / 360.0;
+        for value in [ntc1, i_d, i_q, speed, torque, pos] {
             body.extend_from_slice(&value.to_le_bytes());
         }
         body

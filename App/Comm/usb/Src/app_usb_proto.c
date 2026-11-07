@@ -304,6 +304,33 @@ static uint16_t proto_encode_status(uint8_t *out) {
     return pos;
 }
 
+/**
+ * @brief 扩展 STATUS：保留原 42B 兼容前缀，再追加 NTC1 / dq / motion 字段。
+ */
+static uint16_t proto_encode_status_ext(uint8_t *out) {
+    uint16_t pos = proto_encode_status(out);
+    app_foc_current_snapshot_t foc;
+    app_motion_snapshot_t motion;
+    float ntc1_c = 0.0f;
+
+    app_foc_current_get_snapshot(&foc);
+    app_motion_get_snapshot(&motion);
+    (void) app_analog_signal_ntc_temp_c(ADC_CH_NTC1, &ntc1_c);
+    put_f32(&out[pos], ntc1_c);
+    pos = (uint16_t) (pos + 4U);
+    put_f32(&out[pos], foc.i_d_a);
+    pos = (uint16_t) (pos + 4U);
+    put_f32(&out[pos], foc.i_q_a);
+    pos = (uint16_t) (pos + 4U);
+    put_f32(&out[pos], foc.speed_out_rad_s);
+    pos = (uint16_t) (pos + 4U);
+    put_f32(&out[pos], motion.torque_nm);
+    pos = (uint16_t) (pos + 4U);
+    put_f32(&out[pos], motion.shaft_rad);
+    pos = (uint16_t) (pos + 4U);
+    return pos;
+}
+
 /* ============================================================================
  * 遥测流（1kHz；数据全部取自已有生产者，不在 ISR 内新增采样）
  * ============================================================================ */
@@ -800,6 +827,8 @@ static uint16_t proto_dispatch(uint8_t cmd, const uint8_t *payload, uint16_t len
 
     case MP_CMD_STATUS_GET:
         return proto_encode_status(out);
+    case MP_CMD_STATUS_EXT:
+        return proto_encode_status_ext(out);
 
     case MP_CMD_FAULT_GET:
         out[0] = MP_STATUS_OK;

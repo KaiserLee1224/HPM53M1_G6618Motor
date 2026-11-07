@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../../state/app_state.dart';
 import '../../theme/gui_palette.dart';
@@ -98,6 +99,24 @@ class _HostShellState extends State<HostShell> {
       );
   }
 
+  Future<void> _minimizeWindow() async {
+    try {
+      await windowManager.minimize();
+    } catch (_) {}
+  }
+
+  Future<void> _closeWindow() async {
+    try {
+      await windowManager.close();
+    } catch (_) {}
+  }
+
+  Future<void> _startDrag() async {
+    try {
+      await windowManager.startDragging();
+    } catch (_) {}
+  }
+
   Future<void> _openConnectionDialog() async {
     final overlay = Overlay.maybeOf(context);
     if (overlay == null) return;
@@ -175,143 +194,171 @@ class _HostShellState extends State<HostShell> {
   Widget _topbar(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
-    return Container(
-      height: 62,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: <Color>[
-            p.bgPanel.withValues(alpha: 0.98),
-            p.bgRaise.withValues(alpha: 0.55),
-            p.bgPanel.withValues(alpha: 0.98),
-          ],
+    final right = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        GestureDetector(
+          onTap: _openConnectionDialog,
+          child: Icon(
+            Icons.link,
+            size: 15,
+            color: widget.state.connected ? p.stNormal : p.fgDim,
+          ),
         ),
-        border: Border(bottom: BorderSide(color: p.line)),
-      ),
-      child: Row(
-        children: <Widget>[
-          SizedBox(
-            width: 190,
-            child: Row(
-              children: <Widget>[
-                const SizedBox(width: 10),
-                const BrandEmblem(size: 48),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Row(
-                          children: <Widget>[
-                            Text(
-                              'G6618',
-                              style: t.data.copyWith(
-                                fontSize: 31,
-                                height: 0.8,
-                                color: p.fgStrong,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                border: Border.all(
-                                  color: p.accent.withValues(alpha: 0.65),
-                                ),
-                                color: p.accent.withValues(alpha: 0.08),
-                              ),
-                              child: Text(
-                                'SERVO CONTROL',
-                                style: t.label.copyWith(
-                                  fontSize: 5,
-                                  color: p.accent,
-                                  letterSpacing: 0.8,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '伺服驱动控制台 / MOTOR CONTROL HOST',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.label.copyWith(fontSize: 6, color: p.fgDim),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+        const SizedBox(width: 5),
+        SizedBox(
+          width: 78,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              _clock,
+              maxLines: 1,
+              style: t.data.copyWith(fontSize: 18, color: p.fgStrong),
             ),
           ),
-          Expanded(
-            child: Center(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  for (var i = 0; i < _nav.length; i++)
-                    SizedBox(
-                      width: 110,
-                      child: _navTab(
-                        context,
-                        i,
-                        _nav[i].$1,
-                        _nav[i].$2,
-                        _nav[i].$3,
-                      ),
-                    ),
+        ),
+        const SizedBox(width: 5),
+        _iconSquare(
+          icon: widget.lightTheme ? Icons.dark_mode : Icons.light_mode,
+          onTap: widget.onToggleTheme,
+        ),
+        const SizedBox(width: 4),
+        _iconSquare(
+          icon: Icons.stop_circle_outlined,
+          color: p.stFault,
+          onTap: _estop,
+        ),
+        const SizedBox(width: 4),
+        _iconSquare(icon: Icons.remove, onTap: _minimizeWindow),
+        const SizedBox(width: 4),
+        _iconSquare(icon: Icons.close, onTap: _closeWindow),
+      ],
+    );
+    return SizedBox(
+      height: 62,
+      child: Stack(
+        children: <Widget>[
+          Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: <Color>[
+                  p.bgPanel.withValues(alpha: 0.98),
+                  p.bgRaise.withValues(alpha: 0.55),
+                  p.bgPanel.withValues(alpha: 0.98),
                 ],
               ),
+              border: Border(bottom: BorderSide(color: p.line)),
             ),
-          ),
-          SizedBox(
-            width: 220,
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
               children: <Widget>[
                 GestureDetector(
-                  onTap: _openConnectionDialog,
-                  child: Icon(
-                    Icons.link,
-                    size: 15,
-                    color: widget.state.connected ? p.stNormal : p.fgDim,
-                  ),
-                ),
-                const SizedBox(width: 5),
-                SizedBox(
-                  width: 78,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      _clock,
-                      maxLines: 1,
-                      style: t.data.copyWith(fontSize: 18, color: p.fgStrong),
+                  behavior: HitTestBehavior.opaque,
+                  onPanStart: (_) => _startDrag(),
+                  onDoubleTap: () async {
+                    try {
+                      if (await windowManager.isMaximized()) {
+                        await windowManager.unmaximize();
+                      } else {
+                        await windowManager.maximize();
+                      }
+                    } catch (_) {}
+                  },
+                  child: SizedBox(
+                    width: 190,
+                    child: Row(
+                      children: <Widget>[
+                        const SizedBox(width: 10),
+                        const BrandEmblem(size: 48),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Row(
+                                  children: <Widget>[
+                                    Text(
+                                      'G6618',
+                                      style: t.data.copyWith(
+                                        fontSize: 31,
+                                        height: 0.8,
+                                        color: p.fgStrong,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        border: Border.all(
+                                          color: p.accent.withValues(
+                                            alpha: 0.65,
+                                          ),
+                                        ),
+                                        color: p.accent.withValues(alpha: 0.08),
+                                      ),
+                                      child: Text(
+                                        'SERVO CONTROL',
+                                        style: t.label.copyWith(
+                                          fontSize: 5,
+                                          color: p.accent,
+                                          letterSpacing: 0.8,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '伺服驱动控制台 / MOTOR CONTROL HOST',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: t.label.copyWith(
+                                  fontSize: 6,
+                                  color: p.fgDim,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-                const SizedBox(width: 5),
-                _iconSquare(
-                  icon: widget.lightTheme ? Icons.dark_mode : Icons.light_mode,
-                  onTap: widget.onToggleTheme,
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 282, left: 8),
+                    child: Center(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          for (var i = 0; i < _nav.length; i++)
+                            SizedBox(
+                              width: 104,
+                              child: _navTab(
+                                context,
+                                i,
+                                _nav[i].$1,
+                                _nav[i].$2,
+                                _nav[i].$3,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-                const SizedBox(width: 4),
-                _iconSquare(
-                  icon: Icons.stop_circle_outlined,
-                  color: p.stFault,
-                  onTap: _estop,
-                ),
-                const SizedBox(width: 4),
               ],
             ),
           ),
+          Positioned(right: 8, top: 16, child: right),
         ],
       ),
     );

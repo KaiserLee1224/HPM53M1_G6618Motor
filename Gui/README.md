@@ -25,8 +25,8 @@ G6618Motor 上位机软件（产品名 **Gui**）：面向电机控制板的参�
   `dfu-util -a 0 -D <slot_b.bin>`。
 - 终端页当前提供本地命令映射（status / fault / stop / mode / speed / torque /
   angle / param），原始 CDC 透传作为下一阶段接入。
-- 已知数据映射限制：当前 STATUS_GET 只暴露 NTC0；驱动温度 NTC1 的实时
-  字段需要下一阶段扩展状态响应/遥测流后接入。
+- 状态采样优先使用新固件 `STATUS_EXT (0x0F)`：返回标准 42B 状态体 + NTC1 /
+  Id / Iq / speed / torque / pos_rad。旧固件自动回退 `STATUS_GET`，此时驱动温度显示 `—`。
 
 ## 目录结构
 

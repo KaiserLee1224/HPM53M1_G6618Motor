@@ -704,3 +704,15 @@ fn param_reset_unknown_name_is_bad_param_without_partial_apply() {
     // 名单截断（声明 1 个名但无后续字节）→ BAD_PARAM
     assert_eq!(dev.handle_frame(&req(cmd::PARAM_RESET, &[1])).payload[0], status::BAD_PARAM);
 }
+
+#[test]
+fn status_ext_has_ntc1_and_motion_tail() {
+    let mut dev = load();
+    let resp = dev.handle_frame(&req(cmd::STATUS_EXT, &[]));
+    assert_eq!(resp.payload[0], status::OK);
+    assert_eq!(resp.payload.len(), 67, "42B status + 24B extension + status byte");
+    let ntc1 = f32::from_le_bytes(resp.payload[43..47].try_into().unwrap());
+    let i_q = f32::from_le_bytes(resp.payload[51..55].try_into().unwrap());
+    assert!(ntc1.is_finite() && ntc1 > 20.0);
+    assert!(i_q.is_finite());
+}

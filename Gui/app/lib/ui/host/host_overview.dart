@@ -109,7 +109,8 @@ class _DriveOverview extends StatelessWidget {
     final rotorRpm = state.rpmRotor ?? 0.0;
     final outputRpm = state.rpmOutput ?? 0.0;
     final phaseRms = phaseRmsOf(s);
-    final torqueEst = phaseRms * 0.117;
+    final currentIq = s?.iQ ?? phaseRms;
+    final torqueEst = s?.torqueNm ?? (phaseRms * 0.117);
     final run = s?.motorRunning ?? false;
     final fault = state.latchedFlags != 0 || (s?.faultFlags ?? 0) != 0;
     return HostPanel(
@@ -202,11 +203,11 @@ class _DriveOverview extends StatelessWidget {
                                   label: 'Iq 电流',
                                   latin: 'CURRENT EST',
                                   value: valid
-                                      ? phaseRms.toStringAsFixed(2)
+                                      ? currentIq.toStringAsFixed(2)
                                       : '—',
                                   unit: 'A',
                                   color: p.valueGreen,
-                                  meter: valid ? phaseRms / 10 : 0,
+                                  meter: valid ? currentIq / 10 : 0,
                                 ),
                               ),
                             ],
@@ -234,11 +235,15 @@ class _DriveOverview extends StatelessWidget {
                                   motor: valid
                                       ? '${s.ntcTemp.toStringAsFixed(1)}°C'
                                       : '—',
-                                  drive: '—',
+                                  drive: s?.ntc1Temp == null
+                                      ? '—'
+                                      : '${s!.ntc1Temp!.toStringAsFixed(1)}°C',
                                   motorMeter: valid
                                       ? (s.ntcTemp.clamp(0, 100) / 100)
                                       : 0,
-                                  driveMeter: 0,
+                                  driveMeter: s?.ntc1Temp == null
+                                      ? 0
+                                      : (s!.ntc1Temp!.clamp(0, 100) / 100),
                                 ),
                               ),
                             ],
@@ -1046,12 +1051,14 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
       if (!mounted) return;
       final s = widget.state.status;
       final rms = phaseRmsOf(s);
+      final iq = s?.iQ ?? rms;
+      final torque = s?.torqueNm ?? (rms * 0.117);
       _out.removeAt(0);
       _trq.removeAt(0);
       _cur.removeAt(0);
       _out.add(((widget.state.rpmOutput ?? 0) / 66).clamp(-1.2, 1.2));
-      _trq.add(((rms * 0.117) / 5).clamp(-1.2, 1.2));
-      _cur.add((rms / 10).clamp(-1.2, 1.2));
+      _trq.add((torque / 5).clamp(-1.2, 1.2));
+      _cur.add((iq / 10).clamp(-1.2, 1.2));
       setState(() {});
     });
   }
@@ -1068,6 +1075,8 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
     final t = GuiTypeScale.of(context);
     final s = widget.state.status;
     final rms = phaseRmsOf(s);
+    final iq = s?.iQ ?? rms;
+    final torque = s?.torqueNm ?? (rms * 0.117);
     return HostPanel(
       index: 'A3',
       title: '实时波形',
@@ -1102,8 +1111,8 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
                   s == null
                       ? '—'
                       : '${(widget.state.rpmOutput ?? 0).toStringAsFixed(1)} rpm',
-                  s == null ? '—' : '${(rms * 0.117).toStringAsFixed(2)} N·m',
-                  s == null ? '—' : '${rms.toStringAsFixed(2)} A',
+                  s == null ? '—' : '${torque.toStringAsFixed(2)} N·m',
+                  s == null ? '—' : '${iq.toStringAsFixed(2)} A',
                 ],
               ),
             ),
@@ -1116,7 +1125,7 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
                 ),
                 const Spacer(),
                 Text(
-                  'TIG AUTO',
+                  'TRIG AUTO',
                   style: t.label.copyWith(fontSize: 6, color: p.fgDim),
                 ),
               ],
@@ -1139,7 +1148,7 @@ class _ProtectionPanel extends StatelessWidget {
     final t = GuiTypeScale.of(context);
     final s = state.status;
     final rms = phaseRmsOf(s);
-    final torque = rms * 0.117;
+    final torque = s?.torqueNm ?? (rms * 0.117);
     return HostPanel(
       index: 'A4',
       title: '保护门限',

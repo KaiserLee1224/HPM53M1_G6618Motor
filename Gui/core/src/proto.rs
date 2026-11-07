@@ -19,6 +19,7 @@ pub mod cmd {
     pub const FAULT_CLEAR: u8 = 0x0A;
     pub const STREAM_SUB: u8 = 0x0B;
     pub const STREAM_UNSUB: u8 = 0x0C;
+    pub const STATUS_EXT: u8 = 0x0F;
     // v1.3 增量（additive，独立命令字）：按名单/全部恢复出厂默认值。
     pub const PARAM_RESET: u8 = 0x0D;
 }

@@ -7,7 +7,7 @@ use gui_core::session::{RequestKind, Session, SessionError};
 use gui_core::transport::{TcpTransport, Transport};
 use crate::usb_transport::UsbTransport;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use tokio::sync::Mutex;
 
@@ -15,6 +15,8 @@ static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 static CLIENT: OnceLock<Mutex<Option<Session<AnyTransport>>>> = OnceLock::new();
 static CONNECTED: AtomicBool = AtomicBool::new(false);
 static RECONNECTS: AtomicU64 = AtomicU64::new(0);
+/// 0 = probe, 1 = STATUS_EXT supported, 2 = fallback STATUS_GET.
+static EXT_STATUS: AtomicU8 = AtomicU8::new(0);
 
 pub(crate) fn runtime() -> &'static tokio::runtime::Runtime {
     RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().expect("tokio runtime"))
@@ -149,6 +151,7 @@ pub async fn connect(addr: String) -> Result<(), FrbError> {
                 .await
                 .map_err(map_err)?
         };
+        EXT_STATUS.store(0, Ordering::Relaxed);
         if body.is_empty() || body[0] != 1 {
             *guard = None;
             CONNECTED.store(false, Ordering::SeqCst);
@@ -166,6 +169,7 @@ pub async fn disconnect() -> Result<(), FrbError> {
     on_tokio(async move {
         // 先隐式停止采样任务，避免断连后野任务继续打请求。
         crate::watch::stop()?;
+        EXT_STATUS.store(0, Ordering::Relaxed);
         *client().lock().await = None;
         CONNECTED.store(false, Ordering::SeqCst);
         Ok(())
@@ -389,6 +393,12 @@ pub struct StatusDto {
     pub ntc_temp: f32,
     pub enc_rotor_deg: f32,
     pub enc_output_deg: f32,
+    pub ntc1_temp: Option<f32>,
+    pub i_d: Option<f32>,
+    pub i_q: Option<f32>,
+    pub speed_rad_s: Option<f32>,
+    pub torque_nm: Option<f32>,
+    pub pos_rad: Option<f32>,
 }
 
 fn f32_at(b: &[u8], o: usize) -> f32 {
@@ -415,11 +425,30 @@ fn parse_status(b: &[u8]) -> Result<StatusDto, FrbError> {
         ntc_temp: f32_at(b, 30),
         enc_rotor_deg: f32_at(b, 34),
         enc_output_deg: f32_at(b, 38),
+        ntc1_temp: (b.len() >= 66).then(|| f32_at(b, 42)),
+        i_d: (b.len() >= 66).then(|| f32_at(b, 46)),
+        i_q: (b.len() >= 66).then(|| f32_at(b, 50)),
+        speed_rad_s: (b.len() >= 66).then(|| f32_at(b, 54)),
+        torque_nm: (b.len() >= 66).then(|| f32_at(b, 58)),
+        pos_rad: (b.len() >= 66).then(|| f32_at(b, 62)),
     })
 }
 
-/// 单次 STATUS_GET 采样（复用全局单会话；供采样任务与 `status_get` 共用）。
+/// 单次状态采样：优先 STATUS_EXT（含 NTC1 / dq / motion），旧固件自动回退
+/// 到 STATUS_GET。探测结果缓存在 [EXT_STATUS]，避免每拍多发一次失败请求。
 pub(crate) async fn status_sample() -> Result<StatusDto, FrbError> {
+    if EXT_STATUS.load(Ordering::Relaxed) != 2 {
+        match request(cmd::STATUS_EXT, vec![], RequestKind::Read).await {
+            Ok(body) => {
+                EXT_STATUS.store(1, Ordering::Relaxed);
+                return parse_status(&body);
+            }
+            Err(e) if e.code == 1 || e.code == 5 => {
+                EXT_STATUS.store(2, Ordering::Relaxed);
+            }
+            Err(e) => return Err(e),
+        }
+    }
     let b = request(cmd::STATUS_GET, vec![], RequestKind::Read).await?;
     parse_status(&b)
 }

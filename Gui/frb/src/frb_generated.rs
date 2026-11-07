@@ -1058,6 +1058,17 @@ impl SseDecode for Vec<crate::api::StatusDto> {
     }
 }
 
+impl SseDecode for Option<f32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<f32>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for crate::api::ParamMetaDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1155,6 +1166,12 @@ impl SseDecode for crate::api::StatusDto {
         let mut var_ntcTemp = <f32>::sse_decode(deserializer);
         let mut var_encRotorDeg = <f32>::sse_decode(deserializer);
         let mut var_encOutputDeg = <f32>::sse_decode(deserializer);
+        let mut var_ntc1Temp = <Option<f32>>::sse_decode(deserializer);
+        let mut var_iD = <Option<f32>>::sse_decode(deserializer);
+        let mut var_iQ = <Option<f32>>::sse_decode(deserializer);
+        let mut var_speedRadS = <Option<f32>>::sse_decode(deserializer);
+        let mut var_torqueNm = <Option<f32>>::sse_decode(deserializer);
+        let mut var_posRad = <Option<f32>>::sse_decode(deserializer);
         return crate::api::StatusDto {
             fault_flags: var_faultFlags,
             motor_running: var_motorRunning,
@@ -1168,6 +1185,12 @@ impl SseDecode for crate::api::StatusDto {
             ntc_temp: var_ntcTemp,
             enc_rotor_deg: var_encRotorDeg,
             enc_output_deg: var_encOutputDeg,
+            ntc1_temp: var_ntc1Temp,
+            i_d: var_iD,
+            i_q: var_iQ,
+            speed_rad_s: var_speedRadS,
+            torque_nm: var_torqueNm,
+            pos_rad: var_posRad,
         };
     }
 }
@@ -1368,6 +1391,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::StatusDto {
             self.ntc_temp.into_into_dart().into_dart(),
             self.enc_rotor_deg.into_into_dart().into_dart(),
             self.enc_output_deg.into_into_dart().into_dart(),
+            self.ntc1_temp.into_into_dart().into_dart(),
+            self.i_d.into_into_dart().into_dart(),
+            self.i_q.into_into_dart().into_dart(),
+            self.speed_rad_s.into_into_dart().into_dart(),
+            self.torque_nm.into_into_dart().into_dart(),
+            self.pos_rad.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1454,6 +1483,16 @@ impl SseEncode for Vec<crate::api::StatusDto> {
     }
 }
 
+impl SseEncode for Option<f32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <f32>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for crate::api::ParamMetaDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1526,6 +1565,12 @@ impl SseEncode for crate::api::StatusDto {
         <f32>::sse_encode(self.ntc_temp, serializer);
         <f32>::sse_encode(self.enc_rotor_deg, serializer);
         <f32>::sse_encode(self.enc_output_deg, serializer);
+        <Option<f32>>::sse_encode(self.ntc1_temp, serializer);
+        <Option<f32>>::sse_encode(self.i_d, serializer);
+        <Option<f32>>::sse_encode(self.i_q, serializer);
+        <Option<f32>>::sse_encode(self.speed_rad_s, serializer);
+        <Option<f32>>::sse_encode(self.torque_nm, serializer);
+        <Option<f32>>::sse_encode(self.pos_rad, serializer);
     }
 }
 
