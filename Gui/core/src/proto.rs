@@ -48,6 +48,8 @@ pub mod ctrl {
     pub const SET_TORQUE: u8 = 0x08;
     pub const SET_SPEED: u8 = 0x09;
     pub const SET_ANGLE: u8 = 0x0A;
+    // v1.6：请求应用热复位进入 DFU。
+    pub const ENTER_DFU: u8 = 0x0B;
 }
 
 #[cfg(test)]
@@ -68,6 +70,7 @@ mod tests {
         assert_eq!(ctrl::SET_TORQUE, 0x08);
         assert_eq!(ctrl::SET_SPEED, 0x09);
         assert_eq!(ctrl::SET_ANGLE, 0x0A);
+        assert_eq!(ctrl::ENTER_DFU, 0x0B);
     }
 
     /// v1.3 命令字与 `motor_proto.h` / sim / frb 三处镜像一致。

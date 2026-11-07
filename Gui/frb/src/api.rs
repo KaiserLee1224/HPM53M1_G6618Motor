@@ -530,6 +530,13 @@ pub async fn ctrl_set_angle(deg: f32) -> Result<(), FrbError> {
     on_tokio(ctrl_op(ctrl::SET_ANGLE, deg)).await?
 }
 
+/// v1.6: request the application to hot-reset into the DFU bootloader.
+/// The device may reset before answering, so callers should treat a timeout
+/// after the command as "reset likely happened", not as a hard failure.
+pub async fn ctrl_enter_dfu() -> Result<(), FrbError> {
+    on_tokio(ctrl_op(ctrl::ENTER_DFU, 0.0)).await?
+}
+
 pub async fn fault_get() -> Result<(u32, u32), FrbError> {
     on_tokio(async move {
         let b = request(cmd::FAULT_GET, vec![], RequestKind::Read).await?;

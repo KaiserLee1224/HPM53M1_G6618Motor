@@ -94,6 +94,11 @@ Future<void> ctrlSetSpeed({required double rpm}) =>
 Future<void> ctrlSetAngle({required double deg}) =>
     RustLib.instance.api.crateApiCtrlSetAngle(deg: deg);
 
+/// v1.6: request the application to hot-reset into the DFU bootloader.
+/// The device may reset before answering, so callers should treat a timeout
+/// after the command as "reset likely happened", not as a hard failure.
+Future<void> ctrlEnterDfu() => RustLib.instance.api.crateApiCtrlEnterDfu();
+
 Future<(int, int)> faultGet() => RustLib.instance.api.crateApiFaultGet();
 
 Future<void> faultClear() => RustLib.instance.api.crateApiFaultClear();

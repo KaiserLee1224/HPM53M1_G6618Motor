@@ -758,6 +758,10 @@ class AppState extends ChangeNotifier {
   Future<bool> setOutputZeroNow() =>
       _ctrl('setOutputZeroNow', frb.ctrlSetOutputZeroNow);
 
+  /// v1.6: asks the application to hot-reset into DFU. The acknowledge may be
+  /// lost to the reset; callers should also re-scan the USB device.
+  Future<bool> enterDfu() => _ctrl('enterDfu', frb.ctrlEnterDfu);
+
   /// v1.1: sets the **output-shaft** zero point to [deg] (degrees). A
   /// non-finite value → `RANGE_ERR` (code 6). Returns false on failure.
   Future<bool> setOutputZeroAbs(double deg) =>

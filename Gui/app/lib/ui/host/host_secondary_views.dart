@@ -564,6 +564,7 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
         const Color(0xFFB2C9C2),
       );
       _add('stop                  stop motion', const Color(0xFFB2C9C2));
+      _add('dfu                   request hot-reset into DFU', const Color(0xFFB2C9C2));
       _add('mode speed|torque|angle', const Color(0xFFB2C9C2));
       _add('speed <rpm> | torque <Nm> | angle <deg>', const Color(0xFFB2C9C2));
       _add(
@@ -618,6 +619,11 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
         ok ? 'stop: OK' : 'stop: ${state.lastError}',
         ok ? const Color(0xFF3DDB6E) : const Color(0xFFFF4D4D),
       );
+      return;
+    }
+    if (op == 'dfu') {
+      final ok = await state.enterDfu();
+      _add(ok ? 'dfu: command accepted' : 'dfu: ${state.lastError} (reset may have happened)', ok ? const Color(0xFF3DDB6E) : const Color(0xFFF08030));
       return;
     }
     if (op == 'mode' && parts.length >= 2) {
@@ -774,7 +780,7 @@ class HostDfuPage extends StatefulWidget {
 
 class _HostDfuPageState extends State<HostDfuPage> {
   final TextEditingController _path = TextEditingController(
-    text: 'build/output/ota/slot_backup.bin',
+    text: 'build/output/slot_backup.bin',
   );
   final List<String> _log = <String>[
     'DFU 工具链：dfu-util · 目标 VID:PID = 34B7:6619',
@@ -831,6 +837,22 @@ class _HostDfuPageState extends State<HostDfuPage> {
         _status = 'TOOL MISSING';
       });
       _append('[ERR] dfu-util not found: ${e.message}');
+    }
+  }
+
+  Future<void> _enterDfu() async {
+    if (!widget.state.connected) {
+      showGuiToast(context, '请先连接应用固件', tone: ToastTone.warn);
+      return;
+    }
+    final ok = await widget.state.enterDfu();
+    _append(
+      ok
+          ? '[OK] ENTER_DFU command accepted'
+          : '[WARN] ENTER_DFU response lost: ${widget.state.lastError}',
+    );
+    if (mounted) {
+      setState(() => _status = ok ? 'DFU REQUESTED' : 'DFU RESET / UNKNOWN');
     }
   }
 
@@ -932,7 +954,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
                     controller: _path,
                     style: t.dense.copyWith(fontSize: 11, color: p.fgStrong),
                     decoration: const InputDecoration(
-                      hintText: 'build/output/ota/slot_backup.bin',
+                      hintText: 'build/output/slot_backup.bin',
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -940,12 +962,20 @@ class _HostDfuPageState extends State<HostDfuPage> {
                     children: <Widget>[
                       Expanded(
                         child: GuiButton(
-                          label: '刷新 DFU 设备',
+                          label: '进入 DFU',
+                          icon: Icons.restart_alt,
+                          onPressed: _busy ? null : _enterDfu,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: GuiButton(
+                          label: '刷新设备',
                           icon: Icons.usb,
                           onPressed: _busy ? null : () => _run(<String>['-l']),
                         ),
                       ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 5),
                       Expanded(
                         child: GuiButton(
                           label: '写入固件',

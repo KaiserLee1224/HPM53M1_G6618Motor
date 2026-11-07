@@ -22,7 +22,8 @@ G6618Motor 上位机软件（产品名 **Gui**）：面向电机控制板的参�
   - 自动查找 VID:PID `34B7:6618` 的 WinUSB interface 0；
   - 对应 Rust `nusb` 传输实现，不依赖 COM 口号。
 - 固件页调用系统 `dfu-util`（需在 PATH 中），用于 `dfu-util -l` 与
-  `dfu-util -a 0 -D <slot_b.bin>`。
+  `dfu-util -a 0 -D build/output/slot_backup.bin`；
+  「进入 DFU」按钮通过 `CTRL_ENTER_DFU (0x0B)` 让应用热复位到 bootloader。
 - 终端页当前提供本地命令映射（status / fault / stop / mode / speed / torque /
   angle / param），原始 CDC 透传作为下一阶段接入。
 - 状态采样优先使用新固件 `STATUS_EXT (0x0F)`：返回标准 42B 状态体 + NTC1 /
