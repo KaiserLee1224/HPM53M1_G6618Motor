@@ -210,18 +210,16 @@ flash-jlink: artifacts
 # build/output 内的烧录索引（随时可重新生成）
 flash-info:
 	@mkdir -p $(OUTPUT_DIR)
-	@printf '%s\n' \
-		'G6618 flash artifacts (build/output)' \
-		'' \
-		'  legacy full image : HPM53M1_G6618Motor.elf/.bin  @ 0x8000400' \
-		'  bootloader        : bootloader.elf/.bin          @ 0x8000400' \
-		'  slot ACTIVE       : slot_active.elf/.bin         @ 0x80020000' \
-		'  slot BACKUP       : slot_backup.elf/.bin         @ 0x8008F000' \
-		'  OTA package       : ota/{bootloader,slot_active,slot_backup,manifest.json}' \
-		'' \
-		'  slot_x.elf 已写入 64B 镜像头，Ozone/J-Link 可直接加载；' \
-		'  只用 .bin 时按上面的地址烧录。' \
-		> $(OUTPUT_DIR)/FLASHING.txt
+	$(file >$(OUTPUT_DIR)/FLASHING.txt,G6618 flash artifacts (build/output))
+	$(file >>$(OUTPUT_DIR)/FLASHING.txt,)
+	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  legacy full image : HPM53M1_G6618Motor.elf/.bin  @ 0x8000400)
+	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  bootloader        : bootloader.elf/.bin          @ 0x8000400)
+	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  slot ACTIVE       : slot_active.elf/.bin         @ 0x80020000)
+	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  slot BACKUP       : slot_backup.elf/.bin         @ 0x8008F000)
+	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  OTA package       : ota/{bootloader,slot_active,slot_backup,manifest.json})
+	$(file >>$(OUTPUT_DIR)/FLASHING.txt,)
+	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  slot_x.elf has 64B image header; Ozone/J-Link can load it directly.)
+	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  For raw .bin use the addresses above.)
 
 # 槽构建：$(1)=slot id，$(2)=build dir，$(3)=槽名（active/backup）
 define build_slot
