@@ -11,6 +11,7 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 gui-core = { path = "../core" }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
 flutter_rust_bridge = "=2.13.0"
+nusb = "0.2.9"
 
 [dev-dependencies]
 gui-sim = { path = "../sim" }

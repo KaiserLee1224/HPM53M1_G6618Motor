@@ -1,0 +1,936 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../../state/app_state.dart';
+import '../../theme/gui_palette.dart';
+import '../../theme/gui_type.dart';
+import '../../widgets/gui_button.dart';
+import '../toast_overlay.dart';
+import 'host_overview.dart';
+import 'host_widgets.dart';
+import 'host_secondary_views.dart';
+
+class HostShell extends StatefulWidget {
+  const HostShell({
+    super.key,
+    required this.state,
+    required this.lightTheme,
+    required this.onToggleTheme,
+  });
+
+  final AppState state;
+  final bool lightTheme;
+  final VoidCallback onToggleTheme;
+
+  @override
+  State<HostShell> createState() => _HostShellState();
+}
+
+class _HostShellState extends State<HostShell> {
+  int _index = 0;
+  String _clock = '--:--:--';
+  Timer? _clockTimer;
+  final List<HostLogEntry> _logs = <HostLogEntry>[
+    const HostLogEntry('00:00:00', 'INIT', '上位机界面初始化 · HOST TOOL'),
+    const HostLogEntry('00:00:01', 'LINK', '等待传输链路'),
+  ];
+
+  static const List<(String, String, String)> _nav = <(String, String, String)>[
+    ('01', '运行总览', 'OPERATIONS'),
+    ('02', '调谐', 'TUNING'),
+    ('03', '波形', 'SCOPE'),
+    ('04', '参数', 'PARAMETERS'),
+    ('05', '终端', 'TERMINAL'),
+    ('06', '固件', 'DFU'),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _tickClock();
+    _clockTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _tickClock(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _clockTimer?.cancel();
+    super.dispose();
+  }
+
+  void _tickClock() {
+    final now = DateTime.now();
+    final h = now.hour.toString().padLeft(2, '0');
+    final m = now.minute.toString().padLeft(2, '0');
+    final s = now.second.toString().padLeft(2, '0');
+    if (mounted) setState(() => _clock = '$h:$m:$s');
+  }
+
+  void _log(String kind, String message) {
+    final now = DateTime.now();
+    final time =
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
+    if (!mounted) return;
+    setState(() => _logs.add(HostLogEntry(time, kind, message)));
+    if (_logs.length > 80) _logs.removeAt(0);
+  }
+
+  Future<void> _estop() async {
+    if (!widget.state.connected) {
+      _log('ERR', 'E-STOP：未连接设备');
+      showGuiToast(context, '未连接设备', tone: ToastTone.warn);
+      return;
+    }
+    final ok = await widget.state.ctrlStop();
+    _log(
+      ok ? 'OK' : 'ERR',
+      ok ? 'E-STOP 指令已发送' : 'E-STOP 失败：${widget.state.lastError}',
+    );
+    if (mounted)
+      showGuiToast(
+        context,
+        ok ? '已发送停止指令' : '停止失败：${widget.state.lastError}',
+        tone: ok ? ToastTone.success : ToastTone.error,
+      );
+  }
+
+  Future<void> _openConnectionDialog() async {
+    final overlay = Overlay.maybeOf(context);
+    if (overlay == null) return;
+    final connected = await showDialog<bool>(
+      context: context,
+      builder: (context) => _ConnectionDialog(state: widget.state),
+    );
+    if (connected == true) {
+      _log(
+        'OK',
+        '已连接 ${widget.state.deviceName.isEmpty ? '设备' : widget.state.deviceName}',
+      );
+      showGuiToastIn(
+        overlay,
+        '已连接 ${widget.state.deviceName}',
+        tone: ToastTone.success,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.state,
+      builder: (context, _) {
+        final p = GuiPalette.of(context);
+        return Scaffold(
+          body: Container(
+            decoration: BoxDecoration(color: p.bgBase),
+            child: Column(
+              children: <Widget>[
+                _topbar(context),
+                _resourceBar(context),
+                Expanded(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      _systemRail(context),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 5, 6, 5),
+                          child: _page(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _statusBar(context),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _page(BuildContext context) {
+    return switch (_index) {
+      0 => HostOverviewPage(
+        state: widget.state,
+        logs: _logs,
+        onLog: _log,
+        onOpenTune: () => setState(() => _index = 1),
+        onOpenScope: () => setState(() => _index = 2),
+      ),
+      1 => HostTunePage(state: widget.state, onLog: _log),
+      2 => HostScopePage(state: widget.state),
+      3 => HostParamsPage(state: widget.state),
+      4 => HostTerminalPage(state: widget.state),
+      5 => HostDfuPage(state: widget.state),
+      _ => const SizedBox.shrink(),
+    };
+  }
+
+  Widget _topbar(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    return Container(
+      height: 62,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: <Color>[
+            p.bgPanel.withValues(alpha: 0.98),
+            p.bgRaise.withValues(alpha: 0.55),
+            p.bgPanel.withValues(alpha: 0.98),
+          ],
+        ),
+        border: Border(bottom: BorderSide(color: p.line)),
+      ),
+      child: Row(
+        children: <Widget>[
+          SizedBox(
+            width: 190,
+            child: Row(
+              children: <Widget>[
+                const SizedBox(width: 10),
+                const BrandEmblem(size: 48),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          children: <Widget>[
+                            Text(
+                              'G6618',
+                              style: t.data.copyWith(
+                                fontSize: 31,
+                                height: 0.8,
+                                color: p.fgStrong,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                border: Border.all(
+                                  color: p.accent.withValues(alpha: 0.65),
+                                ),
+                                color: p.accent.withValues(alpha: 0.08),
+                              ),
+                              child: Text(
+                                'SERVO CONTROL',
+                                style: t.label.copyWith(
+                                  fontSize: 5,
+                                  color: p.accent,
+                                  letterSpacing: 0.8,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '伺服驱动控制台 / MOTOR CONTROL HOST',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.label.copyWith(fontSize: 6, color: p.fgDim),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  for (var i = 0; i < _nav.length; i++)
+                    SizedBox(
+                      width: 110,
+                      child: _navTab(
+                        context,
+                        i,
+                        _nav[i].$1,
+                        _nav[i].$2,
+                        _nav[i].$3,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 220,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                GestureDetector(
+                  onTap: _openConnectionDialog,
+                  child: Icon(
+                    Icons.link,
+                    size: 15,
+                    color: widget.state.connected ? p.stNormal : p.fgDim,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                SizedBox(
+                  width: 78,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      _clock,
+                      maxLines: 1,
+                      style: t.data.copyWith(fontSize: 18, color: p.fgStrong),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 5),
+                _iconSquare(
+                  icon: widget.lightTheme ? Icons.dark_mode : Icons.light_mode,
+                  onTap: widget.onToggleTheme,
+                ),
+                const SizedBox(width: 4),
+                _iconSquare(
+                  icon: Icons.stop_circle_outlined,
+                  color: p.stFault,
+                  onTap: _estop,
+                ),
+                const SizedBox(width: 4),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _navTab(
+    BuildContext context,
+    int index,
+    String number,
+    String zh,
+    String en,
+  ) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    final active = _index == index;
+    return GestureDetector(
+      onTap: () => setState(() => _index = index),
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(1, 5, 1, 4),
+        decoration: BoxDecoration(
+          color: active ? p.accent.withValues(alpha: 0.18) : Colors.transparent,
+          border: Border(
+            top: BorderSide(
+              color: active ? p.accent : Colors.transparent,
+              width: 2,
+            ),
+            left: BorderSide(color: p.lineDim.withValues(alpha: 0.55)),
+            right: BorderSide(color: p.lineDim.withValues(alpha: 0.55)),
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Text(
+              number,
+              style: t.label.copyWith(
+                fontSize: 6,
+                color: active ? p.accent : p.fgMute,
+                letterSpacing: 0.8,
+              ),
+            ),
+            Text(
+              zh,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.body.copyWith(
+                fontSize: 11,
+                color: active ? p.fgStrong : p.fgDim,
+              ),
+            ),
+            Text(
+              en,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.label.copyWith(
+                fontSize: 5,
+                color: active ? p.accent : p.fgMute,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _iconSquare({
+    required IconData icon,
+    required VoidCallback onTap,
+    Color? color,
+  }) {
+    final p = GuiPalette.of(context);
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(
+          border: Border.all(color: color?.withValues(alpha: 0.65) ?? p.line),
+          color: p.bgBase.withValues(alpha: 0.25),
+        ),
+        child: Icon(icon, size: 16, color: color ?? p.fgDim),
+      ),
+    );
+  }
+
+  Widget _resourceBar(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    final s = widget.state;
+    final items = <(IconData, String, String, String, Color)>[
+      (
+        Icons.link,
+        'LINK',
+        s.connected ? 'ONLINE' : 'OFF',
+        s.connected ? 'TCP · OK' : 'NO LINK',
+        s.connected ? p.stNormal : p.fgMute,
+      ),
+      (Icons.memory, 'NODE', '01', 'G6618', p.fgDim),
+      (
+        Icons.bolt,
+        'CONTROL',
+        s.status?.motorRunning == true ? 'RUN' : 'FOC SVPWM',
+        'MODE ${s.ctrlMode == 0 ? '—' : s.ctrlMode}',
+        p.valueCyan,
+      ),
+      (Icons.speed, 'LOOP', '1.000 kHz', 'CTRL TASK', p.valueGreen),
+      (
+        Icons.tune,
+        'MODE',
+        s.ctrlMode == 1 ? 'TORQUE' : (s.ctrlMode == 3 ? 'POSITION' : 'SPEED'),
+        'MOTION',
+        p.valueMagenta,
+      ),
+      (
+        Icons.warning_amber,
+        'FAULT',
+        '${s.latchedFlags}',
+        s.latchedFlags == 0 ? 'NONE' : 'LATCHED',
+        s.latchedFlags == 0 ? p.fgDim : p.stFault,
+      ),
+      (Icons.usb, 'CDC', '—', 'USB TERMINAL', p.fgDim),
+      (
+        Icons.check_circle_outline,
+        'READY',
+        s.connected ? 'READY' : 'WAIT',
+        'HOST',
+        s.connected ? p.stNormal : p.fgMute,
+      ),
+      (Icons.info_outline, 'BUILD', '0.1', 'VISUAL PROOF', p.fgMute),
+    ];
+    return Container(
+      height: 34,
+      decoration: BoxDecoration(
+        color: p.bgBase.withValues(alpha: 0.22),
+        border: Border(bottom: BorderSide(color: p.lineDim)),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: <Widget>[
+            for (var i = 0; i < items.length; i++)
+              GestureDetector(
+                onTap: i == 0 ? _openConnectionDialog : null,
+                child: SizedBox(
+                  width: 142,
+                  child: _resItem(
+                    t,
+                    items[i].$1,
+                    items[i].$2,
+                    items[i].$3,
+                    items[i].$4,
+                    items[i].$5,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _resItem(
+    GuiTypeScale t,
+    IconData icon,
+    String label,
+    String value,
+    String sub,
+    Color color,
+  ) {
+    final p = GuiPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 7),
+      child: Row(
+        children: <Widget>[
+          Icon(icon, size: 12, color: color),
+          const SizedBox(width: 5),
+          Text(label, style: t.label.copyWith(fontSize: 6, color: p.fgMute)),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.dense.copyWith(fontSize: 9, color: color),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            sub,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _systemRail(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    final s = widget.state;
+    return Container(
+      width: 176,
+      decoration: BoxDecoration(
+        color: p.bgPanel.withValues(alpha: 0.55),
+        border: Border(right: BorderSide(color: p.line)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Container(
+            height: 38,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: p.lineDim)),
+            ),
+            child: Row(
+              children: <Widget>[
+                Text(
+                  '系统 / 设备',
+                  style: t.body.copyWith(fontSize: 11, color: p.fgDim),
+                ),
+                const Spacer(),
+                Text(
+                  'SYSTEM',
+                  style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 7, 8, 5),
+            child: Column(
+              children: <Widget>[
+                _railRow(
+                  t,
+                  '设备',
+                  s.deviceName.isEmpty ? 'G6618' : s.deviceName,
+                  p.valueCyan,
+                ),
+                _railRow(
+                  t,
+                  '协议',
+                  s.connected ? 'v${s.protoMajor}.${s.protoMinor}' : '—',
+                ),
+                _railRow(
+                  t,
+                  '能力',
+                  s.connected
+                      ? '0x${s.capabilities.toRadixString(16).toUpperCase()}'
+                      : '—',
+                ),
+                _railRow(t, '节点', '01', p.valueMagenta),
+              ],
+            ),
+          ),
+          Container(height: 1, color: p.lineDim),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 7, 8, 5),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Text(
+                      'LINK / 链路',
+                      style: t.label.copyWith(fontSize: 7, color: p.fgDim),
+                    ),
+                    const Spacer(),
+                    Text(
+                      s.connected ? 'TCP' : 'OFF',
+                      style: t.label.copyWith(
+                        fontSize: 6,
+                        color: s.connected ? p.stNormal : p.fgMute,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Row(
+                  children: List<Widget>.generate(
+                    8,
+                    (i) => Expanded(
+                      child: Container(
+                        height: 18,
+                        margin: const EdgeInsets.only(right: 2),
+                        color: s.connected
+                            ? p.accent.withValues(alpha: 0.25 + i * 0.07)
+                            : p.lineDim.withValues(alpha: 0.45),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: <Widget>[
+                    Text(
+                      'NODE 01',
+                      style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                    ),
+                    const Spacer(),
+                    Text(
+                      s.connected ? 'STABLE' : '—',
+                      style: t.label.copyWith(
+                        fontSize: 5,
+                        color: s.connected ? p.stNormal : p.fgMute,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Container(height: 1, color: p.lineDim),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 7, 8, 5),
+            child: Column(
+              children: <Widget>[
+                _railRow(t, '端口', '—', p.valueGreen),
+                _railRow(t, 'VID:PID', '34B7:6618', p.valueMagenta),
+                _railRow(t, 'DFU', '34B7:6619', p.valueMagenta),
+              ],
+            ),
+          ),
+          Container(height: 1, color: p.lineDim),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Text(
+                        'PHASE VECTOR',
+                        style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+                      ),
+                      const Spacer(),
+                      Text(
+                        'U · V · W',
+                        style: t.label.copyWith(fontSize: 5, color: p.fgDim),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Expanded(
+                    child: CustomPaint(painter: _PhaseMiniPainter(palette: p)),
+                  ),
+                  Row(
+                    children: <Widget>[
+                      Text(
+                        'U 124.6°',
+                        style: t.label.copyWith(
+                          fontSize: 5,
+                          color: p.valueCyan,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        'V 244.6°',
+                        style: t.label.copyWith(
+                          fontSize: 5,
+                          color: p.valueGreen,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 5, 8, 8),
+            child: Row(
+              children: <Widget>[
+                Text(
+                  'VISUAL PROOF 0.1',
+                  style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                ),
+                const Spacer(),
+                Text(
+                  'NO HW',
+                  style: t.label.copyWith(fontSize: 5, color: p.valueOrange),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _railRow(GuiTypeScale t, String key, String value, [Color? color]) {
+    final p = GuiPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2.5),
+      child: Row(
+        children: <Widget>[
+          Text(key, style: t.label.copyWith(fontSize: 8, color: p.fgMute)),
+          const Spacer(),
+          Flexible(
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.dense.copyWith(fontSize: 9, color: color ?? p.fg),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statusBar(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    return Container(
+      height: 25,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: p.bgPanel,
+        border: Border(top: BorderSide(color: p.line)),
+      ),
+      child: Row(
+        children: <Widget>[
+          Text(
+            'G6618',
+            style: t.dense.copyWith(fontSize: 9, color: p.fgStrong),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            'SERVO CONTROL / HOST TOOL',
+            style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+          ),
+          const Spacer(),
+          Text(
+            'USB CDC · DFU 1.1 · ENCODER KTH7823 ×2 · FOC SVPWM',
+            style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+          ),
+          const Spacer(),
+          Text('REV 0.1', style: t.label.copyWith(fontSize: 6, color: p.fgDim)),
+          const SizedBox(width: 8),
+          Text(
+            widget.state.connected ? 'LIVE' : 'STANDBY',
+            style: t.label.copyWith(
+              fontSize: 6,
+              color: widget.state.connected ? p.stNormal : p.valueOrange,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PhaseMiniPainter extends CustomPainter {
+  _PhaseMiniPainter({required this.palette});
+
+  final GuiPalette palette;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final r = math.min(size.width, size.height) * 0.38;
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = palette.lineDim,
+    );
+    for (var i = 0; i < 3; i++) {
+      final a = -math.pi / 2 + i * math.pi * 2 / 3;
+      final color = <Color>[
+        palette.valueCyan,
+        palette.valueGreen,
+        palette.valueMagenta,
+      ][i];
+      final p = c + Offset(math.cos(a) * r, math.sin(a) * r);
+      canvas.drawLine(
+        c,
+        p,
+        Paint()
+          ..color = color.withValues(alpha: 0.82)
+          ..strokeWidth = 2,
+      );
+      canvas.drawCircle(p, 2.4, Paint()..color = color);
+    }
+    canvas.drawCircle(c, 3, Paint()..color = palette.fgDim);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PhaseMiniPainter old) => old.palette != palette;
+}
+
+class _ConnectionDialog extends StatefulWidget {
+  const _ConnectionDialog({required this.state});
+
+  final AppState state;
+
+  @override
+  State<_ConnectionDialog> createState() => _ConnectionDialogState();
+}
+
+class _ConnectionDialogState extends State<_ConnectionDialog> {
+  late final TextEditingController _addr = TextEditingController(
+    text: '127.0.0.1:9000',
+  );
+  bool _busy = false;
+  bool _usb = false;
+  String _error = '';
+
+  @override
+  void dispose() {
+    _addr.dispose();
+    super.dispose();
+  }
+
+  Future<void> _connect() async {
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    final ok = await widget.state.connect(_usb ? 'usb' : _addr.text.trim());
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _error = ok ? '' : widget.state.lastError;
+    });
+    if (ok) Navigator.of(context).pop(true);
+  }
+
+  Future<void> _disconnect() async {
+    setState(() => _busy = true);
+    await widget.state.disconnect();
+    if (!mounted) return;
+    setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    return AlertDialog(
+      backgroundColor: p.bgPanel,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+      title: Text('连接设备', style: t.sectionTitle.copyWith(fontSize: 15)),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                GestureDetector(
+                  onTap: () => setState(() => _usb = false),
+                  child: HostChip(label: 'TCP', color: p.accent, filled: !_usb),
+                ),
+                const SizedBox(width: 6),
+                GestureDetector(
+                  onTap: () => setState(() => _usb = true),
+                  child: HostChip(
+                    label: 'USB BULK',
+                    color: p.valueGreen,
+                    filled: _usb,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  widget.state.connected ? 'CONNECTED' : 'OFFLINE',
+                  style: t.label.copyWith(
+                    fontSize: 7,
+                    color: widget.state.connected ? p.stNormal : p.fgMute,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _addr,
+              enabled: !widget.state.connected && !_usb,
+              style: t.dense.copyWith(fontSize: 13, color: p.fgStrong),
+              decoration: const InputDecoration(hintText: '127.0.0.1:9000'),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              _usb ? 'USB BULK：自动查找 34B7:6618 的 WinUSB interface 0（无需 COM 口号）' : '模拟器：先运行 cargo run -p gui-sim -- --port 9000 --config ../config',
+              style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+            ),
+            if (_error.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 8),
+              Text(
+                _error,
+                style: t.label.copyWith(fontSize: 8, color: p.stFault),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        GuiButton(
+          label: '取消',
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+        ),
+        if (widget.state.connected)
+          GuiButton(
+            label: '断开',
+            variant: GuiButtonVariant.danger,
+            onPressed: _busy ? null : _disconnect,
+          ),
+        GuiButton(
+          label: _busy ? '连接中…' : '连接',
+          variant: GuiButtonVariant.primary,
+          onPressed: _busy || widget.state.connected ? null : _connect,
+        ),
+      ],
+    );
+  }
+}

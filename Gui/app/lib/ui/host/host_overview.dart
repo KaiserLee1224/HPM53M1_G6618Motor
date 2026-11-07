@@ -1,0 +1,1428 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../../state/app_state.dart';
+import '../../theme/gui_palette.dart';
+import '../../theme/gui_type.dart';
+import '../../widgets/gui_button.dart';
+import '../../widgets/param_controls.dart';
+import '../toast_overlay.dart';
+import 'host_widgets.dart';
+
+class HostOverviewPage extends StatelessWidget {
+  const HostOverviewPage({
+    super.key,
+    required this.state,
+    required this.logs,
+    required this.onLog,
+    required this.onOpenTune,
+    required this.onOpenScope,
+  });
+
+  final AppState state;
+  final List<HostLogEntry> logs;
+  final void Function(String kind, String message) onLog;
+  final VoidCallback onOpenTune;
+  final VoidCallback onOpenScope;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final h = constraints.maxHeight;
+        final top = math.max(300.0, h * 0.40);
+        final middle = math.max(245.0, h * 0.36);
+        final bottom = math.max(170.0, h - top - middle - 12);
+        return SingleChildScrollView(
+          child: SizedBox(
+            height: top + middle + bottom + 12,
+            child: Column(
+              children: <Widget>[
+                SizedBox(
+                  height: top,
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(flex: 7, child: _DriveOverview(state: state)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        flex: 4,
+                        child: HostQuickControl(state: state, onLog: onLog),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: middle,
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        flex: 7,
+                        child: _MiniWaveformPanel(
+                          state: state,
+                          onOpenScope: onOpenScope,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(flex: 4, child: _ProtectionPanel(state: state)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: bottom,
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        flex: 7,
+                        child: _ParameterOverview(
+                          state: state,
+                          onOpenTune: onOpenTune,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(flex: 4, child: _EventLogPanel(logs: logs)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _DriveOverview extends StatelessWidget {
+  const _DriveOverview({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final s = state.status;
+    final valid = s != null;
+    final rotorRpm = state.rpmRotor ?? 0.0;
+    final outputRpm = state.rpmOutput ?? 0.0;
+    final phaseRms = phaseRmsOf(s);
+    final torqueEst = phaseRms * 0.117;
+    final run = s?.motorRunning ?? false;
+    final fault = state.latchedFlags != 0 || (s?.faultFlags ?? 0) != 0;
+    return HostPanel(
+      index: 'A1',
+      title: '驱动总览',
+      latin: 'DRIVE OVERVIEW',
+      trailing: HostChip(
+        label: fault ? 'FAULT' : (run ? 'RUN 运行' : 'READY 待机'),
+        color: fault ? p.stFault : (run ? p.stNormal : p.stWarn),
+        filled: true,
+        icon: Icons.circle,
+      ),
+      footer: HostPanelFoot(
+        left: 'ROTOR 0–3300 RPM   ·   OUTPUT 0–66 RPM',
+        right:
+            'REALTIME · ${state.freshnessOf(AppState.statusTileKey('ENC_R')).name.toUpperCase()}',
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(7, 5, 7, 5),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              flex: 7,
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: HostEncoderGauge(
+                      title: '转子',
+                      latin: 'ROTOR',
+                      angleDeg: s?.encRotorDeg ?? 0,
+                      rpm: rotorRpm,
+                      maxRpm: 3300,
+                      color: p.valueCyan,
+                      rangeLabel: '0–3300',
+                      direction: valid
+                          ? (outputRpm > 0.05
+                                ? 'FWD / 正转'
+                                : (outputRpm < -0.05 ? 'REV / 反转' : 'ENC HOLD'))
+                          : 'WAIT LINK',
+                      scaleLabel: rotorRpm.abs() > 120 ? 'VIS CAP' : 'ENC',
+                    ),
+                  ),
+                  _RatioBridge(rpm: outputRpm),
+                  Expanded(
+                    child: HostEncoderGauge(
+                      title: '出轴',
+                      latin: 'OUTPUT',
+                      angleDeg: s?.encOutputDeg ?? 0,
+                      rpm: outputRpm,
+                      maxRpm: 66,
+                      color: p.valueGreen,
+                      rangeLabel: '0–66',
+                      direction: valid
+                          ? (outputRpm > 0.05
+                                ? 'FWD / 正转'
+                                : (outputRpm < -0.05 ? 'REV / 反转' : 'ENC HOLD'))
+                          : 'WAIT LINK',
+                      scaleLabel: 'ENC',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            SizedBox(
+              width: 270,
+              child: Column(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      children: <Widget>[
+                        Expanded(
+                          child: Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: HostMetricCard(
+                                  label: '转矩',
+                                  latin: 'TORQUE EST',
+                                  value: valid
+                                      ? torqueEst.toStringAsFixed(2)
+                                      : '—',
+                                  unit: 'N·m',
+                                  color: p.valueMagenta,
+                                  meter: valid ? torqueEst / 5 : 0,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: HostMetricCard(
+                                  label: 'Iq 电流',
+                                  latin: 'CURRENT EST',
+                                  value: valid
+                                      ? phaseRms.toStringAsFixed(2)
+                                      : '—',
+                                  unit: 'A',
+                                  color: p.valueGreen,
+                                  meter: valid ? phaseRms / 10 : 0,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Expanded(
+                          child: Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: HostMetricCard(
+                                  label: '母线电压',
+                                  latin: 'DC BUS',
+                                  value: valid
+                                      ? s.vbus.toStringAsFixed(1)
+                                      : '—',
+                                  unit: 'V',
+                                  color: p.valueCyan,
+                                  meter: valid ? s.vbus / 60 : 0,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: HostDualTempCard(
+                                  motor: valid
+                                      ? '${s.ntcTemp.toStringAsFixed(1)}°C'
+                                      : '—',
+                                  drive: '—',
+                                  motorMeter: valid
+                                      ? (s.ntcTemp.clamp(0, 100) / 100)
+                                      : 0,
+                                  driveMeter: 0,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  SizedBox(
+                    height: 73,
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(child: _StatusWord(state: state)),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: _SessionData(state: state, torque: torqueEst),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RatioBridge extends StatelessWidget {
+  const _RatioBridge({required this.rpm});
+
+  final double rpm;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    return SizedBox(
+      width: 43,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          Text('RATIO', style: t.label.copyWith(fontSize: 6, color: p.fgMute)),
+          const SizedBox(height: 3),
+          Text(
+            '50:1',
+            style: t.data.copyWith(fontSize: 19, color: p.valueMagenta),
+          ),
+          const SizedBox(height: 5),
+          Icon(Icons.arrow_forward, size: 18, color: p.accent),
+          const SizedBox(height: 4),
+          Text('50×', style: t.label.copyWith(fontSize: 7, color: p.fgDim)),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatusWord extends StatelessWidget {
+  const _StatusWord({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    final run = state.status?.motorRunning ?? false;
+    final fault = state.latchedFlags != 0;
+    final bits = <(String, bool)>[
+      ('RDY', state.connected),
+      ('RUN', run),
+      ('EN', run),
+      ('FLT', fault),
+      ('OVL', false),
+      ('STO', false),
+    ];
+    return Container(
+      padding: const EdgeInsets.fromLTRB(7, 5, 6, 4),
+      decoration: BoxDecoration(
+        border: Border.all(color: p.lineDim),
+        color: p.bgBase.withValues(alpha: 0.22),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Text('状态字', style: t.body.copyWith(fontSize: 10, color: p.fgDim)),
+              const Spacer(),
+              Text(
+                '0x00A5',
+                style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 3,
+            runSpacing: 3,
+            children: <Widget>[
+              for (final (label, on) in bits)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: on
+                          ? p.stNormal.withValues(alpha: 0.55)
+                          : p.lineDim,
+                    ),
+                    color: on
+                        ? p.stNormal.withValues(alpha: 0.08)
+                        : Colors.transparent,
+                  ),
+                  child: Text(
+                    label,
+                    style: t.label.copyWith(
+                      fontSize: 6,
+                      color: on ? p.stNormal : p.fgMute,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SessionData extends StatelessWidget {
+  const _SessionData({required this.state, required this.torque});
+
+  final AppState state;
+  final double torque;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    final uptime = state.sessionUptime;
+    final load = (torque.abs() / 5 * 100).clamp(0.0, 100.0);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(7, 5, 6, 4),
+      decoration: BoxDecoration(
+        border: Border.all(color: p.lineDim),
+        color: p.bgBase.withValues(alpha: 0.22),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Text(
+                '运行数据',
+                style: t.body.copyWith(fontSize: 10, color: p.fgDim),
+              ),
+              const Spacer(),
+              Text(
+                'SESSION',
+                style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+              ),
+            ],
+          ),
+          const Spacer(),
+          _kv(context, t, '运行时长', uptime == null ? '—' : formatUptime(uptime)),
+          const SizedBox(height: 2),
+          _kv(context, t, '负载率', '${load.toStringAsFixed(1)}%'),
+        ],
+      ),
+    );
+  }
+
+  Widget _kv(BuildContext context, GuiTypeScale t, String key, String value) {
+    final p = GuiPalette.of(context);
+    return Row(
+      children: <Widget>[
+        Text(key, style: t.body.copyWith(fontSize: 9, color: p.fgMute)),
+        const Spacer(),
+        Text(value, style: t.dense.copyWith(fontSize: 10, color: p.fg)),
+      ],
+    );
+  }
+}
+
+double phaseRmsOf(StatusDto? s) {
+  if (s == null) return 0;
+  return math.sqrt((s.iU * s.iU + s.iV * s.iV + s.iW * s.iW) / 3);
+}
+
+String formatUptime(Duration d) {
+  final h = d.inHours.toString().padLeft(2, '0');
+  final m = (d.inMinutes % 60).toString().padLeft(2, '0');
+  final s = (d.inSeconds % 60).toString().padLeft(2, '0');
+  return '$h:$m:$s';
+}
+
+String fmtTiny(double v, [int decimals = 1]) {
+  if (v.abs() < 0.0005) return '0';
+  return v.toStringAsFixed(decimals);
+}
+
+class HostQuickControl extends StatefulWidget {
+  const HostQuickControl({super.key, required this.state, required this.onLog});
+
+  final AppState state;
+  final void Function(String kind, String message) onLog;
+
+  @override
+  State<HostQuickControl> createState() => _HostQuickControlState();
+}
+
+class _HostQuickControlState extends State<HostQuickControl> {
+  int _mode = 2;
+  double _target = 0;
+  late final TextEditingController _targetCtrl = TextEditingController(
+    text: '0.0',
+  );
+
+  static const List<(int, String, String)> _modes = <(int, String, String)>[
+    (2, '速度', 'SPEED'),
+    (1, '转矩', 'TORQUE'),
+    (3, '位置', 'POSITION'),
+    (4, 'MIT', 'IMPEDANCE'),
+    (5, '电流', 'CURRENT'),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    final m = widget.state.ctrlMode;
+    _mode = m >= 1 && m <= 3 ? m : 2;
+  }
+
+  @override
+  void dispose() {
+    _targetCtrl.dispose();
+    super.dispose();
+  }
+
+  String get _title => switch (_mode) {
+    1 => '目标转矩',
+    2 => '目标出轴转速',
+    _ => '目标位置',
+  };
+
+  String get _unit => switch (_mode) {
+    1 => 'N·m',
+    2 => 'rpm',
+    _ => '°',
+  };
+
+  double get _min => switch (_mode) {
+    1 => -5,
+    2 => -66,
+    _ => -180,
+  };
+
+  double get _max => switch (_mode) {
+    1 => 5,
+    2 => 66,
+    _ => 180,
+  };
+
+  String get _hint => switch (_mode) {
+    1 => '±5 N·m · 中心 0',
+    2 => '±66 rpm · 中心 0',
+    _ => '±180° · 中心 0',
+  };
+
+  String get _loop => switch (_mode) {
+    1 => 'TARGET → Iq* → 电流 PI → FOC',
+    2 => 'TARGET → 速度 PI → Iq → FOC',
+    _ => 'TARGET → 位置 P → 速度环 → FOC',
+  };
+
+  List<(String, String)> get _previewKeys => switch (_mode) {
+    1 => <(String, String)>[
+      ('software.control.current_loop.kp', 'Kp'),
+      ('software.control.current_loop.ki', 'Ki'),
+    ],
+    2 => <(String, String)>[
+      ('software.control.speed_loop.kp', 'Kp'),
+      ('software.control.speed_loop.ki', 'Ki'),
+    ],
+    _ => <(String, String)>[
+      ('software.control.angle_loop.kp', 'Kp'),
+      ('software.control.angle_loop.ki', 'Ki'),
+    ],
+  };
+
+  void _setMode(int mode) {
+    if (mode > 3) {
+      showGuiToast(context, '当前协议仅暴露速度 / 转矩 / 位置三种运动模式', tone: ToastTone.warn);
+      return;
+    }
+    if (widget.state.motorRunning) {
+      showGuiToast(context, '请先停止后再切换控制模式', tone: ToastTone.warn);
+      return;
+    }
+    setState(() {
+      _mode = mode;
+      _target = 0;
+      _targetCtrl.text = '0.0';
+    });
+    widget.onLog(
+      'MODE',
+      '控制模式切换为 ${_modes.firstWhere((e) => e.$1 == mode).$2}',
+    );
+  }
+
+  void _setTarget(double value) {
+    final v = value.clamp(_min, _max).toDouble();
+    setState(() {
+      _target = _scale(v);
+      _targetCtrl.text = _target.toStringAsFixed(_mode == 1 ? 2 : 1);
+    });
+  }
+
+  double _scale(double v) =>
+      (v * (_mode == 1 ? 100 : 10)).roundToDouble() / (_mode == 1 ? 100 : 10);
+
+  Future<void> _applyTarget() async {
+    if (!widget.state.connected) {
+      showGuiToast(context, '请先连接设备', tone: ToastTone.warn);
+      return;
+    }
+    final okMode = await widget.state.setCtrlMode(_mode);
+    if (!okMode) {
+      if (mounted)
+        showGuiToast(
+          context,
+          '模式设置失败：${widget.state.lastError}',
+          tone: ToastTone.error,
+        );
+      return;
+    }
+    final ok = switch (_mode) {
+      1 => await widget.state.setTorque(_target),
+      2 => await widget.state.setSpeed(_target),
+      _ => await widget.state.setAngle(_target),
+    };
+    if (!mounted) return;
+    if (ok) {
+      widget.onLog(
+        'OK',
+        '目标 ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit 已下发',
+      );
+      showGuiToast(context, '目标已下发', tone: ToastTone.success);
+    } else {
+      showGuiToast(
+        context,
+        '下发失败：${widget.state.lastError}',
+        tone: ToastTone.error,
+      );
+    }
+  }
+
+  Future<void> _testRun() async {
+    if (!widget.state.connected) {
+      showGuiToast(context, '请先连接设备', tone: ToastTone.warn);
+      return;
+    }
+    await _applyTarget();
+    if (!mounted || !widget.state.connected) return;
+    final ok = await widget.state.ctrlStart();
+    if (!mounted) return;
+    widget.onLog(
+      ok ? 'RUN' : 'ERR',
+      ok
+          ? '测试运行 · $_title ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit'
+          : '启动失败：${widget.state.lastError}',
+    );
+    showGuiToast(
+      context,
+      ok ? '测试运行已启动' : '启动失败：${widget.state.lastError}',
+      tone: ok ? ToastTone.success : ToastTone.error,
+    );
+  }
+
+  Future<void> _stop() async {
+    final ok = await widget.state.ctrlStop();
+    if (!mounted) return;
+    widget.onLog(
+      ok ? 'OK' : 'ERR',
+      ok ? '运动停止' : '停止失败：${widget.state.lastError}',
+    );
+    showGuiToast(
+      context,
+      ok ? '已停止' : '停止失败：${widget.state.lastError}',
+      tone: ok ? ToastTone.info : ToastTone.error,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    return HostPanel(
+      index: 'A2',
+      title: '快速控制',
+      latin: 'QUICK CONTROL',
+      trailing: Text(
+        'PROTOCOL v1.6',
+        style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                for (final (id, zh, en) in _modes) ...<Widget>[
+                  Expanded(
+                    child: _ModeButton(
+                      zh: zh,
+                      en: en,
+                      active: _mode == id,
+                      enabled: id <= 3,
+                      onTap: () => _setMode(id),
+                    ),
+                  ),
+                  if (id != _modes.last.$1) const SizedBox(width: 2),
+                ],
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: <Widget>[
+                Text(
+                  _loop,
+                  style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+                ),
+                const Spacer(),
+                Text(
+                  _mode == 2
+                      ? 'SPEED LOOP'
+                      : (_mode == 1 ? 'TORQUE LOOP' : 'POSITION LOOP'),
+                  style: t.label.copyWith(fontSize: 6, color: p.accent),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.fromLTRB(8, 6, 6, 6),
+              decoration: BoxDecoration(
+                border: Border.all(color: p.line),
+                gradient: LinearGradient(
+                  colors: <Color>[
+                    p.accent.withValues(alpha: 0.08),
+                    p.bgBase.withValues(alpha: 0.25),
+                  ],
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Text(
+                              _title,
+                              style: t.body.copyWith(
+                                fontSize: 11,
+                                color: p.fgDim,
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              _hint,
+                              style: t.label.copyWith(
+                                fontSize: 6,
+                                color: p.fgMute,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: <Widget>[
+                            SizedBox(
+                              width: 100,
+                              child: TextField(
+                                controller: _targetCtrl,
+                                keyboardType: TextInputType.number,
+                                onSubmitted: (v) =>
+                                    _setTarget(double.tryParse(v) ?? 0),
+                                style: t.data.copyWith(
+                                  fontSize: 40,
+                                  height: 0.8,
+                                  color: p.fgStrong,
+                                ),
+                                decoration: const InputDecoration(
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                ),
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 3),
+                              child: Text(
+                                _unit,
+                                style: t.label.copyWith(
+                                  fontSize: 8,
+                                  color: p.accent,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  GuiButton(label: '下发', onPressed: _applyTarget),
+                ],
+              ),
+            ),
+            const SizedBox(height: 7),
+            _BipolarSlider(
+              value: _target,
+              min: _min,
+              max: _max,
+              onChanged: _setTarget,
+            ),
+            const SizedBox(height: 2),
+            Row(
+              children: <Widget>[
+                Text(
+                  '${_min.toStringAsFixed(0)} ${_mode == 2 ? 'REV' : ''}',
+                  style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+                ),
+                const Spacer(),
+                Text(
+                  '0 · CENTER',
+                  style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+                ),
+                const Spacer(),
+                Text(
+                  '+${_max.toStringAsFixed(0)} ${_mode == 2 ? 'FWD' : ''}',
+                  style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+                ),
+              ],
+            ),
+            const SizedBox(height: 5),
+            Row(
+              children: <Widget>[
+                for (final (name, label) in _previewKeys) ...<Widget>[
+                  Expanded(
+                    child: _ParamPreview(
+                      label: label,
+                      value: paramDisplay(widget.state, name),
+                    ),
+                  ),
+                  if (name != _previewKeys.last.$1) const SizedBox(width: 4),
+                ],
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  flex: 2,
+                  child: GuiButton(
+                    label: '▶  测试运行',
+                    variant: GuiButtonVariant.primary,
+                    onPressed: _testRun,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: GuiButton(
+                    label: '■ 停止',
+                    variant: GuiButtonVariant.danger,
+                    onPressed: widget.state.motorRunning ? _stop : null,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 5),
+            GuiButton(
+              label: '急停 / E-STOP',
+              variant: GuiButtonVariant.danger,
+              onPressed: _stop,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '▲ 运动命令受设备联锁约束；参数写入请到调谐页完成。',
+              style: t.label.copyWith(fontSize: 7, color: p.valueOrange),
+            ),
+          ],
+        ),
+      ),
+      footer: HostPanelFoot(
+        left:
+            'SET ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit · ${_target == 0 ? 'CENTER' : (_target > 0 ? 'FWD' : 'REV')}',
+        right: widget.state.motorRunning ? 'RUN' : 'OFF',
+      ),
+    );
+  }
+}
+
+class _ModeButton extends StatelessWidget {
+  const _ModeButton({
+    required this.zh,
+    required this.en,
+    required this.active,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final String zh;
+  final String en;
+  final bool active;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    final color = active
+        ? p.accent
+        : (enabled ? p.fgDim : p.fgMute.withValues(alpha: 0.5));
+    return GestureDetector(
+      onTap: enabled ? onTap : null,
+      child: Container(
+        height: 33,
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        decoration: BoxDecoration(
+          color: active
+              ? p.accent.withValues(alpha: 0.15)
+              : p.bgBase.withValues(alpha: 0.20),
+          border: Border.all(
+            color: active ? p.accent.withValues(alpha: 0.75) : p.lineDim,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Text(
+              zh,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.body.copyWith(fontSize: 10, color: color),
+            ),
+            Text(
+              en,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.label.copyWith(
+                fontSize: 5,
+                color: active ? p.accent : p.fgMute,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ParamPreview extends StatelessWidget {
+  const _ParamPreview({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+      decoration: BoxDecoration(border: Border.all(color: p.lineDim)),
+      child: Row(
+        children: <Widget>[
+          Text(label, style: t.label.copyWith(fontSize: 8, color: p.fgMute)),
+          const Spacer(),
+          Flexible(
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.dense.copyWith(fontSize: 12, color: p.fg),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BipolarSlider extends StatelessWidget {
+  const _BipolarSlider({
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.onChanged,
+  });
+
+  final double value;
+  final double min;
+  final double max;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    return SizedBox(
+      height: 27,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final x = ((value - min) / (max - min)).clamp(0.0, 1.0);
+          final center = ((0 - min) / (max - min)).clamp(0.0, 1.0);
+          final left = math.min(center, x);
+          final right = math.max(center, x);
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (d) => onChanged(
+              min + (d.localPosition.dx / constraints.maxWidth) * (max - min),
+            ),
+            onHorizontalDragUpdate: (d) => onChanged(
+              min + (d.localPosition.dx / constraints.maxWidth) * (max - min),
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: <Widget>[
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  child: Container(height: 1, color: p.line),
+                ),
+                Positioned(
+                  left: constraints.maxWidth * center - 1,
+                  child: Container(width: 2, height: 13, color: p.fgMute),
+                ),
+                Positioned(
+                  left: constraints.maxWidth * left,
+                  width: constraints.maxWidth * (right - left),
+                  child: Container(
+                    height: 3,
+                    color: p.accent.withValues(alpha: 0.72),
+                  ),
+                ),
+                Positioned(
+                  left: constraints.maxWidth * x - 2,
+                  child: Container(
+                    width: 5,
+                    height: 19,
+                    decoration: BoxDecoration(
+                      color: p.bgPanel,
+                      border: Border.all(color: p.accent),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+String paramDisplay(AppState state, String name) {
+  final v = state.values[name];
+  if (v == null) return '—';
+  if (v.ty == 0) return f32FromRaw(v.raw).toStringAsFixed(2);
+  return v.raw.toString();
+}
+
+class _MiniWaveformPanel extends StatefulWidget {
+  const _MiniWaveformPanel({required this.state, required this.onOpenScope});
+
+  final AppState state;
+  final VoidCallback onOpenScope;
+
+  @override
+  State<_MiniWaveformPanel> createState() => _MiniWaveformPanelState();
+}
+
+class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
+  static const int _cap = 90;
+  final List<double> _out = List<double>.filled(_cap, 0, growable: true);
+  final List<double> _trq = List<double>.filled(_cap, 0, growable: true);
+  final List<double> _cur = List<double>.filled(_cap, 0, growable: true);
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 60), (_) {
+      if (!mounted) return;
+      final s = widget.state.status;
+      final rms = phaseRmsOf(s);
+      _out.removeAt(0);
+      _trq.removeAt(0);
+      _cur.removeAt(0);
+      _out.add(((widget.state.rpmOutput ?? 0) / 66).clamp(-1.2, 1.2));
+      _trq.add(((rms * 0.117) / 5).clamp(-1.2, 1.2));
+      _cur.add((rms / 10).clamp(-1.2, 1.2));
+      setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    final s = widget.state.status;
+    final rms = phaseRmsOf(s);
+    return HostPanel(
+      index: 'A3',
+      title: '实时波形',
+      latin: 'LIVE TELEMETRY',
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          HostChip(label: 'REC', color: p.stFault, filled: true),
+          const SizedBox(width: 5),
+          GestureDetector(
+            onTap: widget.onOpenScope,
+            child: HostChip(label: '波形页 →', color: p.accent),
+          ),
+        ],
+      ),
+      footer: HostPanelFoot(
+        left: 'CH1 出轴 · CH2 力矩 · CH3 电流',
+        right: s == null
+            ? 'NO DATA'
+            : 'SAMPLE ${widget.state.freshnessOf(AppState.statusTileKey('I_U')).name.toUpperCase()}',
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
+        child: Column(
+          children: <Widget>[
+            Expanded(
+              child: HostSparkline(
+                series: <List<double>>[_out, _trq, _cur],
+                colors: <Color>[p.valueCyan, p.valueMagenta, p.valueGreen],
+                labels: const <String>['CH1 出轴', 'CH2 力矩', 'CH3 电流'],
+                values: <String>[
+                  s == null
+                      ? '—'
+                      : '${(widget.state.rpmOutput ?? 0).toStringAsFixed(1)} rpm',
+                  s == null ? '—' : '${(rms * 0.117).toStringAsFixed(2)} N·m',
+                  s == null ? '—' : '${rms.toStringAsFixed(2)} A',
+                ],
+              ),
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: <Widget>[
+                Text(
+                  '1 kHz SAMPLE · 2.4 s WINDOW',
+                  style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+                ),
+                const Spacer(),
+                Text(
+                  'TIG AUTO',
+                  style: t.label.copyWith(fontSize: 6, color: p.fgDim),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProtectionPanel extends StatelessWidget {
+  const _ProtectionPanel({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    final s = state.status;
+    final rms = phaseRmsOf(s);
+    final torque = rms * 0.117;
+    return HostPanel(
+      index: 'A4',
+      title: '保护门限',
+      latin: 'PROTECTION',
+      trailing: Text(
+        'READ ONLY',
+        style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+      ),
+      footer: const HostPanelFoot(
+        left: 'INTERLOCK · 电机 ≥ 80 °C 降额 / 驱动 ≥ 85 °C 保护',
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
+        child: Column(
+          children: <Widget>[
+            _LimitRow(
+              label: '母线电压',
+              en: 'DC BUS',
+              value: s == null ? '—' : '${s.vbus.toStringAsFixed(1)} V',
+              ratio: s == null ? 0 : s.vbus / 60,
+              color: p.valueCyan,
+            ),
+            _LimitRow(
+              label: '相电流',
+              en: 'PHASE RMS',
+              value: s == null ? '—' : '${rms.toStringAsFixed(2)} A',
+              ratio: s == null ? 0 : rms / 10,
+              color: p.valueGreen,
+            ),
+            _LimitRow(
+              label: '电机温度',
+              en: 'MOTOR NTC',
+              value: s == null ? '—' : '${s.ntcTemp.toStringAsFixed(1)} °C',
+              ratio: s == null ? 0 : s.ntcTemp / 100,
+              color: p.valueOrange,
+            ),
+            _LimitRow(
+              label: '驱动温度',
+              en: 'DRIVE NTC',
+              value: '—',
+              ratio: 0,
+              color: p.valueRed,
+            ),
+            _LimitRow(
+              label: '转矩负载',
+              en: 'TORQUE LOAD',
+              value: s == null ? '—' : '${torque.toStringAsFixed(2)} N·m',
+              ratio: torque / 5,
+              color: p.valueMagenta,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LimitRow extends StatelessWidget {
+  const _LimitRow({
+    required this.label,
+    required this.en,
+    required this.value,
+    required this.ratio,
+    required this.color,
+  });
+
+  final String label;
+  final String en;
+  final String value;
+  final double ratio;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 1),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Text(
+                  label,
+                  style: t.body.copyWith(fontSize: 10, color: p.fgDim),
+                ),
+                const SizedBox(width: 6),
+                Text(en, style: t.label.copyWith(fontSize: 5, color: p.fgMute)),
+                const Spacer(),
+                Text(
+                  value,
+                  style: t.dense.copyWith(fontSize: 10, color: color),
+                ),
+              ],
+            ),
+            const SizedBox(height: 3),
+            HostMeterBar(value: ratio.clamp(0, 1), color: color, height: 4),
+            const SizedBox(height: 1),
+            Row(
+              children: <Widget>[
+                Text(
+                  '0',
+                  style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                ),
+                const Spacer(),
+                Text(
+                  '100%',
+                  style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ParameterOverview extends StatelessWidget {
+  const _ParameterOverview({required this.state, required this.onOpenTune});
+
+  final AppState state;
+  final VoidCallback onOpenTune;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    final cards = <(String, String, String, String, String, String, Color)>[
+      (
+        '电流环',
+        'CURRENT',
+        'software.control.current_loop.kp',
+        'Kp',
+        'software.control.current_loop.ki',
+        'Ki',
+        p.valueGreen,
+      ),
+      (
+        '速度环',
+        'SPEED',
+        'software.control.speed_loop.kp',
+        'Kp',
+        'software.control.speed_loop.ki',
+        'Ki',
+        p.valueCyan,
+      ),
+      (
+        '位置环',
+        'POSITION',
+        'software.control.angle_loop.kp',
+        'Kp',
+        'software.control.angle_loop.ki',
+        'Ki',
+        p.valueMagenta,
+      ),
+      (
+        'MIT 阻抗',
+        'IMPEDANCE',
+        'software.control.mit.kp',
+        'Kp',
+        'software.control.mit.kd',
+        'Kd',
+        p.valueOrange,
+      ),
+    ];
+    return HostPanel(
+      index: 'A5',
+      title: '参数速览',
+      latin: 'PARAMETER OVERVIEW',
+      trailing: GestureDetector(
+        onTap: onOpenTune,
+        child: HostChip(label: '打开调谐 →', color: p.accent),
+      ),
+      footer: const HostPanelFoot(left: 'READ ONLY · LIVE SNAPSHOT · 修改请进入调谐页'),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
+        child: Row(
+          children: <Widget>[
+            for (var i = 0; i < cards.length; i++) ...<Widget>[
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(7, 6, 7, 5),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: p.lineDim),
+                    color: p.bgBase.withValues(alpha: 0.20),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Container(width: 2, height: 14, color: cards[i].$7),
+                          const SizedBox(width: 5),
+                          Text(
+                            cards[i].$1,
+                            style: t.body.copyWith(
+                              fontSize: 11,
+                              color: p.fgDim,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            cards[i].$2,
+                            style: t.label.copyWith(
+                              fontSize: 5,
+                              color: p.fgMute,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Spacer(),
+                      Row(
+                        children: <Widget>[
+                          Text(
+                            cards[i].$4,
+                            style: t.label.copyWith(
+                              fontSize: 7,
+                              color: p.fgMute,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            paramDisplay(state, cards[i].$3),
+                            style: t.data.copyWith(
+                              fontSize: 20,
+                              color: cards[i].$7,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: <Widget>[
+                          Text(
+                            cards[i].$6,
+                            style: t.label.copyWith(
+                              fontSize: 7,
+                              color: p.fgMute,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            paramDisplay(state, cards[i].$5),
+                            style: t.data.copyWith(
+                              fontSize: 20,
+                              color: cards[i].$7,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (i != cards.length - 1) const SizedBox(width: 4),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EventLogPanel extends StatelessWidget {
+  const _EventLogPanel({required this.logs});
+
+  final List<HostLogEntry> logs;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    return HostPanel(
+      index: 'A6',
+      title: '事件记录',
+      latin: 'EVENT LOG',
+      trailing: HostChip(label: 'LIVE', color: p.stNormal, filled: true),
+      footer: const HostPanelFoot(
+        left: 'RING 512 · 本地会话记录',
+        right: 'AUTO SCROLL',
+      ),
+      child: HostLogList(entries: logs, maxVisible: 4),
+    );
+  }
+}

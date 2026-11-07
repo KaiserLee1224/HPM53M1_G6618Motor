@@ -4,10 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:g6618_gui/main.dart';
 import 'package:g6618_gui/state/app_state.dart';
 import 'package:g6618_gui/theme/gui_theme.dart';
-import 'package:g6618_gui/ui/bottom_bar.dart';
-import 'package:g6618_gui/ui/encoder_zone.dart';
-import 'package:g6618_gui/ui/single_page.dart';
-import 'package:g6618_gui/ui/top_bar.dart';
+import 'package:g6618_gui/ui/host/host_shell.dart';
+import 'package:g6618_gui/ui/host/host_widgets.dart';
 
 void main() {
   testWidgets('single page renders top bar, zones and persistent bottom bar', (
@@ -20,13 +18,11 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const GuiApp());
 
-    expect(find.byType(SinglePage), findsOneWidget);
-    expect(find.byType(TopBar), findsOneWidget);
-    // The encoder zone is stacked on the flat monitor page, so it is built and
-    // on stage by default.
-    expect(find.byType(EncoderZone), findsOneWidget);
-    expect(find.byType(BottomBar), findsOneWidget);
-    expect(find.text('DEVICE ID PENDING'), findsOneWidget);
+    expect(find.byType(HostShell), findsOneWidget);
+    expect(find.byType(BrandEmblem), findsOneWidget);
+    expect(find.text('运行总览'), findsOneWidget);
+    expect(find.text('快速控制'), findsOneWidget);
+    expect(find.text('实时波形'), findsOneWidget);
 
     final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(app.theme?.useMaterial3, isTrue);
@@ -61,7 +57,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const Key('window_frame')),
-        matching: find.byType(SinglePage),
+        matching: find.byType(HostShell),
       ),
       findsOneWidget,
     );

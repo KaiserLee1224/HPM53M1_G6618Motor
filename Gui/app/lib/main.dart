@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,7 +9,7 @@ import 'bridge/frb/api.dart' as frb;
 import 'bridge/frb/frb_generated.dart';
 import 'state/app_state.dart';
 import 'theme/gui_theme.dart';
-import 'ui/single_page.dart';
+import 'ui/host/host_shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,8 +37,8 @@ Future<void> _configureWindow() async {
   try {
     await windowManager.ensureInitialized();
     const windowOptions = WindowOptions(
-      size: Size(1280, 800),
-      minimumSize: Size(1024, 640),
+      size: Size(1600, 1000),
+      minimumSize: Size(1280, 800),
       center: true,
       title: 'Gui',
       titleBarStyle: TitleBarStyle.hidden,
@@ -119,6 +121,7 @@ class BridgeStartupErrorApp extends StatelessWidget {
 
 class _GuiAppState extends State<GuiApp> {
   late final AppState _state = AppState();
+  bool _light = false;
 
   /// Native/Material window title: `Gui`, or `Gui · <device>` once the
   /// PROTO_INFO handshake has named the device.
@@ -128,6 +131,14 @@ class _GuiAppState extends State<GuiApp> {
   void initState() {
     super.initState();
     _state.addListener(_syncWindowTitle);
+    // Optional launch-time connection for bench tests / CI:
+    //   G6618_AUTOCONNECT=127.0.0.1:9000  or  G6618_AUTOCONNECT=usb
+    final auto = Platform.environment['G6618_AUTOCONNECT'];
+    if (auto != null && auto.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _state.connect(auto);
+      });
+    }
   }
 
   @override
@@ -156,17 +167,27 @@ class _GuiAppState extends State<GuiApp> {
       builder: (context, _) => MaterialApp(
         title: _windowTitle,
         debugShowCheckedModeBanner: false,
-        theme: buildGuiTheme(),
-        // v5 window chrome: one bright cyan 1.5px square outline drawn inside
-        // the native frame, over the void background. The whole page — top bar
-        // and bottom bar included — nests inside it with no gap.
+        theme: buildGuiTheme(
+          palette: _light ? const GuiPalette.light() : const GuiPalette(),
+        ),
         home: Container(
           key: const Key('window_frame'),
           decoration: BoxDecoration(
-            color: const GuiPalette().bgVoid,
-            border: Border.all(color: const GuiPalette().accent, width: 1.5),
+            color: _light
+                ? const GuiPalette.light().bgVoid
+                : const GuiPalette().bgVoid,
+            border: Border.all(
+              color: _light
+                  ? const GuiPalette.light().accent
+                  : const GuiPalette().accent,
+              width: 1.5,
+            ),
           ),
-          child: SinglePage(state: _state),
+          child: HostShell(
+            state: _state,
+            lightTheme: _light,
+            onToggleTheme: () => setState(() => _light = !_light),
+          ),
         ),
       ),
     );

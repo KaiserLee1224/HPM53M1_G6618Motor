@@ -414,6 +414,7 @@ dependencies = [
  "flutter_rust_bridge",
  "gui-core",
  "gui-sim",
+ "nusb",
  "tokio",
 ]
 

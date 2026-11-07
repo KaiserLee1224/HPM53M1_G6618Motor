@@ -4,21 +4,46 @@ use gui_core::params::{
 };
 use gui_core::proto::{cmd, ctrl};
 use gui_core::session::{RequestKind, Session, SessionError};
-use gui_core::transport::TcpTransport;
+use gui_core::transport::{TcpTransport, Transport};
+use crate::usb_transport::UsbTransport;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use tokio::sync::Mutex;
 
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-static CLIENT: OnceLock<Mutex<Option<Session<TcpTransport>>>> = OnceLock::new();
+static CLIENT: OnceLock<Mutex<Option<Session<AnyTransport>>>> = OnceLock::new();
 static CONNECTED: AtomicBool = AtomicBool::new(false);
 static RECONNECTS: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn runtime() -> &'static tokio::runtime::Runtime {
     RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().expect("tokio runtime"))
 }
-fn client() -> &'static Mutex<Option<Session<TcpTransport>>> {
+/// Transport carrier for the single global session. RPITIT is not
+/// object-safe, so the two concrete links are wrapped in a small enum instead
+/// of a trait object.
+pub enum AnyTransport {
+    Tcp(TcpTransport),
+    Usb(UsbTransport),
+}
+
+impl Transport for AnyTransport {
+    async fn write_all(&mut self, buf: &[u8]) -> Result<(), gui_core::transport::TransportError> {
+        match self {
+            Self::Tcp(t) => t.write_all(buf).await,
+            Self::Usb(t) => t.write_all(buf).await,
+        }
+    }
+
+    async fn read_some(&mut self, buf: &mut [u8]) -> Result<usize, gui_core::transport::TransportError> {
+        match self {
+            Self::Tcp(t) => t.read_some(buf).await,
+            Self::Usb(t) => t.read_some(buf).await,
+        }
+    }
+}
+
+fn client() -> &'static Mutex<Option<Session<AnyTransport>>> {
     CLIENT.get_or_init(|| Mutex::new(None))
 }
 
@@ -96,12 +121,19 @@ async fn request(cmd: u8, payload: Vec<u8>, kind: RequestKind) -> Result<Vec<u8>
 
 pub async fn connect(addr: String) -> Result<(), FrbError> {
     on_tokio(async move {
-        let t = TcpTransport::connect(&addr).await.map_err(|e| FrbError {
-            code: 0x101,
-            message: format!("connect {addr}: {e}"),
-        })?;
+        let transport = if addr.eq_ignore_ascii_case("usb") || addr.eq_ignore_ascii_case("usb:auto") {
+            AnyTransport::Usb(UsbTransport::open().map_err(|e| FrbError {
+                code: 0x101,
+                message: format!("USB: {e}"),
+            })?)
+        } else {
+            AnyTransport::Tcp(TcpTransport::connect(&addr).await.map_err(|e| FrbError {
+                code: 0x101,
+                message: format!("connect {addr}: {e}"),
+            })?)
+        };
         let mut guard = client().lock().await;
-        *guard = Some(Session::new(t));
+        *guard = Some(Session::new(transport));
         CONNECTED.store(true, Ordering::SeqCst);
         // 握手：版本不符即拒绝（协议规则）
         let body = {

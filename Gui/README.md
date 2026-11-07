@@ -8,6 +8,26 @@ G6618Motor 上位机软件（产品名 **Gui**）：面向电机控制板的参�
 - 设计文档：`docs/superpowers/specs/2026-09-29-gui-host-tool-design.md`
 - 实施计划：`docs/superpowers/plans/2026-09-29-gui-comm-core-and-sim.md`
 
+
+## 2026-11-08 上位机界面重写（host-tool 分支）
+
+- `app/lib/ui/host/` 下的新主机壳取代旧侧栏页面作为启动入口：
+  - 顶部品牌/六视图导航/链路状态；
+  - 左侧系统设备栏；
+  - 运行总览、调谐、波形、参数、终端、固件六个视图；
+  - 暗色工业主题 + 亮色苏联构成主义主题切换。
+- 运行总览采用双编码器全圆表、参数速览、事件记录和实时波形；
+  快速控制映射到真实协议的速度 / 转矩 / 位置三种运动模式。
+- 连接对话框新增 **USB BULK**：
+  - 自动查找 VID:PID `34B7:6618` 的 WinUSB interface 0；
+  - 对应 Rust `nusb` 传输实现，不依赖 COM 口号。
+- 固件页调用系统 `dfu-util`（需在 PATH 中），用于 `dfu-util -l` 与
+  `dfu-util -a 0 -D <slot_b.bin>`。
+- 终端页当前提供本地命令映射（status / fault / stop / mode / speed / torque /
+  angle / param），原始 CDC 透传作为下一阶段接入。
+- 已知数据映射限制：当前 STATUS_GET 只暴露 NTC0；驱动温度 NTC1 的实时
+  字段需要下一阶段扩展状态响应/遥测流后接入。
+
 ## 目录结构
 
 ```text

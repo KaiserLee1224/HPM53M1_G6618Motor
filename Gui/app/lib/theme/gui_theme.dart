@@ -12,8 +12,7 @@ export 'gui_type.dart';
 /// Scaffold sits on [GuiPalette.bgBase], corners are square (design-system
 /// §3.1), and the [GuiPalette] itself is published as a theme extension so
 /// widgets can read semantic tokens via `GuiPalette.of(context)`.
-ThemeData buildGuiTheme() {
-  const palette = GuiPalette();
+ThemeData buildGuiTheme({GuiPalette palette = const GuiPalette()}) {
   final scheme =
       ColorScheme.fromSeed(
         seedColor: palette.accent,
@@ -31,13 +30,13 @@ ThemeData buildGuiTheme() {
         surfaceContainerHighest: palette.bgRaise,
       );
   const square = RoundedRectangleBorder(borderRadius: BorderRadius.zero);
-  const scale = GuiTypeScale(palette);
+  final scale = GuiTypeScale(palette);
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
     scaffoldBackgroundColor: palette.bgBase,
     fontFamily: GuiTypeScale.zhFamily,
-    extensions: const <ThemeExtension<dynamic>>[palette],
+    extensions: <ThemeExtension<dynamic>>[palette],
     // 交互态一律落到 token 青：禁用 Material 默认的白色 focus / hover 层，
     // 它们叠在深底上会显出灰白偏黄的"残影"。光标同色（见 textSelectionTheme）。
     focusColor: palette.accent.withValues(alpha: 0.12),
