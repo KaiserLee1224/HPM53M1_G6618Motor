@@ -59,6 +59,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_32(dynamic raw);
 
   @protected
+  FirmwareInfoDto dco_decode_firmware_info_dto(dynamic raw);
+
+  @protected
   FrbError dco_decode_frb_error(dynamic raw);
 
   @protected
@@ -166,6 +169,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double sse_decode_f_32(SseDeserializer deserializer);
+
+  @protected
+  FirmwareInfoDto sse_decode_firmware_info_dto(SseDeserializer deserializer);
 
   @protected
   FrbError sse_decode_frb_error(SseDeserializer deserializer);
@@ -291,6 +297,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_firmware_info_dto(
+    FirmwareInfoDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_frb_error(FrbError self, SseSerializer serializer);

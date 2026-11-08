@@ -20,6 +20,73 @@ static RECONNECTS: AtomicU64 = AtomicU64::new(0);
 static EXT_STATUS: AtomicU8 = AtomicU8::new(0);
 
 #[derive(Debug, Clone)]
+pub struct FirmwareInfoDto {
+    pub path: String,
+    pub file_size: u32,
+    pub slot: u8,
+    pub version: u32,
+    pub payload_size: u32,
+    pub payload_crc32: u32,
+    pub load_addr: u32,
+    pub entry: u32,
+    pub valid: bool,
+    pub error: String,
+}
+
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+/// Parse and verify a 64-byte G6618 slot image header, including payload CRC.
+pub fn inspect_firmware(path: String) -> Result<FirmwareInfoDto, FrbError> {
+    let data = std::fs::read(&path).map_err(|e| FrbError { code: 0x401, message: format!("read {path}: {e}") })?;
+    if data.len() < 64 {
+        return Ok(FirmwareInfoDto { path, file_size: data.len() as u32, slot: 0, version: 0, payload_size: 0, payload_crc32: 0, load_addr: 0, entry: 0, valid: false, error: "file smaller than 64-byte header".into() });
+    }
+    let u16_at = |o: usize| u16::from_le_bytes(data[o..o + 2].try_into().unwrap());
+    let u32_at = |o: usize| u32::from_le_bytes(data[o..o + 4].try_into().unwrap());
+    let signature = u32_at(0);
+    let magic = u32_at(4);
+    let header_version = u16_at(8);
+    let slot = u16_at(10) as u8;
+    let version = u32_at(12);
+    let payload_size = u32_at(16);
+    let payload_crc32 = u32_at(20);
+    let load_addr = u32_at(24);
+    let entry_offset = u32_at(28);
+    let header_crc32 = u32_at(32);
+    let mut error = String::new();
+    if signature != 0x0A4D_5048 { error = format!("bad signature 0x{signature:08X}"); }
+    else if magic != 0x4749_4D47 { error = "bad magic".into(); }
+    else if header_version != 1 { error = format!("unsupported header version {header_version}"); }
+    else if slot > 1 { error = format!("bad slot {slot}"); }
+    else if load_addr != if slot == 0 { 0x8002_0000 } else { 0x8008_F000 } { error = "load address mismatch".into(); }
+    else if entry_offset != 64 { error = "entry offset mismatch".into(); }
+    else if crc32_ieee(&data[..32]) != header_crc32 { error = "header CRC mismatch".into(); }
+    else if data.len() as u32 != 64 + payload_size { error = format!("file length {} != header payload {}", data.len(), payload_size); }
+    else if crc32_ieee(&data[64..]) != payload_crc32 { error = "payload CRC mismatch".into(); }
+    Ok(FirmwareInfoDto {
+        path,
+        file_size: data.len() as u32,
+        slot,
+        version,
+        payload_size,
+        payload_crc32,
+        load_addr,
+        entry: load_addr.saturating_add(entry_offset),
+        valid: error.is_empty(),
+        error,
+    })
+}
+
+#[derive(Debug, Clone)]
 pub struct BootInfoDto {
     pub running_slot: u8,
     pub active_slot: u8,

@@ -10,9 +10,13 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'serial_terminal.dart';
 
-// These functions are ignored because they are not marked as `pub`: `client`, `ctrl_op`, `f32_at`, `latest_stream_sample`, `map_err`, `on_tokio`, `pack_reset_payloads`, `parse_proto_info_body`, `parse_status`, `request`, `runtime`, `status_sample`, `subscribe_stream`, `unsubscribe_stream`
+// These functions are ignored because they are not marked as `pub`: `client`, `crc32_ieee`, `ctrl_op`, `f32_at`, `latest_stream_sample`, `map_err`, `on_tokio`, `pack_reset_payloads`, `parse_proto_info_body`, `parse_status`, `request`, `runtime`, `status_sample`, `subscribe_stream`, `unsubscribe_stream`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AnyTransport`, `StreamFields`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `read_some`, `write_all`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `read_some`, `write_all`
+
+/// Parse and verify a 64-byte G6618 slot image header, including payload CRC.
+Future<FirmwareInfoDto> inspectFirmware({required String path}) =>
+    RustLib.instance.api.crateApiInspectFirmware(path: path);
 
 /// v1.6 boot metadata: active slot, pending slot, boot attempts and version.
 Future<BootInfoDto> bootInfo() => RustLib.instance.api.crateApiBootInfo();
@@ -185,6 +189,61 @@ class BootInfoDto {
           targetSlot == other.targetSlot &&
           targetValid == other.targetValid &&
           version == other.version;
+}
+
+class FirmwareInfoDto {
+  final String path;
+  final int fileSize;
+  final int slot;
+  final int version;
+  final int payloadSize;
+  final int payloadCrc32;
+  final int loadAddr;
+  final int entry;
+  final bool valid;
+  final String error;
+
+  const FirmwareInfoDto({
+    required this.path,
+    required this.fileSize,
+    required this.slot,
+    required this.version,
+    required this.payloadSize,
+    required this.payloadCrc32,
+    required this.loadAddr,
+    required this.entry,
+    required this.valid,
+    required this.error,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      fileSize.hashCode ^
+      slot.hashCode ^
+      version.hashCode ^
+      payloadSize.hashCode ^
+      payloadCrc32.hashCode ^
+      loadAddr.hashCode ^
+      entry.hashCode ^
+      valid.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FirmwareInfoDto &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          fileSize == other.fileSize &&
+          slot == other.slot &&
+          version == other.version &&
+          payloadSize == other.payloadSize &&
+          payloadCrc32 == other.payloadCrc32 &&
+          loadAddr == other.loadAddr &&
+          entry == other.entry &&
+          valid == other.valid &&
+          error == other.error;
 }
 
 class FrbError implements FrbException {

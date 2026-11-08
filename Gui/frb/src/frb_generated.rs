@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 729215259;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -88795536;
 
 // Section: executor
 
@@ -683,6 +683,39 @@ fn wire__crate__api__fault_get_impl(
                     })()
                     .await,
                 )
+            }
+        },
+    )
+}
+fn wire__crate__api__inspect_firmware_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "inspect_firmware",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::FrbError>((move || {
+                    let output_ok = crate::api::inspect_firmware(api_path)?;
+                    std::result::Result::Ok(output_ok)
+                })())
             }
         },
     )
@@ -1400,6 +1433,34 @@ impl SseDecode for f32 {
     }
 }
 
+impl SseDecode for crate::api::FirmwareInfoDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_path = <String>::sse_decode(deserializer);
+        let mut var_fileSize = <u32>::sse_decode(deserializer);
+        let mut var_slot = <u8>::sse_decode(deserializer);
+        let mut var_version = <u32>::sse_decode(deserializer);
+        let mut var_payloadSize = <u32>::sse_decode(deserializer);
+        let mut var_payloadCrc32 = <u32>::sse_decode(deserializer);
+        let mut var_loadAddr = <u32>::sse_decode(deserializer);
+        let mut var_entry = <u32>::sse_decode(deserializer);
+        let mut var_valid = <bool>::sse_decode(deserializer);
+        let mut var_error = <String>::sse_decode(deserializer);
+        return crate::api::FirmwareInfoDto {
+            path: var_path,
+            file_size: var_fileSize,
+            slot: var_slot,
+            version: var_version,
+            payload_size: var_payloadSize,
+            payload_crc32: var_payloadCrc32,
+            load_addr: var_loadAddr,
+            entry: var_entry,
+            valid: var_valid,
+            error: var_error,
+        };
+    }
+}
+
 impl SseDecode for crate::api::FrbError {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1746,24 +1807,25 @@ fn pde_ffi_dispatcher_primary_impl(
         16 => wire__crate__api__disconnect_impl(port, ptr, rust_vec_len, data_len),
         17 => wire__crate__api__fault_clear_impl(port, ptr, rust_vec_len, data_len),
         18 => wire__crate__api__fault_get_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__is_connected_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__param_commit_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__param_meta_count_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__param_meta_get_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__param_read_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__param_reset_factory_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__param_write_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__proto_info_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__serial_close_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__serial_is_open_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__serial_open_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__serial_ports_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__serial_write_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__start_status_watch_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__stats_get_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__status_get_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__stop_status_watch_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__usb_devices_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__inspect_firmware_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__is_connected_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__param_commit_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__param_meta_count_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__param_meta_get_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__param_read_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__param_reset_factory_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__param_write_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__proto_info_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__serial_close_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__serial_is_open_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__serial_open_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__serial_ports_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__serial_write_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__start_status_watch_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__stats_get_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__status_get_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__stop_status_watch_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__usb_devices_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1817,6 +1879,32 @@ impl flutter_rust_bridge::IntoDart for crate::dfu::DfuDeviceDto {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::dfu::DfuDeviceDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::dfu::DfuDeviceDto> for crate::dfu::DfuDeviceDto {
     fn into_into_dart(self) -> crate::dfu::DfuDeviceDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::FirmwareInfoDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.path.into_into_dart().into_dart(),
+            self.file_size.into_into_dart().into_dart(),
+            self.slot.into_into_dart().into_dart(),
+            self.version.into_into_dart().into_dart(),
+            self.payload_size.into_into_dart().into_dart(),
+            self.payload_crc32.into_into_dart().into_dart(),
+            self.load_addr.into_into_dart().into_dart(),
+            self.entry.into_into_dart().into_dart(),
+            self.valid.into_into_dart().into_dart(),
+            self.error.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::FirmwareInfoDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::FirmwareInfoDto>
+    for crate::api::FirmwareInfoDto
+{
+    fn into_into_dart(self) -> crate::api::FirmwareInfoDto {
         self
     }
 }
@@ -2045,6 +2133,22 @@ impl SseEncode for f32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         serializer.cursor.write_f32::<NativeEndian>(self).unwrap();
+    }
+}
+
+impl SseEncode for crate::api::FirmwareInfoDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.path, serializer);
+        <u32>::sse_encode(self.file_size, serializer);
+        <u8>::sse_encode(self.slot, serializer);
+        <u32>::sse_encode(self.version, serializer);
+        <u32>::sse_encode(self.payload_size, serializer);
+        <u32>::sse_encode(self.payload_crc32, serializer);
+        <u32>::sse_encode(self.load_addr, serializer);
+        <u32>::sse_encode(self.entry, serializer);
+        <bool>::sse_encode(self.valid, serializer);
+        <String>::sse_encode(self.error, serializer);
     }
 }
 

@@ -545,13 +545,23 @@ class _HostQuickControlState extends State<HostQuickControl> {
     ],
   };
 
-  void _setMode(int mode) {
+  Future<void> _setMode(int mode) async {
     if (mode > 3) {
       showGuiToast(context, '当前协议仅暴露速度 / 转矩 / 位置三种运动模式', tone: ToastTone.warn);
       return;
     }
     if (widget.state.motorRunning) {
       showGuiToast(context, '请先停止后再切换控制模式', tone: ToastTone.warn);
+      return;
+    }
+    final ok = await widget.state.setCtrlMode(mode);
+    if (!mounted) return;
+    if (!ok) {
+      showGuiToast(
+        context,
+        '模式切换失败：${widget.state.lastError}',
+        tone: ToastTone.error,
+      );
       return;
     }
     setState(() {
@@ -565,6 +575,22 @@ class _HostQuickControlState extends State<HostQuickControl> {
     );
   }
 
+  Future<bool> _ensureEnabled() async {
+    if (widget.state.motorRunning) return true;
+    final ok = await widget.state.ctrlStart();
+    if (!mounted) return false;
+    if (!ok) {
+      showGuiToast(
+        context,
+        'FOC 使能失败：${widget.state.lastError}',
+        tone: ToastTone.error,
+      );
+      return false;
+    }
+    widget.onLog('READY', 'FOC 已使能，等待目标');
+    return true;
+  }
+
   void _setTarget(double value) {
     final v = value.clamp(_min, _max).toDouble();
     setState(() {
@@ -576,39 +602,43 @@ class _HostQuickControlState extends State<HostQuickControl> {
   double _scale(double v) =>
       (v * (_mode == 1 ? 100 : 10)).roundToDouble() / (_mode == 1 ? 100 : 10);
 
-  Future<void> _applyTarget() async {
+  Future<bool> _applyTarget() async {
     if (!widget.state.connected) {
       showGuiToast(context, '请先连接设备', tone: ToastTone.warn);
-      return;
+      return false;
     }
+    if (!await _ensureEnabled()) return false;
     final okMode = await widget.state.setCtrlMode(_mode);
     if (!okMode) {
-      if (mounted)
+      if (mounted) {
         showGuiToast(
           context,
           '模式设置失败：${widget.state.lastError}',
           tone: ToastTone.error,
         );
-      return;
+      }
+      return false;
     }
     final ok = switch (_mode) {
       1 => await widget.state.setTorque(_target),
       2 => await widget.state.setSpeed(_target),
       _ => await widget.state.setAngle(_target),
     };
-    if (!mounted) return;
+    if (!mounted) return false;
     if (ok) {
       widget.onLog(
         'OK',
         '目标 ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit 已下发',
       );
       showGuiToast(context, '目标已下发', tone: ToastTone.success);
+      return true;
     } else {
       showGuiToast(
         context,
         '下发失败：${widget.state.lastError}',
         tone: ToastTone.error,
       );
+      return false;
     }
   }
 
@@ -617,21 +647,14 @@ class _HostQuickControlState extends State<HostQuickControl> {
       showGuiToast(context, '请先连接设备', tone: ToastTone.warn);
       return;
     }
-    await _applyTarget();
+    final ok = await _applyTarget();
     if (!mounted || !widget.state.connected) return;
-    final ok = await widget.state.ctrlStart();
-    if (!mounted) return;
+    if (!ok) return;
     widget.onLog(
-      ok ? 'RUN' : 'ERR',
-      ok
-          ? '测试运行 · $_title ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit'
-          : '启动失败：${widget.state.lastError}',
+      'RUN',
+      '测试运行 · $_title ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit',
     );
-    showGuiToast(
-      context,
-      ok ? '测试运行已启动' : '启动失败：${widget.state.lastError}',
-      tone: ok ? ToastTone.success : ToastTone.error,
-    );
+    showGuiToast(context, '测试运行已启动', tone: ToastTone.success);
   }
 
   Future<void> _stop() async {
@@ -773,7 +796,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
                       ],
                     ),
                   ),
-                  GuiButton(label: '下发', onPressed: _applyTarget),
+                  GuiButton(label: '使能并下发', onPressed: () => _applyTarget()),
                 ],
               ),
             ),
@@ -1435,8 +1458,10 @@ class _ProtectionPanel extends StatelessWidget {
             _LimitRow(
               label: '驱动温度',
               en: 'DRIVE NTC',
-              value: '—',
-              ratio: 0,
+              value: s?.ntc1Temp == null
+                  ? '—'
+                  : '${s!.ntc1Temp!.toStringAsFixed(1)} °C',
+              ratio: s?.ntc1Temp == null ? 0 : s!.ntc1Temp!.clamp(0, 100) / 100,
               color: p.valueRed,
             ),
             _LimitRow(

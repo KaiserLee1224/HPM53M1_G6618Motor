@@ -36,6 +36,8 @@ dependencies:
   cupertino_icons: ^1.0.8
   flutter_rust_bridge: 2.13.0
   window_manager: ^0.5.2
+  file_selector: ^1.1.0
+  xterm: ^4.0.0
 
 dev_dependencies:
   flutter_test:

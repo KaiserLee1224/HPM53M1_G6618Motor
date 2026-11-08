@@ -14,6 +14,7 @@ import '../widgets/stale_gate.dart' show Freshness;
 export '../bridge/frb/api.dart'
     show
         BootInfoDto,
+        FirmwareInfoDto,
         ParamMetaDto,
         ParamValueDto,
         StatusBatchDto,
@@ -153,6 +154,16 @@ class AppState extends ChangeNotifier {
     }
     loadingDfuDevices = false;
     notifyListeners();
+  }
+
+  /// Parse and verify a selected G6618 slot image locally.
+  Future<frb.FirmwareInfoDto?> inspectFirmware(String path) async {
+    try {
+      return await frb.inspectFirmware(path: path);
+    } catch (e) {
+      _recordFailure(e);
+      return null;
+    }
   }
 
   /// Native in-process DFU flash. Returns the bridge summary on success.

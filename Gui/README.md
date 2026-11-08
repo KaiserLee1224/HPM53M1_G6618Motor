@@ -22,13 +22,16 @@ G6618Motor 上位机软件（产品名 **Gui**）：面向电机控制板的参�
   - 自动枚举 VID:PID `34B7:6618` 的所有同款设备，按序列号下拉选择；
   - 对应 Rust `nusb` 传输实现，不依赖 COM 口号。
 - **串口终端页**现在直接打开真实 USB CDC / COM 口：
+  - 内置 `xterm` VT100/ANSI 仿真器，直接在终端区域键盘交互，无独立输入框；
+  - 字体使用 Consolas + 微软雅黑/宋体回退，避免中文乱码；
   - 可刷新并选择任意主机串口，默认优先选择 G6618 的 USB CDC；
-  - 支持 9600..921600 baud、ANSI/VT100 颜色、可选择文本；
-  - 快捷键：`Ctrl+C` 中断、`Ctrl+D` EOF、`Ctrl+L` 清屏、`Ctrl+V` 粘贴、`F5` 刷新。
+  - 支持 9600..921600 baud、可选择文本；快捷键按钮保留 `Ctrl+C/D/L`、清屏、复制。
 - **固件页**改为上位机内置 `nusb` DFU 1.1 实现，不依赖系统 `dfu-util`：
   - 自动枚举 `34B7:6619` DFU 设备；
   - 「进入 DFU」通过 `CTRL_ENTER_DFU (0x0B)` 让应用热复位；
-  - 「写入固件」直接发送带镜像头的 `slot_backup.bin`。
+  - 使用 Windows 文件选择器选 `.bin`，本地校验 64B 镜像头/CRC32；
+  - 自动读取 `BOOT_INFO`，显示当前 active/target/版本，并与选中镜像做差异对比；
+  - 「写入固件」直接发送带镜像头的 inactive 槽镜像。
 - 状态采样优先订阅固件已有的 1 kHz `STREAM_SUB` 遥测流，获得 NTC1、Id/Iq、
   speed、torque、pos_rad；旧固件没有流时自动回退 `STATUS_GET`。
   因此驱动温度（NTC1）和真实波形不再依赖新固件 `STATUS_EXT`。

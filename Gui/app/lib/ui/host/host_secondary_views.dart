@@ -4,7 +4,9 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
+import 'package:xterm/xterm.dart';
 
 import '../../state/app_state.dart';
 import '../../theme/gui_palette.dart';
@@ -510,274 +512,10 @@ class HostTerminalPage extends StatefulWidget {
   State<HostTerminalPage> createState() => _HostTerminalPageState();
 }
 
-class _AnsiStyle {
-  const _AnsiStyle({this.fg, this.bg, this.bold = false});
-  final Color? fg;
-  final Color? bg;
-  final bool bold;
-}
-
-class _AnsiSpan {
-  const _AnsiSpan(this.text, this.style);
-  final String text;
-  final _AnsiStyle style;
-}
-
-class _AnsiTerminal {
-  final List<_AnsiSpan> _spans = <_AnsiSpan>[];
-  String _pending = '';
-  _AnsiStyle _style = const _AnsiStyle();
-  int _chars = 0;
-  static const int _maxChars = 24000;
-
-  List<_AnsiSpan> get spans => List<_AnsiSpan>.unmodifiable(_spans);
-  String get plainText => _spans.map((s) => s.text).join();
-
-  void clear() {
-    _spans.clear();
-    _pending = '';
-    _chars = 0;
-  }
-
-  void feed(Uint8List bytes) {
-    if (bytes.isEmpty) return;
-    _consume(_pending + utf8.decode(bytes, allowMalformed: true));
-    _trim();
-  }
-
-  void _consume(String text) {
-    _pending = '';
-    var i = 0;
-    while (i < text.length) {
-      final c = text.codeUnitAt(i);
-      if (c == 0x1b) {
-        if (i + 1 >= text.length) {
-          _pending = text.substring(i);
-          return;
-        }
-        final kind = text.codeUnitAt(i + 1);
-        if (kind == 0x5b) {
-          var j = i + 2;
-          while (j < text.length &&
-              (text.codeUnitAt(j) < 0x40 || text.codeUnitAt(j) > 0x7e)) {
-            j++;
-          }
-          if (j >= text.length) {
-            _pending = text.substring(i);
-            return;
-          }
-          final params = text.substring(i + 2, j);
-          final command = text[j];
-          if (command == 'm') _sgr(params);
-          i = j + 1;
-          continue;
-        }
-        if (kind == 0x5d) {
-          final bell = text.indexOf('\x07', i + 2);
-          final st = text.indexOf(
-            String.fromCharCodes(<int>[0x1b, 0x5c]),
-            i + 2,
-          );
-          final end = <int>[
-            if (bell >= 0) bell,
-            if (st >= 0) st,
-          ].fold<int>(-1, (a, b) => a < 0 || b < a ? b : a);
-          if (end < 0 && i + 2 >= text.length) {
-            _pending = text.substring(i);
-            return;
-          }
-          i = end < 0
-              ? text.length
-              : end + (text.codeUnitAt(end) == 0x07 ? 1 : 2);
-          continue;
-        }
-        i += 2;
-        continue;
-      }
-      if (c == 0x0d) {
-        i++;
-        continue;
-      }
-      if (c == 0x0a) {
-        _append('\n');
-        i++;
-        continue;
-      }
-      if (c == 0x08) {
-        _backspace();
-        i++;
-        continue;
-      }
-      if (c == 0x09) {
-        _append('    ');
-        i++;
-        continue;
-      }
-      if (c < 0x20 || c == 0x7f) {
-        i++;
-        continue;
-      }
-      var j = i + 1;
-      while (j < text.length) {
-        final n = text.codeUnitAt(j);
-        if (n == 0x1b || n < 0x20 || n == 0x7f) break;
-        j++;
-      }
-      _append(text.substring(i, j));
-      i = j;
-    }
-  }
-
-  void _sgr(String raw) {
-    final params = raw.isEmpty
-        ? <int>[0]
-        : raw.split(';').map((x) => int.tryParse(x) ?? 0).toList();
-    var i = 0;
-    while (i < params.length) {
-      final p = params[i];
-      if (p == 0) {
-        _style = const _AnsiStyle();
-      } else if (p == 1) {
-        _style = _AnsiStyle(fg: _style.fg, bg: _style.bg, bold: true);
-      } else if (p == 22) {
-        _style = _AnsiStyle(fg: _style.fg, bg: _style.bg);
-      } else if (p == 39) {
-        _style = _AnsiStyle(fg: null, bg: _style.bg, bold: _style.bold);
-      } else if (p == 49) {
-        _style = _AnsiStyle(fg: _style.fg, bg: null, bold: _style.bold);
-      } else if (p >= 30 && p <= 37) {
-        _style = _AnsiStyle(
-          fg: _ansiColor(p - 30),
-          bg: _style.bg,
-          bold: _style.bold,
-        );
-      } else if (p >= 90 && p <= 97) {
-        _style = _AnsiStyle(
-          fg: _ansiColor(p - 90 + 8),
-          bg: _style.bg,
-          bold: _style.bold,
-        );
-      } else if (p >= 40 && p <= 47) {
-        _style = _AnsiStyle(
-          fg: _style.fg,
-          bg: _ansiColor(p - 40),
-          bold: _style.bold,
-        );
-      } else if (p >= 100 && p <= 107) {
-        _style = _AnsiStyle(
-          fg: _style.fg,
-          bg: _ansiColor(p - 100 + 8),
-          bold: _style.bold,
-        );
-      } else if (p == 38 || p == 48) {
-        if (i + 2 < params.length && params[i + 1] == 5) {
-          final color = _xtermColor(params[i + 2]);
-          _style = p == 38
-              ? _AnsiStyle(fg: color, bg: _style.bg, bold: _style.bold)
-              : _AnsiStyle(fg: _style.fg, bg: color, bold: _style.bold);
-          i += 2;
-        } else if (i + 4 < params.length && params[i + 1] == 2) {
-          final color = Color.fromARGB(
-            255,
-            params[i + 2],
-            params[i + 3],
-            params[i + 4],
-          );
-          _style = p == 38
-              ? _AnsiStyle(fg: color, bg: _style.bg, bold: _style.bold)
-              : _AnsiStyle(fg: _style.fg, bg: color, bold: _style.bold);
-          i += 4;
-        }
-      }
-      i++;
-    }
-  }
-
-  void _append(String text) {
-    if (text.isEmpty) return;
-    if (_spans.isNotEmpty && _sameStyle(_spans.last.style, _style)) {
-      _spans[_spans.length - 1] = _AnsiSpan(_spans.last.text + text, _style);
-    } else {
-      _spans.add(_AnsiSpan(text, _style));
-    }
-    _chars += text.length;
-  }
-
-  void _backspace() {
-    if (_spans.isEmpty) return;
-    final last = _spans.last;
-    if (last.text.isEmpty) {
-      _spans.removeLast();
-      return;
-    }
-    final shortened = last.text.substring(0, last.text.length - 1);
-    if (shortened.isEmpty) {
-      _spans.removeLast();
-    } else {
-      _spans[_spans.length - 1] = _AnsiSpan(shortened, last.style);
-    }
-    _chars--;
-  }
-
-  void _trim() {
-    while (_chars > _maxChars && _spans.isNotEmpty) {
-      final over = _chars - _maxChars;
-      final first = _spans.first;
-      if (first.text.length <= over) {
-        _spans.removeAt(0);
-        _chars -= first.text.length;
-      } else {
-        _spans[0] = _AnsiSpan(first.text.substring(over), first.style);
-        _chars -= over;
-      }
-    }
-  }
-
-  bool _sameStyle(_AnsiStyle a, _AnsiStyle b) =>
-      a.fg == b.fg && a.bg == b.bg && a.bold == b.bold;
-
-  static Color _ansiColor(int index) {
-    const palette = <Color>[
-      Color(0xFF151A1B),
-      Color(0xFFE06C75),
-      Color(0xFF98C379),
-      Color(0xFFE5C07B),
-      Color(0xFF61AFEF),
-      Color(0xFFC678DD),
-      Color(0xFF56B6C2),
-      Color(0xFFD7DAE0),
-      Color(0xFF5C6370),
-      Color(0xFFFF7B86),
-      Color(0xFFB7E38B),
-      Color(0xFFFFD68A),
-      Color(0xFF7FC4FF),
-      Color(0xFFE39BFF),
-      Color(0xFF73D8E6),
-      Color(0xFFFFFFFF),
-    ];
-    return palette[index.clamp(0, 15)];
-  }
-
-  static Color _xtermColor(int index) {
-    if (index < 16) return _ansiColor(index);
-    if (index >= 232) {
-      final v = 8 + (index - 232) * 10;
-      return Color.fromARGB(255, v, v, v);
-    }
-    final n = index - 16;
-    final r = n ~/ 36;
-    final g = (n % 36) ~/ 6;
-    final b = n % 6;
-    int c(int x) => x == 0 ? 0 : 55 + x * 40;
-    return Color.fromARGB(255, c(r), c(g), c(b));
-  }
-}
-
 class _HostTerminalPageState extends State<HostTerminalPage> {
-  final _AnsiTerminal _term = _AnsiTerminal();
-  final TextEditingController _input = TextEditingController();
-  final ScrollController _scroll = ScrollController();
-  StreamSubscription<Uint8List>? _sub;
+  late final Terminal _terminal;
+  final FocusNode _focus = FocusNode();
+  StreamSubscription<String>? _sub;
   String? _port;
   int _baud = 115200;
   bool _connecting = false;
@@ -788,6 +526,7 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
   @override
   void initState() {
     super.initState();
+    _terminal = Terminal(maxLines: 10000, onOutput: _onTerminalOutput);
     _refreshPorts();
   }
 
@@ -795,9 +534,14 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
   void dispose() {
     _sub?.cancel();
     widget.state.closeSerial();
-    _input.dispose();
-    _scroll.dispose();
+    _focus.dispose();
+    _terminal.onOutput = null;
     super.dispose();
+  }
+
+  Future<void> _onTerminalOutput(String data) async {
+    if (!_connected) return;
+    await widget.state.writeSerial(utf8.encode(data));
   }
 
   Future<void> _refreshPorts() async {
@@ -848,16 +592,17 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
     });
     try {
       await widget.state.closeSerial();
-      _sub = widget.state
-          .openSerial(port, _baud)
+      final bytes = widget.state.openSerial(port, _baud);
+      _sub = utf8.decoder
+          .bind(bytes)
           .listen(
-            (data) {
-              _term.feed(data);
+            (text) {
+              _terminal.write(text);
               if (!mounted) return;
               setState(() {});
-              _scrollToEnd();
             },
             onError: (Object e) {
+              _terminal.write('\r\n[terminal error: $e]\r\n');
               if (!mounted) return;
               setState(() {
                 _connected = false;
@@ -879,7 +624,7 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
         _connected = true;
         _status = 'OPEN $port @ $_baud';
       });
-      _scrollToEnd();
+      _focus.requestFocus();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -891,54 +636,50 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
     }
   }
 
-  Future<void> _send(String text) async {
-    if (!_connected) {
-      showGuiToast(context, '请先打开串口', tone: ToastTone.warn);
-      return;
-    }
-    final ok = await widget.state.writeSerial(utf8.encode(text));
-    if (!ok && mounted) {
-      showGuiToast(
-        context,
-        '串口写入失败：${widget.state.lastError}',
-        tone: ToastTone.error,
-      );
-    }
-  }
-
   Future<void> _sendRaw(List<int> bytes) async {
     if (!_connected) return;
     await widget.state.writeSerial(bytes);
   }
 
-  Future<void> _sendLine(String text) async {
-    await _send('$text\r');
-    _input.clear();
-    _scrollToEnd();
-  }
-
-  Future<void> _paste() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text;
-    if (text == null) return;
-    _input.text = text;
-    _input.selection = TextSelection.collapsed(offset: _input.text.length);
-  }
-
-  void _clear() {
-    setState(_term.clear);
-    _scrollToEnd();
-  }
-
-  void _scrollToEnd() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
-    });
+  void _clearScreen() {
+    _terminal.write('\x1b[2J\x1b[H');
+    _focus.requestFocus();
   }
 
   Future<void> _copyAll() async {
-    await Clipboard.setData(ClipboardData(text: _term.plainText));
-    if (mounted) showGuiToast(context, '终端内容已复制', tone: ToastTone.info);
+    final text = _terminal.buffer.getText();
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) {
+      showGuiToast(context, '终端内容已复制', tone: ToastTone.info);
+    }
+  }
+
+  TerminalTheme _theme(GuiPalette p) {
+    return TerminalTheme(
+      cursor: p.accent,
+      selection: p.accent.withValues(alpha: 0.24),
+      foreground: p.fgStrong,
+      background: p.bgBase,
+      black: const Color(0xFF0B1112),
+      red: p.stFault,
+      green: p.stNormal,
+      yellow: p.stWarn,
+      blue: p.valueCyan,
+      magenta: p.valueMagenta,
+      cyan: p.valueCyan,
+      white: p.fgStrong,
+      brightBlack: p.fgMute,
+      brightRed: p.stFault,
+      brightGreen: p.stNormal,
+      brightYellow: p.stWarn,
+      brightBlue: p.accent,
+      brightMagenta: p.valueMagenta,
+      brightCyan: p.accent,
+      brightWhite: Colors.white,
+      searchHitBackground: p.valueOrange.withValues(alpha: 0.25),
+      searchHitBackgroundCurrent: p.valueOrange.withValues(alpha: 0.45),
+      searchHitForeground: p.bgBase,
+    );
   }
 
   @override
@@ -946,193 +687,148 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
     final ports = widget.state.serialPorts;
-    return CallbackShortcuts(
-      bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.keyL, control: true): _clear,
-        const SingleActivator(LogicalKeyboardKey.keyC, control: true): () =>
-            _sendRaw(<int>[0x03]),
-        const SingleActivator(LogicalKeyboardKey.keyD, control: true): () =>
-            _sendRaw(<int>[0x04]),
-        const SingleActivator(LogicalKeyboardKey.keyV, control: true): _paste,
-        const SingleActivator(LogicalKeyboardKey.f5): _refreshPorts,
-      },
-      child: HostPanel(
-        index: 'T1',
-        title: '串口终端',
-        latin: 'USB CDC TERMINAL · ANSI / VT100',
-        trailing: HostChip(
-          label: _status,
-          color: _connected ? p.stNormal : (_connecting ? p.stWarn : p.fgDim),
-          filled: true,
-        ),
-        footer: const HostPanelFoot(
-          left: 'CTRL+C 中断 · CTRL+D EOF · CTRL+L 清屏 · CTRL+V 粘贴 · F5 刷新',
-          right: 'RAW BYTES · UTF-8 / ANSI',
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    flex: 5,
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        isExpanded: true,
-                        value: _port,
-                        hint: Text(
-                          '选择串口设备',
-                          style: t.label.copyWith(fontSize: 9, color: p.fgMute),
-                        ),
-                        dropdownColor: p.bgPanel,
-                        style: t.dense.copyWith(
-                          fontSize: 10,
-                          color: p.fgStrong,
-                        ),
-                        items: <DropdownMenuItem<String>>[
-                          for (final port in ports)
-                            DropdownMenuItem<String>(
-                              value: port.portName,
-                              child: Text(
-                                '${port.portName}  ·  ${port.kind}  ${port.detail}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+    return HostPanel(
+      index: 'T1',
+      title: '串口终端',
+      latin: 'USB CDC TERMINAL · VT100 / ANSI',
+      trailing: HostChip(
+        label: _status,
+        color: _connected ? p.stNormal : (_connecting ? p.stWarn : p.fgDim),
+        filled: true,
+      ),
+      footer: const HostPanelFoot(
+        left: '点击终端区域直接输入 · CTRL+C 中断 · CTRL+D EOF · CTRL+L 清屏 · F5 刷新',
+        right: 'RAW SERIAL · UTF-8 / ANSI',
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  flex: 5,
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      isExpanded: true,
+                      value: _port,
+                      hint: Text(
+                        '选择串口设备',
+                        style: t.label.copyWith(fontSize: 9, color: p.fgMute),
+                      ),
+                      dropdownColor: p.bgPanel,
+                      style: t.dense.copyWith(fontSize: 10, color: p.fgStrong),
+                      items: <DropdownMenuItem<String>>[
+                        for (final port in ports)
+                          DropdownMenuItem<String>(
+                            value: port.portName,
+                            child: Text(
+                              '${port.portName}  ·  ${port.kind}  ${port.detail}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                        ],
-                        onChanged: _connected
-                            ? null
-                            : (v) => setState(() => _port = v),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  SizedBox(
-                    width: 108,
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<int>(
-                        isExpanded: true,
-                        value: _baud,
-                        dropdownColor: p.bgPanel,
-                        style: t.dense.copyWith(
-                          fontSize: 10,
-                          color: p.fgStrong,
-                        ),
-                        items: const <DropdownMenuItem<int>>[
-                          DropdownMenuItem(value: 9600, child: Text('9600')),
-                          DropdownMenuItem(value: 19200, child: Text('19200')),
-                          DropdownMenuItem(value: 38400, child: Text('38400')),
-                          DropdownMenuItem(value: 57600, child: Text('57600')),
-                          DropdownMenuItem(
-                            value: 115200,
-                            child: Text('115200'),
                           ),
-                          DropdownMenuItem(
-                            value: 230400,
-                            child: Text('230400'),
-                          ),
-                          DropdownMenuItem(
-                            value: 460800,
-                            child: Text('460800'),
-                          ),
-                          DropdownMenuItem(
-                            value: 921600,
-                            child: Text('921600'),
-                          ),
-                        ],
-                        onChanged: _connected
-                            ? null
-                            : (v) => setState(() => _baud = v ?? 115200),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  GuiButton(label: '刷新', onPressed: _refreshPorts),
-                  const SizedBox(width: 6),
-                  GuiButton(
-                    label: _connected ? '断开' : '连接',
-                    variant: _connected
-                        ? GuiButtonVariant.danger
-                        : GuiButtonVariant.primary,
-                    onPressed: _connecting ? null : _connectOrClose,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF071012),
-                    border: Border.all(color: p.lineDim),
-                  ),
-                  child: SingleChildScrollView(
-                    controller: _scroll,
-                    child: SelectableText.rich(
-                      TextSpan(
-                        children: <InlineSpan>[
-                          for (final span in _term.spans)
-                            TextSpan(
-                              text: span.text,
-                              style: TextStyle(
-                                color: span.style.fg ?? const Color(0xFFB8F4F8),
-                                backgroundColor: span.style.bg,
-                                fontWeight: span.style.bold
-                                    ? FontWeight.w700
-                                    : FontWeight.w400,
-                              ),
-                            ),
-                        ],
-                      ),
-                      style: TextStyle(
-                        fontFamily: GuiTypeScale.denseFamily,
-                        fontSize: 11,
-                        height: 1.35,
-                        color: p.fgStrong,
-                      ),
+                      ],
+                      onChanged: _connected
+                          ? null
+                          : (v) => setState(() => _port = v),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: <Widget>[
-                  Text(
-                    'HPM53M1@G6618:/\$',
-                    style: t.dense.copyWith(fontSize: 10, color: p.stNormal),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: TextField(
-                      controller: _input,
-                      enabled: _connected,
-                      onSubmitted: _sendLine,
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 108,
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<int>(
+                      isExpanded: true,
+                      value: _baud,
+                      dropdownColor: p.bgPanel,
                       style: t.dense.copyWith(fontSize: 10, color: p.fgStrong),
-                      decoration: const InputDecoration(
-                        border: InputBorder.none,
-                        isDense: true,
-                        hintText: '输入终端命令，Enter 发送',
-                        contentPadding: EdgeInsets.zero,
-                      ),
+                      items: const <DropdownMenuItem<int>>[
+                        DropdownMenuItem(value: 9600, child: Text('9600')),
+                        DropdownMenuItem(value: 19200, child: Text('19200')),
+                        DropdownMenuItem(value: 38400, child: Text('38400')),
+                        DropdownMenuItem(value: 57600, child: Text('57600')),
+                        DropdownMenuItem(value: 115200, child: Text('115200')),
+                        DropdownMenuItem(value: 230400, child: Text('230400')),
+                        DropdownMenuItem(value: 460800, child: Text('460800')),
+                        DropdownMenuItem(value: 921600, child: Text('921600')),
+                      ],
+                      onChanged: _connected
+                          ? null
+                          : (v) => setState(() => _baud = v ?? 115200),
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  _TermButton(
-                    label: 'Ctrl+C',
-                    onTap: () => _sendRaw(<int>[0x03]),
+                ),
+                const SizedBox(width: 6),
+                GuiButton(label: '刷新', onPressed: _refreshPorts),
+                const SizedBox(width: 6),
+                GuiButton(
+                  label: _connected ? '断开' : '连接',
+                  variant: _connected
+                      ? GuiButtonVariant.danger
+                      : GuiButtonVariant.primary,
+                  onPressed: _connecting ? null : _connectOrClose,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF071012),
+                  border: Border.all(color: p.lineDim),
+                ),
+                clipBehavior: Clip.hardEdge,
+                child: TerminalView(
+                  _terminal,
+                  theme: _theme(p),
+                  textStyle: const TerminalStyle(
+                    fontFamily: 'Consolas',
+                    fontFamilyFallback: <String>[
+                      'Cascadia Mono',
+                      'Microsoft YaHei UI',
+                      'Microsoft YaHei',
+                      'SimSun',
+                      'monospace',
+                    ],
+                    fontSize: 12,
+                    height: 1.25,
                   ),
-                  _TermButton(
-                    label: 'Ctrl+D',
-                    onTap: () => _sendRaw(<int>[0x04]),
-                  ),
-                  _TermButton(label: '清屏', onTap: _clear),
-                  _TermButton(label: '复制', onTap: _copyAll),
-                ],
+                  focusNode: _focus,
+                  autofocus: true,
+                  hardwareKeyboardOnly: true,
+                  readOnly: !_connected,
+                  padding: const EdgeInsets.all(8),
+                  backgroundOpacity: 1,
+                  cursorType: TerminalCursorType.block,
+                  alwaysShowCursor: true,
+                ),
               ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: <Widget>[
+                Text(
+                  _connected ? '终端已接管键盘输入' : '连接串口后点击终端区域开始输入',
+                  style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+                ),
+                const Spacer(),
+                _TermButton(
+                  label: 'Ctrl+C',
+                  onTap: () => _sendRaw(<int>[0x03]),
+                ),
+                _TermButton(
+                  label: 'Ctrl+D',
+                  onTap: () => _sendRaw(<int>[0x04]),
+                ),
+                _TermButton(label: 'Ctrl+L', onTap: _clearScreen),
+                _TermButton(label: '清屏', onTap: _clearScreen),
+                _TermButton(label: '复制', onTap: _copyAll),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -1152,7 +848,7 @@ class _TermButton extends StatelessWidget {
       onTap: onTap,
       child: Container(
         margin: const EdgeInsets.only(left: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         decoration: BoxDecoration(border: Border.all(color: p.lineDim)),
         child: Text(
           label,
@@ -1160,6 +856,156 @@ class _TermButton extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _FirmwareDiff extends StatelessWidget {
+  const _FirmwareDiff({required this.selected, required this.current});
+
+  final FirmwareInfoDto? selected;
+  final BootInfoDto? current;
+
+  String _slot(int? s) => switch (s) {
+    0 => 'A',
+    1 => 'B',
+    _ => '—',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    final fw = selected;
+    final cur = current;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(7, 6, 7, 6),
+      decoration: BoxDecoration(
+        color: p.bgBase.withValues(alpha: 0.24),
+        border: Border.all(color: p.lineDim),
+      ),
+      child: fw == null
+          ? Text(
+              '选择或输入固件后，在此对比镜像与当前活动固件。',
+              style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Text(
+                      '选中镜像',
+                      style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+                    ),
+                    const Spacer(),
+                    HostChip(
+                      label: fw.valid ? 'VERIFIED' : 'INVALID',
+                      color: fw.valid ? p.stNormal : p.stFault,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${fw.path}  ·  ${fw.fileSize} B',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.dense.copyWith(fontSize: 8, color: p.fgDim),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: _kv(t, p, 'SLOT', _slot(fw.slot), p.valueMagenta),
+                    ),
+                    Expanded(
+                      child: _kv(t, p, 'VERSION', 'v${fw.version}', p.fgStrong),
+                    ),
+                    Expanded(
+                      child: _kv(
+                        t,
+                        p,
+                        'CRC32',
+                        '0x${fw.payloadCrc32.toRadixString(16).toUpperCase().padLeft(8, '0')}',
+                        p.valueCyan,
+                      ),
+                    ),
+                  ],
+                ),
+                if (cur != null) ...<Widget>[
+                  const SizedBox(height: 4),
+                  Divider(color: p.lineDim, height: 1),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _kv(t, p, '当前运行', _slot(cur.runningSlot), p.fg),
+                      ),
+                      Expanded(
+                        child: _kv(t, p, '当前活动', _slot(cur.activeSlot), p.fg),
+                      ),
+                      Expanded(
+                        child: _kv(
+                          t,
+                          p,
+                          '目标槽',
+                          _slot(cur.targetSlot),
+                          p.valueOrange,
+                        ),
+                      ),
+                      Expanded(
+                        child: _kv(t, p, '当前 FW', 'v${cur.version}', p.fgDim),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    _diffLine(fw, cur),
+                    style: t.label.copyWith(
+                      fontSize: 7,
+                      color:
+                          fw.version == cur.version && fw.slot == cur.targetSlot
+                          ? p.stNormal
+                          : p.valueOrange,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+    );
+  }
+
+  Widget _kv(
+    GuiTypeScale t,
+    GuiPalette p,
+    String key,
+    String value,
+    Color color,
+  ) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text('$key ', style: t.label.copyWith(fontSize: 6, color: p.fgMute)),
+        Flexible(
+          child: Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: t.dense.copyWith(fontSize: 8, color: color),
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _diffLine(FirmwareInfoDto fw, BootInfoDto cur) {
+    final delta = fw.version.toInt() - cur.version.toInt();
+    final version = delta == 0
+        ? '版本相同'
+        : (delta > 0 ? '版本 +$delta' : '版本 $delta');
+    final slot = fw.slot == cur.targetSlot
+        ? '槽位匹配目标 ${_slot(cur.targetSlot)}'
+        : '槽位与目标 ${_slot(cur.targetSlot)} 不一致';
+    return '$version · $slot · 当前运行 ${_slot(cur.runningSlot)}';
   }
 }
 
@@ -1183,6 +1029,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
   bool _busy = false;
   String _status = 'IDLE · 等待操作';
   String? _serial;
+  FirmwareInfoDto? _firmwareInfo;
   bool _pathAutoSelected = false;
 
   @override
@@ -1208,6 +1055,27 @@ class _HostDfuPageState extends State<HostDfuPage> {
     });
   }
 
+  Future<void> _pickFirmware() async {
+    const group = XTypeGroup(
+      label: 'G6618 firmware',
+      extensions: <String>['bin'],
+    );
+    final file = await openFile(acceptedTypeGroups: <XTypeGroup>[group]);
+    if (file == null) return;
+    _path.text = file.path;
+    _pathAutoSelected = true;
+    await _inspectFirmware();
+  }
+
+  Future<void> _inspectFirmware() async {
+    final info = await widget.state.inspectFirmware(_path.text.trim());
+    if (!mounted) return;
+    setState(() => _firmwareInfo = info);
+    if (info != null && !info.valid) {
+      _append('[ERR] image rejected: ${info.error}');
+    }
+  }
+
   Future<void> _refreshDfu() async {
     await widget.state.refreshDfuDevices();
     await widget.state.refreshBootInfo();
@@ -1227,6 +1095,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
           ? 'NO DFU DEVICE'
           : 'FOUND ${widget.state.dfuDevices.length} DEVICE(S)';
     });
+    await _inspectFirmware();
     _append(
       widget.state.dfuDevices.isEmpty
           ? '[ .. ] waiting for 34B7:6619'
@@ -1261,6 +1130,16 @@ class _HostDfuPageState extends State<HostDfuPage> {
       showGuiToast(
         context,
         '固件文件不存在：${_path.text.trim()}',
+        tone: ToastTone.error,
+      );
+      return;
+    }
+    final info = await widget.state.inspectFirmware(_path.text.trim());
+    if (!mounted) return;
+    if (info == null || !info.valid) {
+      showGuiToast(
+        context,
+        '镜像校验失败：${info?.error ?? widget.state.lastError}',
         tone: ToastTone.error,
       );
       return;
@@ -1426,12 +1305,33 @@ class _HostDfuPageState extends State<HostDfuPage> {
                     style: t.body.copyWith(fontSize: 10, color: p.fgDim),
                   ),
                   const SizedBox(height: 4),
-                  TextField(
-                    controller: _path,
-                    style: t.dense.copyWith(fontSize: 11, color: p.fgStrong),
-                    decoration: const InputDecoration(
-                      hintText: 'build/output/slot_backup.bin',
-                    ),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: TextField(
+                          controller: _path,
+                          style: t.dense.copyWith(
+                            fontSize: 11,
+                            color: p.fgStrong,
+                          ),
+                          decoration: const InputDecoration(
+                            hintText: 'build/output/ota/slot_backup.bin',
+                          ),
+                          onChanged: (_) => _inspectFirmware(),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      GuiButton(
+                        label: '浏览…',
+                        icon: Icons.folder_open,
+                        onPressed: _busy ? null : _pickFirmware,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 7),
+                  _FirmwareDiff(
+                    selected: _firmwareInfo,
+                    current: widget.state.bootInfo,
                   ),
                   const SizedBox(height: 8),
                   Row(

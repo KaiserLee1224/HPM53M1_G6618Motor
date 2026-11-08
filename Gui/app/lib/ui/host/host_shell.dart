@@ -131,6 +131,18 @@ class _HostShellState extends State<HostShell> {
     } catch (_) {}
   }
 
+  Future<void> _disconnect() async {
+    if (!widget.state.connected) {
+      await _openConnectionDialog();
+      return;
+    }
+    await widget.state.disconnect();
+    _log('LINK', '链路已断开');
+    if (mounted) {
+      showGuiToast(context, '设备已断开', tone: ToastTone.info);
+    }
+  }
+
   Future<void> _openConnectionDialog() async {
     final overlay = Overlay.maybeOf(context);
     if (overlay == null) return;
@@ -211,15 +223,6 @@ class _HostShellState extends State<HostShell> {
     final right = Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        GestureDetector(
-          onTap: _openConnectionDialog,
-          child: Icon(
-            Icons.link,
-            size: 15,
-            color: widget.state.connected ? p.stNormal : p.fgDim,
-          ),
-        ),
-        const SizedBox(width: 5),
         SizedBox(
           width: 78,
           child: FittedBox(
@@ -513,20 +516,10 @@ class _HostShellState extends State<HostShell> {
         scrollDirection: Axis.horizontal,
         child: Row(
           children: <Widget>[
-            for (var i = 0; i < items.length; i++)
-              GestureDetector(
-                onTap: i == 0 ? _openConnectionDialog : null,
-                child: SizedBox(
-                  width: 142,
-                  child: _resItem(
-                    t,
-                    items[i].$1,
-                    items[i].$2,
-                    items[i].$3,
-                    items[i].$4,
-                    items[i].$5,
-                  ),
-                ),
+            for (final item in items)
+              SizedBox(
+                width: 142,
+                child: _resItem(t, item.$1, item.$2, item.$3, item.$4, item.$5),
               ),
           ],
         ),
@@ -605,7 +598,18 @@ class _HostShellState extends State<HostShell> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 7, 8, 5),
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+            child: GuiButton(
+              label: s.connected ? '断开链路' : '连接设备',
+              icon: s.connected ? Icons.link_off : Icons.link,
+              variant: s.connected
+                  ? GuiButtonVariant.danger
+                  : GuiButtonVariant.primary,
+              onPressed: _disconnect,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 2, 8, 5),
             child: Column(
               children: <Widget>[
                 _railRow(
