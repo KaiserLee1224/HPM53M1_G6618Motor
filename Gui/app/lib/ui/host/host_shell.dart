@@ -38,6 +38,13 @@ class _HostShellState extends State<HostShell> {
     const HostLogEntry('00:00:00', 'INIT', '上位机界面初始化 · HOST TOOL'),
     const HostLogEntry('00:00:01', 'LINK', '等待传输链路'),
   ];
+  bool _usb = true;
+  bool _connecting = false;
+  String? _usbSerial;
+  String _connectError = '';
+  final TextEditingController _tcpAddr = TextEditingController(
+    text: '127.0.0.1:9000',
+  );
 
   static const List<(String, String, String)> _nav = <(String, String, String)>[
     ('01', '运行总览', 'OPERATIONS'),
@@ -69,11 +76,15 @@ class _HostShellState extends State<HostShell> {
       const Duration(seconds: 1),
       (_) => _tickClock(),
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_refreshUsb());
+    });
   }
 
   @override
   void dispose() {
     _clockTimer?.cancel();
+    _tcpAddr.dispose();
     super.dispose();
   }
 
@@ -131,35 +142,66 @@ class _HostShellState extends State<HostShell> {
     } catch (_) {}
   }
 
+  Future<void> _refreshUsb() async {
+    await widget.state.refreshUsbDevices();
+    if (!mounted) return;
+    setState(() {
+      final hasCurrent = widget.state.usbDevices.any(
+        (d) => d.serial == _usbSerial,
+      );
+      if (!hasCurrent) {
+        _usbSerial = widget.state.usbDevices.isEmpty
+            ? null
+            : widget.state.usbDevices.first.serial;
+      }
+    });
+  }
+
+  Future<void> _connectFromRail() async {
+    if (_connecting || widget.state.connected) return;
+    final target = _usb
+        ? (_usbSerial == null || _usbSerial!.isEmpty
+              ? 'usb'
+              : 'usb:$_usbSerial')
+        : _tcpAddr.text.trim();
+    if (!_usb && target.isEmpty) {
+      showGuiToast(context, '请输入 TCP 地址', tone: ToastTone.warn);
+      return;
+    }
+    setState(() {
+      _connecting = true;
+      _connectError = '';
+    });
+    final ok = await widget.state.connect(target);
+    if (!mounted) return;
+    setState(() {
+      _connecting = false;
+      _connectError = ok ? '' : widget.state.lastError;
+    });
+    if (ok) {
+      _log(
+        'OK',
+        '已连接 ${widget.state.deviceName.isEmpty ? '设备' : widget.state.deviceName}',
+      );
+      showGuiToast(
+        context,
+        '已连接 ${widget.state.deviceName}',
+        tone: ToastTone.success,
+      );
+    } else {
+      _log('ERR', '连接失败：${_connectError.isEmpty ? '未知错误' : _connectError}');
+    }
+  }
+
   Future<void> _disconnect() async {
     if (!widget.state.connected) {
-      await _openConnectionDialog();
+      await _connectFromRail();
       return;
     }
     await widget.state.disconnect();
     _log('LINK', '链路已断开');
     if (mounted) {
       showGuiToast(context, '设备已断开', tone: ToastTone.info);
-    }
-  }
-
-  Future<void> _openConnectionDialog() async {
-    final overlay = Overlay.maybeOf(context);
-    if (overlay == null) return;
-    final connected = await showDialog<bool>(
-      context: context,
-      builder: (context) => _ConnectionDialog(state: widget.state),
-    );
-    if (connected == true) {
-      _log(
-        'OK',
-        '已连接 ${widget.state.deviceName.isEmpty ? '设备' : widget.state.deviceName}',
-      );
-      showGuiToastIn(
-        overlay,
-        '已连接 ${widget.state.deviceName}',
-        tone: ToastTone.success,
-      );
     }
   }
 
@@ -609,16 +651,146 @@ class _HostShellState extends State<HostShell> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 2),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: GestureDetector(
+                    onTap: s.connected
+                        ? null
+                        : () => setState(() => _usb = true),
+                    child: HostChip(
+                      label: 'USB',
+                      color: p.valueGreen,
+                      filled: _usb,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: GestureDetector(
+                    onTap: s.connected
+                        ? null
+                        : () => setState(() => _usb = false),
+                    child: HostChip(
+                      label: 'TCP',
+                      color: p.accent,
+                      filled: !_usb,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 3, 8, 1),
+            child: _usb
+                ? Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Container(
+                          height: 24,
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          decoration: BoxDecoration(
+                            border: Border.all(color: p.lineDim),
+                            color: p.bgBase.withValues(alpha: 0.35),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              isExpanded: true,
+                              isDense: true,
+                              value: _usbSerial,
+                              hint: Text(
+                                widget.state.loadingUsbDevices
+                                    ? '扫描 USB…'
+                                    : '选择 USB 设备',
+                                style: t.dense.copyWith(
+                                  fontSize: 8,
+                                  color: p.fgMute,
+                                ),
+                              ),
+                              dropdownColor: p.bgPanel,
+                              style: t.dense.copyWith(
+                                fontSize: 8,
+                                color: p.fgStrong,
+                              ),
+                              items: <DropdownMenuItem<String>>[
+                                for (final d in widget.state.usbDevices)
+                                  DropdownMenuItem<String>(
+                                    value: d.serial,
+                                    child: Text(
+                                      '${d.product} · ${d.serial.isEmpty ? 'NO SN' : d.serial}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                              ],
+                              onChanged: s.connected
+                                  ? null
+                                  : (v) => setState(() => _usbSerial = v),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 3),
+                      GestureDetector(
+                        onTap: s.connected || _connecting ? null : _refreshUsb,
+                        child: Container(
+                          width: 24,
+                          height: 24,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            border: Border.all(color: p.lineDim),
+                          ),
+                          child: Icon(Icons.refresh, size: 13, color: p.fgDim),
+                        ),
+                      ),
+                    ],
+                  )
+                : SizedBox(
+                    height: 24,
+                    child: TextField(
+                      controller: _tcpAddr,
+                      enabled: !s.connected && !_connecting,
+                      style: t.dense.copyWith(fontSize: 9, color: p.fgStrong),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: '127.0.0.1:9000',
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 5,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.zero,
+                          borderSide: BorderSide(color: p.lineDim),
+                        ),
+                      ),
+                    ),
+                  ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
             child: GuiButton(
-              label: s.connected ? '断开链路' : '连接设备',
+              label: s.connected ? '断开链路' : (_connecting ? '连接中…' : '连接设备'),
               icon: s.connected ? Icons.link_off : Icons.link,
               variant: s.connected
                   ? GuiButtonVariant.danger
                   : GuiButtonVariant.primary,
-              onPressed: _disconnect,
+              onPressed: _connecting
+                  ? null
+                  : (s.connected ? _disconnect : _connectFromRail),
             ),
           ),
+          if (_connectError.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+              child: Text(
+                _connectError,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: t.label.copyWith(fontSize: 7, color: p.stFault),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 2, 8, 5),
             child: Column(
@@ -883,202 +1055,4 @@ class _PhaseMiniPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PhaseMiniPainter old) => old.palette != palette;
-}
-
-class _ConnectionDialog extends StatefulWidget {
-  const _ConnectionDialog({required this.state});
-
-  final AppState state;
-
-  @override
-  State<_ConnectionDialog> createState() => _ConnectionDialogState();
-}
-
-class _ConnectionDialogState extends State<_ConnectionDialog> {
-  late final TextEditingController _addr = TextEditingController(
-    text: '127.0.0.1:9000',
-  );
-  bool _busy = false;
-  bool _usb = false;
-  String _error = '';
-  String? _usbSerial;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadUsb();
-  }
-
-  @override
-  void dispose() {
-    _addr.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadUsb() async {
-    await widget.state.refreshUsbDevices();
-    if (!mounted) return;
-    setState(() {
-      if (_usbSerial == null && widget.state.usbDevices.isNotEmpty) {
-        _usbSerial = widget.state.usbDevices.first.serial;
-      }
-    });
-  }
-
-  Future<void> _connect() async {
-    setState(() {
-      _busy = true;
-      _error = '';
-    });
-    final target = _usb
-        ? (_usbSerial == null || _usbSerial!.isEmpty
-              ? 'usb'
-              : 'usb:$_usbSerial')
-        : _addr.text.trim();
-    final ok = await widget.state.connect(target);
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _error = ok ? '' : widget.state.lastError;
-    });
-    if (ok) Navigator.of(context).pop(true);
-  }
-
-  Future<void> _disconnect() async {
-    setState(() => _busy = true);
-    await widget.state.disconnect();
-    if (!mounted) return;
-    setState(() => _busy = false);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = GuiPalette.of(context);
-    final t = GuiTypeScale.of(context);
-    return AlertDialog(
-      backgroundColor: p.bgPanel,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
-      title: Text('连接设备', style: t.sectionTitle.copyWith(fontSize: 15)),
-      content: SizedBox(
-        width: 420,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                GestureDetector(
-                  onTap: () => setState(() => _usb = false),
-                  child: HostChip(label: 'TCP', color: p.accent, filled: !_usb),
-                ),
-                const SizedBox(width: 6),
-                GestureDetector(
-                  onTap: () {
-                    setState(() => _usb = true);
-                    _loadUsb();
-                  },
-                  child: HostChip(
-                    label: 'USB BULK',
-                    color: p.valueGreen,
-                    filled: _usb,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  widget.state.connected ? 'CONNECTED' : 'OFFLINE',
-                  style: t.label.copyWith(
-                    fontSize: 7,
-                    color: widget.state.connected ? p.stNormal : p.fgMute,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (_usb) ...<Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        isExpanded: true,
-                        value: _usbSerial,
-                        hint: Text(
-                          widget.state.loadingUsbDevices
-                              ? '正在扫描 USB…'
-                              : '未发现 34B7:6618 设备',
-                          style: t.label.copyWith(fontSize: 9, color: p.fgMute),
-                        ),
-                        dropdownColor: p.bgPanel,
-                        style: t.dense.copyWith(
-                          fontSize: 10,
-                          color: p.fgStrong,
-                        ),
-                        items: <DropdownMenuItem<String>>[
-                          for (final d in widget.state.usbDevices)
-                            DropdownMenuItem<String>(
-                              value: d.serial,
-                              child: Text(
-                                '${d.product}  ·  ${d.serial.isEmpty ? 'NO SERIAL' : d.serial}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                        ],
-                        onChanged: widget.state.connected
-                            ? null
-                            : (v) => setState(() => _usbSerial = v),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  GuiButton(label: '刷新', onPressed: _busy ? null : _loadUsb),
-                ],
-              ),
-              const SizedBox(height: 7),
-              Text(
-                'USB BULK：自动查找 34B7:6618 的 WinUSB interface 0；多台同款设备按序列号选择。',
-                style: t.label.copyWith(fontSize: 7, color: p.fgMute),
-              ),
-            ] else ...<Widget>[
-              TextField(
-                controller: _addr,
-                enabled: !widget.state.connected,
-                style: t.dense.copyWith(fontSize: 13, color: p.fgStrong),
-                decoration: const InputDecoration(hintText: '127.0.0.1:9000'),
-              ),
-              const SizedBox(height: 7),
-              Text(
-                '模拟器：先运行 cargo run -p gui-sim -- --port 9000 --config ../config',
-                style: t.label.copyWith(fontSize: 7, color: p.fgMute),
-              ),
-            ],
-            if (_error.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 8),
-              Text(
-                _error,
-                style: t.label.copyWith(fontSize: 8, color: p.stFault),
-              ),
-            ],
-          ],
-        ),
-      ),
-      actions: <Widget>[
-        GuiButton(
-          label: '取消',
-          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
-        ),
-        if (widget.state.connected)
-          GuiButton(
-            label: '断开',
-            variant: GuiButtonVariant.danger,
-            onPressed: _busy ? null : _disconnect,
-          ),
-        GuiButton(
-          label: _busy ? '连接中…' : '连接',
-          variant: GuiButtonVariant.primary,
-          onPressed: _busy || widget.state.connected ? null : _connect,
-        ),
-      ],
-    );
-  }
 }
