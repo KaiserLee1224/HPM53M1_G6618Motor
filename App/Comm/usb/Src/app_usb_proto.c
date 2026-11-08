@@ -42,7 +42,7 @@
 #include <string.h>
 
 /** 设备名（PROTO_INFO 返回；≤ 32 字节） */
-#define PROTO_DEVICE_NAME     "HPM53M1"
+#define PROTO_DEVICE_NAME     "G6618"
 #define PROTO_DEVICE_NAME_LEN (sizeof(PROTO_DEVICE_NAME) - 1U)
 
 /** 每拍从接收环读取的上限 [byte] */

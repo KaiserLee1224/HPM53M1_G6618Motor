@@ -37,6 +37,9 @@ const List<(int, String, String)> kControlModes = <(int, String, String)>[
 /// 速度设定量程上限 [rpm]（协议 v1.2：`|value| > 20000` → `RANGE_ERR`）。
 const double kSpeedSetpointMaxRpm = 20000;
 
+/// 转矩设定量程上限 [N·m]（上位机 UI 限制；设备仍有电流/热保护）。
+const double kTorqueSetpointMaxNm = 200;
+
 /// 启动 / 调整面板。
 class StartAdjustZone extends StatefulWidget {
   const StartAdjustZone({super.key, required this.state});
@@ -72,7 +75,7 @@ class _StartAdjustZoneState extends State<StartAdjustZone> {
 
   /// 量程提示（随模式变化）。
   String get _hint => switch (_state.ctrlMode) {
-    1 => '有限值 · 负值允许',
+    1 => '|v| ≤ ${numText(kTorqueSetpointMaxNm)} N·m',
     2 => '|v| ≤ ${numText(kSpeedSetpointMaxRpm)}',
     3 => '有限值 · 负值允许',
     _ => '请先选择控制模式',
@@ -126,6 +129,12 @@ class _StartAdjustZoneState extends State<StartAdjustZone> {
     if (mode == 2 && value.abs() > kSpeedSetpointMaxRpm) {
       setState(
         () => _error = '速度越界：|v| ≤ ${numText(kSpeedSetpointMaxRpm)} rpm',
+      );
+      return;
+    }
+    if (mode == 1 && value.abs() > kTorqueSetpointMaxNm) {
+      setState(
+        () => _error = '转矩越界：|v| ≤ ${numText(kTorqueSetpointMaxNm)} N·m',
       );
       return;
     }

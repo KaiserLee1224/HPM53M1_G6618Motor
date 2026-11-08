@@ -274,6 +274,14 @@ class AppState extends ChangeNotifier {
   /// [disconnect].
   frb.StatusDto? status;
 
+  /// Human-readable snapshot for the overview numbers. Updated at ~10 Hz so
+  /// the KPI digits do not flicker at the 1 kHz sampling rate; the waveform
+  /// panels keep using [status] / [chartHistory] at full refresh.
+  frb.StatusDto? overviewStatus;
+  double? overviewRpmRotor;
+  double? overviewRpmOutput;
+  DateTime? _lastOverviewAt;
+
   /// EMA smoothing factor for the angular-speed estimates ([rpmRotor] /
   /// [rpmOutput]): each accepted sample moves the estimate 15%.
   static const double rpmEmaAlpha = 0.15;
@@ -392,11 +400,27 @@ class AppState extends ChangeNotifier {
     if (batch.samples.isNotEmpty) {
       status = batch.samples.last;
       _updateSpeeds(batch.samples.last);
+      _updateOverviewSnapshot(batch.samples.last);
       _markFresh(<String>[...statusTileKeys, keyRtt]);
       _clearError();
     }
     _trackSeqGap(batch.seq);
     _markUiDirty();
+  }
+
+  /// Refreshes the low-rate overview snapshot. Waveform/high-rate consumers
+  /// still read [status], so this throttle only affects textual overview data.
+  void _updateOverviewSnapshot(frb.StatusDto sample) {
+    final now = clock();
+    final previous = _lastOverviewAt;
+    if (previous != null &&
+        now.difference(previous) < const Duration(milliseconds: 100)) {
+      return;
+    }
+    _lastOverviewAt = now;
+    overviewStatus = sample;
+    overviewRpmRotor = _rotorSpeed.ema;
+    overviewRpmOutput = _outputSpeed.ema;
   }
 
   /// Advances the two angular-speed estimates from the newest [sample].
@@ -516,6 +540,10 @@ class AppState extends ChangeNotifier {
     attempts = 0;
     rttMs = null;
     status = null;
+    overviewStatus = null;
+    overviewRpmRotor = null;
+    overviewRpmOutput = null;
+    _lastOverviewAt = null;
     latchedFlags = 0;
     bootInfo = null;
     staged.clear();
@@ -1031,11 +1059,15 @@ class AppState extends ChangeNotifier {
       protoMajor = info.$1;
       protoMinor = info.$2;
       capabilities = info.$3;
-      deviceName = info.$4;
+      deviceName = _displayDeviceName(info.$4);
       connected = true;
       sessionStart = DateTime.now();
       sessionUptime = Duration.zero;
       _linkFailures = 0;
+      _lastOverviewAt = null;
+      overviewStatus = null;
+      overviewRpmRotor = null;
+      overviewRpmOutput = null;
       _clearError();
       _startPolling();
       _startWatch();
@@ -1054,6 +1086,14 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+  }
+
+  /// Transitional mapping for older firmware that reported the MCU name
+  /// instead of the motor model. New firmware reports `G6618` directly.
+  String _displayDeviceName(String raw) {
+    final name = raw.trim();
+    if (name.isEmpty) return name;
+    return name.toUpperCase() == 'HPM53M1' ? 'G6618' : name;
   }
 
   Future<void> disconnect() async {
@@ -1075,6 +1115,10 @@ class AppState extends ChangeNotifier {
       attempts = 0;
       rttMs = null;
       status = null;
+      overviewStatus = null;
+      overviewRpmRotor = null;
+      overviewRpmOutput = null;
+      _lastOverviewAt = null;
       latchedFlags = 0;
       bootInfo = null;
       staged.clear();

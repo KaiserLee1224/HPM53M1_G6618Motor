@@ -55,7 +55,7 @@ extern const int __vsymtab_end;
 #define APP_TERMINAL_HISTORY_SIZE       (256U)  /**< 历史缓冲（2 的幂） */
 #define APP_TERMINAL_PROMPT_SIZE        (128U)  /**< 提示符缓冲 */
 
-#define APP_TERMINAL_USER "HPM53M1" /**< 提示符用户名 */
+#define APP_TERMINAL_USER "G6618" /**< 提示符用户名 */
 #define APP_TERMINAL_HOST "G6618"   /**< 提示符主机名 */
 #define APP_TERMINAL_PATH "/"       /**< 提示符路径（const path 模式） */
 

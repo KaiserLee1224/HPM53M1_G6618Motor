@@ -104,10 +104,10 @@ class _DriveOverview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
-    final s = state.status;
+    final s = state.overviewStatus ?? state.status;
     final valid = s != null;
-    final rotorRpm = state.rpmRotor ?? 0.0;
-    final outputRpm = state.rpmOutput ?? 0.0;
+    final rotorRpm = state.overviewRpmRotor ?? state.rpmRotor ?? 0.0;
+    final outputRpm = state.overviewRpmOutput ?? state.rpmOutput ?? 0.0;
     final outputAngleRaw = s?.posRad == null
         ? (s?.encOutputDeg ?? 0.0)
         : (s!.posRad! * 180.0 / math.pi);
@@ -198,7 +198,7 @@ class _DriveOverview extends StatelessWidget {
                                       : '—',
                                   unit: 'N·m',
                                   color: p.valueMagenta,
-                                  meter: valid ? torqueEst / 5 : 0,
+                                  meter: valid ? torqueEst / 200 : 0,
                                 ),
                               ),
                               const SizedBox(width: 4),
@@ -318,7 +318,7 @@ class _StatusWord extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
-    final run = state.status?.motorRunning ?? false;
+    final run = (state.overviewStatus ?? state.status)?.motorRunning ?? false;
     final fault = state.latchedFlags != 0;
     final bits = <(String, bool)>[
       ('RDY', state.connected),
@@ -395,7 +395,7 @@ class _SessionData extends StatelessWidget {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
     final uptime = state.sessionUptime;
-    final load = (torque.abs() / 5 * 100).clamp(0.0, 100.0);
+    final load = (torque.abs() / 200 * 100).clamp(0.0, 100.0);
     return Container(
       padding: const EdgeInsets.fromLTRB(7, 5, 6, 4),
       decoration: BoxDecoration(
@@ -514,7 +514,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
   };
 
   double get _min => switch (_mode) {
-    1 => -5,
+    1 => -200,
     2 => -66,
     _ when _posMode == 1 => -3600,
     _ when _posMode == 2 => -360,
@@ -522,7 +522,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
   };
 
   double get _max => switch (_mode) {
-    1 => 5,
+    1 => 200,
     2 => 66,
     _ when _posMode == 1 => 3600,
     _ when _posMode == 2 => 360,
@@ -530,7 +530,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
   };
 
   String get _hint => switch (_mode) {
-    1 => '±5 N·m · 中心 0',
+    1 => '±200 N·m · 中心 0',
     2 => '±66 rpm · 中心 0',
     _ when _posMode == 0 => '单圈绝对 0–360°',
     _ when _posMode == 1 => '多圈绝对 -3600–3600°',
@@ -661,7 +661,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
         _ => await widget.state.motionEx(4, <double>[
           _target,
           double.tryParse(_velFfCtrl.text) ?? 0.0,
-          double.tryParse(_torqueFfCtrl.text) ?? 0.0,
+          (double.tryParse(_torqueFfCtrl.text) ?? 0.0).clamp(-200.0, 200.0),
         ]),
       },
     };
@@ -1186,8 +1186,8 @@ class _MiniWaveformPanel extends StatefulWidget {
 }
 
 class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
-  static const int _cap = 60;
-  static const double _periodMs = 50;
+  static const int _cap = 180;
+  static const double _periodMs = 16;
   final List<double> _out = List<double>.filled(_cap, 0, growable: true);
   final List<double> _trq = List<double>.filled(_cap, 0, growable: true);
   final List<double> _cur = List<double>.filled(_cap, 0, growable: true);
@@ -1207,7 +1207,7 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
       _trq.removeAt(0);
       _cur.removeAt(0);
       _out.add((widget.state.rpmOutput ?? 0).clamp(-66.0, 66.0));
-      _trq.add(torque.clamp(-5.0, 5.0));
+      _trq.add(torque.clamp(-200.0, 200.0));
       _cur.add(iq.clamp(-10.0, 10.0));
       setState(() {});
     });
@@ -1250,7 +1250,7 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
       ),
       footer: HostPanelFoot(
         left: 'CH1 出轴 · CH2 力矩 · CH3 电流 · 每通道按自身量程归一化',
-        right: s == null ? 'NO DATA' : '2.4 s WINDOW',
+        right: s == null ? 'NO DATA' : '2.9 s WINDOW',
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
@@ -1537,7 +1537,7 @@ class _ProtectionPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
-    final s = state.status;
+    final s = state.overviewStatus ?? state.status;
     final rms = phaseRmsOf(s);
     final torque = s?.torqueNm ?? (rms * 0.117);
     return HostPanel(
@@ -1589,7 +1589,7 @@ class _ProtectionPanel extends StatelessWidget {
               label: '转矩负载',
               en: 'TORQUE LOAD',
               value: s == null ? '—' : '${torque.toStringAsFixed(2)} N·m',
-              ratio: torque / 5,
+              ratio: torque / 200,
               color: p.valueMagenta,
             ),
           ],

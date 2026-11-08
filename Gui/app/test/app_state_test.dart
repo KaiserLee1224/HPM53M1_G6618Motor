@@ -54,6 +54,16 @@ void main() {
     expect(state.statusTimer, isNotNull);
   });
 
+  test('旧固件 PROTO_INFO 的 HPM53M1 映射为 G6618 设备名', () async {
+    final state = AppState.test();
+    addTearDown(state.dispose);
+    state.onConnect = (addr) async => (1, 0, 0x03, 'HPM53M1');
+
+    final ok = await state.connect('usb');
+    expect(ok, isTrue);
+    expect(state.deviceName, 'G6618');
+  });
+
   test('connect() 成功后自动触发 loadMetas（恰 1 次，不阻塞连接返回）', () async {
     final state = AppState.test();
     addTearDown(state.dispose);
