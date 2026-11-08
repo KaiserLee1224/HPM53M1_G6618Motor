@@ -696,8 +696,8 @@ class _HostQuickControlState extends State<HostQuickControl> {
       ('software.control.speed_loop.ki', 'Ki'),
     ],
     _ => <(String, String)>[
-      ('software.control.angle_loop.kp', 'Kp'),
-      ('software.control.angle_loop.ki', 'Ki'),
+      ('software.control.position_loop.pos_gain', 'Kp'),
+      ('software.control.position_loop.input_filter_bandwidth', 'BW'),
     ],
   };
 
@@ -1878,19 +1878,19 @@ class _ParameterOverview extends StatelessWidget {
       (
         '位置环',
         'POSITION',
-        'software.control.angle_loop.kp',
+        'software.control.position_loop.pos_gain',
         'Kp',
-        'software.control.angle_loop.ki',
-        'Ki',
+        'software.control.position_loop.input_filter_bandwidth',
+        'BW',
         p.valueMagenta,
       ),
       (
         'MIT 阻抗',
         'IMPEDANCE',
-        'software.control.mit.kp',
-        'Kp',
-        'software.control.mit.kd',
-        'Kd',
+        'software.control.mit.kp_max',
+        'Kp max',
+        'software.control.mit.kd_max',
+        'Kd max',
         p.valueOrange,
       ),
     ];
