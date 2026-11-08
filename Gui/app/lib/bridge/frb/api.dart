@@ -11,8 +11,11 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'serial_terminal.dart';
 
 // These functions are ignored because they are not marked as `pub`: `client`, `ctrl_op`, `f32_at`, `latest_stream_sample`, `map_err`, `on_tokio`, `pack_reset_payloads`, `parse_proto_info_body`, `parse_status`, `request`, `runtime`, `status_sample`, `subscribe_stream`, `unsubscribe_stream`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AnyTransport`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `read_some`, `write_all`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AnyTransport`, `StreamFields`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `read_some`, `write_all`
+
+/// v1.6 boot metadata: active slot, pending slot, boot attempts and version.
+Future<BootInfoDto> bootInfo() => RustLib.instance.api.crateApiBootInfo();
 
 /// List host serial ports for the standalone terminal. The G6618 CDC port
 /// usually appears as an `USB` entry with the application VID/PID.
@@ -136,6 +139,53 @@ Future<(int, int)> faultGet() => RustLib.instance.api.crateApiFaultGet();
 Future<void> faultClear() => RustLib.instance.api.crateApiFaultClear();
 
 Future<StatsDto> statsGet() => RustLib.instance.api.crateApiStatsGet();
+
+class BootInfoDto {
+  final int runningSlot;
+  final int activeSlot;
+  final int pendingSlot;
+  final int attempts;
+  final int confirmed;
+  final int targetSlot;
+  final bool targetValid;
+  final int version;
+
+  const BootInfoDto({
+    required this.runningSlot,
+    required this.activeSlot,
+    required this.pendingSlot,
+    required this.attempts,
+    required this.confirmed,
+    required this.targetSlot,
+    required this.targetValid,
+    required this.version,
+  });
+
+  @override
+  int get hashCode =>
+      runningSlot.hashCode ^
+      activeSlot.hashCode ^
+      pendingSlot.hashCode ^
+      attempts.hashCode ^
+      confirmed.hashCode ^
+      targetSlot.hashCode ^
+      targetValid.hashCode ^
+      version.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BootInfoDto &&
+          runtimeType == other.runtimeType &&
+          runningSlot == other.runningSlot &&
+          activeSlot == other.activeSlot &&
+          pendingSlot == other.pendingSlot &&
+          attempts == other.attempts &&
+          confirmed == other.confirmed &&
+          targetSlot == other.targetSlot &&
+          targetValid == other.targetValid &&
+          version == other.version;
+}
 
 class FrbError implements FrbException {
   final int code;

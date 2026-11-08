@@ -19,6 +19,36 @@ static RECONNECTS: AtomicU64 = AtomicU64::new(0);
 /// 0 = probe, 1 = STATUS_EXT supported, 2 = fallback STATUS_GET.
 static EXT_STATUS: AtomicU8 = AtomicU8::new(0);
 
+#[derive(Debug, Clone)]
+pub struct BootInfoDto {
+    pub running_slot: u8,
+    pub active_slot: u8,
+    pub pending_slot: u8,
+    pub attempts: u8,
+    pub confirmed: u8,
+    pub target_slot: u8,
+    pub target_valid: bool,
+    pub version: u32,
+}
+
+/// v1.6 boot metadata: active slot, pending slot, boot attempts and version.
+pub async fn boot_info() -> Result<BootInfoDto, FrbError> {
+    let b = on_tokio(request(cmd::BOOT_INFO, vec![], RequestKind::Read)).await??;
+    if b.len() < 11 {
+        return Err(FrbError { code: 0x104, message: format!("BOOT_INFO short: {} bytes", b.len()) });
+    }
+    Ok(BootInfoDto {
+        running_slot: b[0],
+        active_slot: b[1],
+        pending_slot: b[2],
+        attempts: b[3],
+        confirmed: b[4],
+        target_slot: b[5],
+        target_valid: b[6] != 0,
+        version: u32::from_le_bytes(b[7..11].try_into().unwrap()),
+    })
+}
+
 #[derive(Debug, Clone, Copy)]
 struct StreamFields {
     fault_flags: u32,

@@ -1183,11 +1183,15 @@ class _HostDfuPageState extends State<HostDfuPage> {
   bool _busy = false;
   String _status = 'IDLE · 等待操作';
   String? _serial;
+  bool _pathAutoSelected = false;
 
   @override
   void initState() {
     super.initState();
     _refreshDfu();
+    Future<void>.delayed(const Duration(milliseconds: 1800), () {
+      if (mounted) _refreshDfu();
+    });
   }
 
   @override
@@ -1206,10 +1210,18 @@ class _HostDfuPageState extends State<HostDfuPage> {
 
   Future<void> _refreshDfu() async {
     await widget.state.refreshDfuDevices();
+    await widget.state.refreshBootInfo();
     if (!mounted) return;
     setState(() {
       if (_serial == null && widget.state.dfuDevices.isNotEmpty) {
         _serial = widget.state.dfuDevices.first.serial;
+      }
+      final info = widget.state.bootInfo;
+      if (!_pathAutoSelected && info != null) {
+        _path.text = info.activeSlot == 1
+            ? 'build/output/ota/slot_active.bin'
+            : 'build/output/ota/slot_backup.bin';
+        _pathAutoSelected = true;
       }
       _status = widget.state.dfuDevices.isEmpty
           ? 'NO DFU DEVICE'
@@ -1272,6 +1284,20 @@ class _HostDfuPageState extends State<HostDfuPage> {
     );
   }
 
+  String _bootSlotText(int? slot, String label) {
+    final name = switch (slot) {
+      0 => 'A',
+      1 => 'B',
+      _ => '—',
+    };
+    final addr = switch (slot) {
+      0 => '0x80020000',
+      1 => '0x8008F000',
+      _ => '',
+    };
+    return '$label $name $addr';
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
@@ -1319,7 +1345,10 @@ class _HostDfuPageState extends State<HostDfuPage> {
                         Row(
                           children: <Widget>[
                             Text(
-                              'ACTIVE 0x80020000',
+                              _bootSlotText(
+                                widget.state.bootInfo?.activeSlot,
+                                'ACTIVE',
+                              ),
                               style: t.dense.copyWith(
                                 fontSize: 10,
                                 color: p.fg,
@@ -1327,10 +1356,23 @@ class _HostDfuPageState extends State<HostDfuPage> {
                             ),
                             const SizedBox(width: 12),
                             Text(
-                              'BACKUP 0x8008F000',
+                              _bootSlotText(
+                                widget.state.bootInfo?.targetSlot,
+                                'TARGET',
+                              ),
                               style: t.dense.copyWith(
                                 fontSize: 10,
-                                color: p.fg,
+                                color: p.valueMagenta,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Text(
+                              widget.state.bootInfo == null
+                                  ? 'FW —'
+                                  : 'FW v${widget.state.bootInfo!.version}',
+                              style: t.dense.copyWith(
+                                fontSize: 10,
+                                color: p.fgDim,
                               ),
                             ),
                           ],

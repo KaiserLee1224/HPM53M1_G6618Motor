@@ -13,6 +13,7 @@ import '../widgets/stale_gate.dart' show Freshness;
 // and never imports the generated bridge code directly.
 export '../bridge/frb/api.dart'
     show
+        BootInfoDto,
         ParamMetaDto,
         ParamValueDto,
         StatusBatchDto,
@@ -123,6 +124,18 @@ class AppState extends ChangeNotifier {
 
   /// Client-side count of failed polls / requests.
   int requestFailures = 0;
+
+  /// Boot metadata from the application (A/B slot, version, retry state).
+  frb.BootInfoDto? bootInfo;
+
+  Future<void> refreshBootInfo() async {
+    try {
+      bootInfo = await frb.bootInfo();
+    } catch (e) {
+      _recordFailure(e);
+    }
+    notifyListeners();
+  }
 
   /// G6618 DFU bootloader devices (34B7:6619).
   List<frb_dfu.DfuDeviceDto> dfuDevices = [];
