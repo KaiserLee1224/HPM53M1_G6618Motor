@@ -812,7 +812,7 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
               children: <Widget>[
                 Text(
                   _connected ? '终端已接管键盘输入' : '连接串口后点击终端区域开始输入',
-                  style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+                  style: t.label.copyWith(fontSize: 9, color: p.fgMute),
                 ),
                 const Spacer(),
                 _TermButton(
@@ -883,10 +883,10 @@ class _FirmwareDiff extends StatelessWidget {
     final fw = selected;
     final cur = current;
     return Container(
-      padding: const EdgeInsets.fromLTRB(7, 6, 7, 6),
+      padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
       decoration: BoxDecoration(
-        color: p.bgBase.withValues(alpha: 0.24),
-        border: Border.all(color: p.lineDim),
+        color: p.bgBase.withValues(alpha: 0.30),
+        border: Border.all(color: p.line),
       ),
       child: fw == null
           ? Text(
@@ -914,7 +914,7 @@ class _FirmwareDiff extends StatelessWidget {
                   '${fw.path}  ·  ${fw.fileSize} B',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: t.dense.copyWith(fontSize: 8, color: p.fgDim),
+                  style: t.dense.copyWith(fontSize: 10, color: p.fgDim),
                 ),
                 const SizedBox(height: 4),
                 Row(
@@ -966,7 +966,7 @@ class _FirmwareDiff extends StatelessWidget {
                   Text(
                     _diffLine(fw, cur),
                     style: t.label.copyWith(
-                      fontSize: 7,
+                      fontSize: 9,
                       color:
                           fw.version == cur.version &&
                               fw.slot == (targetSlot ?? cur.targetSlot)
@@ -990,13 +990,13 @@ class _FirmwareDiff extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        Text('$key ', style: t.label.copyWith(fontSize: 6, color: p.fgMute)),
+        Text('$key ', style: t.label.copyWith(fontSize: 8, color: p.fgMute)),
         Flexible(
           child: Text(
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: t.dense.copyWith(fontSize: 8, color: color),
+            style: t.dense.copyWith(fontSize: 10, color: color),
           ),
         ),
       ],
