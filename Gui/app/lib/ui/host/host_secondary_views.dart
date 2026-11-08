@@ -513,7 +513,7 @@ class HostTerminalPage extends StatefulWidget {
 }
 
 class _HostTerminalPageState extends State<HostTerminalPage> {
-  late final Terminal _terminal;
+  late Terminal _terminal;
   final FocusNode _focus = FocusNode();
   StreamSubscription<String>? _sub;
   String? _port;
@@ -527,7 +527,7 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
   @override
   void initState() {
     super.initState();
-    _terminal = Terminal(maxLines: 10000, onOutput: _onTerminalOutput);
+    _terminal = _makeTerminal();
     _refreshPorts();
   }
 
@@ -540,6 +540,9 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
     _terminal.onOutput = null;
     super.dispose();
   }
+
+  Terminal _makeTerminal() =>
+      Terminal(maxLines: 10000, onOutput: _onTerminalOutput);
 
   Future<void> _onTerminalOutput(String data) async {
     if (!_connected) return;
@@ -582,12 +585,15 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
     } catch (_) {
       // The OS may already have removed the port after unplug.
     }
-    // A closed port is a new terminal session: drop the old screen and the
-    // explicit port choice so the user cannot accidentally keep writing to a
-    // stale COM handle.
-    _terminal.write('\x1b[2J\x1b[3J\x1b[H');
+    // A closed port is a new terminal session: replace the Terminal object
+    // (and therefore TerminalView's ObjectKey) so the viewport is visibly
+    // cleared immediately, not only after the next keypress/tab switch.
+    final oldTerminal = _terminal;
+    oldTerminal.onOutput = null;
+    final freshTerminal = _makeTerminal();
     if (mounted) {
       setState(() {
+        _terminal = freshTerminal;
         _connected = false;
         _connecting = false;
         _port = null;
@@ -835,6 +841,7 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
                 ),
                 clipBehavior: Clip.hardEdge,
                 child: TerminalView(
+                  key: ObjectKey(_terminal),
                   _terminal,
                   theme: _theme(p),
                   textStyle: const TerminalStyle(

@@ -282,7 +282,7 @@ class _HostShellState extends State<HostShell> {
                     } catch (_) {}
                   },
                   child: SizedBox(
-                    width: 190,
+                    width: 238,
                     child: Row(
                       children: <Widget>[
                         const SizedBox(width: 10),
@@ -299,9 +299,9 @@ class _HostShellState extends State<HostShell> {
                                 child: Row(
                                   children: <Widget>[
                                     Text(
-                                      'G6618',
+                                      'HAJIMI Dynamic',
                                       style: t.data.copyWith(
-                                        fontSize: 31,
+                                        fontSize: 24,
                                         height: 0.8,
                                         color: p.fgStrong,
                                       ),
@@ -321,7 +321,7 @@ class _HostShellState extends State<HostShell> {
                                         color: p.accent.withValues(alpha: 0.08),
                                       ),
                                       child: Text(
-                                        'SERVO CONTROL',
+                                        'MOTION CONTROL',
                                         style: t.label.copyWith(
                                           fontSize: 5,
                                           color: p.accent,
@@ -334,7 +334,7 @@ class _HostShellState extends State<HostShell> {
                               ),
                               const SizedBox(height: 3),
                               Text(
-                                '伺服驱动控制台 / MOTOR CONTROL HOST',
+                                '运动控制上位机 / MOTION CONTROL HOST',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: t.label.copyWith(
@@ -473,7 +473,7 @@ class _HostShellState extends State<HostShell> {
         s.connected ? 'TCP · OK' : 'NO LINK',
         s.connected ? p.stNormal : p.stWarn,
       ),
-      (Icons.memory, 'NODE', '01', 'G6618', p.fgDim),
+      (Icons.memory, 'NODE', '01', s.connected ? s.deviceName : '—', p.fgDim),
       (
         Icons.bolt,
         'CONTROL',
@@ -626,7 +626,7 @@ class _HostShellState extends State<HostShell> {
                 _railRow(
                   t,
                   '设备',
-                  s.deviceName.isEmpty ? 'G6618' : s.deviceName,
+                  s.connected && s.deviceName.isNotEmpty ? s.deviceName : '—',
                   p.valueCyan,
                 ),
                 _railRow(
@@ -815,12 +815,12 @@ class _HostShellState extends State<HostShell> {
       child: Row(
         children: <Widget>[
           Text(
-            'G6618',
+            'HAJIMI',
             style: t.dense.copyWith(fontSize: 9, color: p.fgStrong),
           ),
           const SizedBox(width: 8),
           Text(
-            'SERVO CONTROL / HOST TOOL',
+            'MOTION CONTROL / HOST TOOL',
             style: t.label.copyWith(fontSize: 6, color: p.fgMute),
           ),
           const Spacer(),

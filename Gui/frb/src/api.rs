@@ -438,6 +438,19 @@ async fn request(cmd: u8, payload: Vec<u8>, kind: RequestKind) -> Result<Vec<u8>
 
 pub async fn connect(addr: String) -> Result<(), FrbError> {
     on_tokio(async move {
+        // A DFU reboot/unplug can leave the previous Session holding the
+        // WinUSB interface. Drop it before opening the new transport,
+        // otherwise reconnect fails with "claim interface ... error 5" until
+        // the whole host application is restarted.
+        crate::watch::stop()?;
+        EXT_STATUS.store(0, Ordering::Relaxed);
+        *LAST_STREAM.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        {
+            let mut old = client().lock().await;
+            *old = None;
+        }
+        CONNECTED.store(false, Ordering::SeqCst);
+
         let transport = if addr.eq_ignore_ascii_case("usb") || addr.eq_ignore_ascii_case("usb:auto") || addr.starts_with("usb:") {
             let serial = addr
                 .strip_prefix("usb:")

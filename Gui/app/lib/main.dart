@@ -40,7 +40,7 @@ Future<void> _configureWindow() async {
       size: Size(1600, 1000),
       minimumSize: Size(1280, 800),
       center: true,
-      title: 'Gui',
+      title: 'HAJIMI Dynamic',
       titleBarStyle: TitleBarStyle.hidden,
     );
     await windowManager.waitUntilReadyToShow(windowOptions, () async {
@@ -93,7 +93,7 @@ class BridgeStartupErrorApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Gui',
+      title: 'HAJIMI Dynamic',
       debugShowCheckedModeBanner: false,
       theme: buildGuiTheme(),
       home: Scaffold(
@@ -123,9 +123,9 @@ class _GuiAppState extends State<GuiApp> {
   late final AppState _state = AppState();
   bool _light = false;
 
-  /// Native/Material window title: `Gui`, or `Gui · <device>` once the
-  /// PROTO_INFO handshake has named the device.
-  String _windowTitle = 'Gui';
+  /// Native/Material window title: `HAJIMI Dynamic`, or
+  /// `HAJIMI Dynamic · <device>` once the PROTO_INFO handshake names it.
+  String _windowTitle = 'HAJIMI Dynamic';
 
   @override
   void initState() {
@@ -153,8 +153,8 @@ class _GuiAppState extends State<GuiApp> {
   /// call is expected and ignored.
   void _syncWindowTitle() {
     final title = _state.connected && _state.deviceName.isNotEmpty
-        ? 'Gui · ${_state.deviceName}'
-        : 'Gui';
+        ? 'HAJIMI Dynamic · ${_state.deviceName}'
+        : 'HAJIMI Dynamic';
     if (title == _windowTitle) return;
     _windowTitle = title;
     windowManager.setTitle(title).catchError((Object _) {});
