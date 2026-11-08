@@ -247,6 +247,8 @@ class _TuneRecord {
     required this.u1,
     required this.u2,
     required this.u3,
+    required this.progress,
+    required this.elapsedMs,
     required this.at,
   });
 
@@ -266,10 +268,32 @@ class _TuneRecord {
   final int u1;
   final int u2;
   final int u3;
+  final double progress;
+  final int elapsedMs;
   final DateTime at;
 
   bool get valid => flags & 0x08 != 0;
   bool get failed => flags & 0x04 != 0;
+
+  TuneStatusDto toStatus() => TuneStatusDto(
+    kind: kind,
+    flags: flags,
+    failure: failure,
+    progress: progress,
+    elapsedMs: elapsedMs,
+    f0: f0,
+    f1: f1,
+    f2: f2,
+    f3: f3,
+    f4: f4,
+    f5: f5,
+    f6: f6,
+    f7: f7,
+    u0: u0,
+    u1: u1,
+    u2: u2,
+    u3: u3,
+  );
 
   List<double> get applyArgs => <double>[f0, f1, f2, f3, f4, f5, f6, f7];
 
@@ -392,6 +416,8 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
       u1: s.u1,
       u2: s.u2,
       u3: s.u3,
+      progress: s.progress,
+      elapsedMs: s.elapsedMs,
       at: DateTime.now(),
     );
     setState(() {
@@ -467,22 +493,6 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
     }
   }
 
-  String _recordSummary(_TuneRecord? r) {
-    if (r == null) return '';
-    return switch (r.kind) {
-      0 =>
-        '偏移 ${r.f0.toStringAsFixed(4)} rad · 方向 ${r.f1.toStringAsFixed(0)} · 质量 ${r.f2.toStringAsFixed(3)}',
-      1 =>
-        'Rs ${r.f0.toStringAsFixed(5)} Ω · Ld ${r.f1.toStringAsFixed(6)} H · Kp ${r.f2.toStringAsFixed(3)} · Ki ${r.f3.toStringAsFixed(3)}',
-      2 =>
-        'Jload ${r.f1.toStringAsFixed(6)} kg·m² · 中位 ${r.f3.toStringAsFixed(6)} · MAD ${r.f4.toStringAsFixed(6)}',
-      3 =>
-        '转子RMS ${r.f0.toStringAsFixed(4)} N·m · 出轴RMS ${r.f2.toStringAsFixed(4)} N·m',
-      _ =>
-        'Tc ${r.f0.toStringAsFixed(4)} N·m · Kv ${r.f1.toStringAsFixed(6)} N·m/(rad/s) · 残差 ${r.f2.toStringAsFixed(4)}',
-    };
-  }
-
   Future<void> _applySelected() async {
     final rec = _selectedRecord;
     if (rec == null) return;
@@ -541,8 +551,9 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
     );
   }
 
-  List<(String, String)> _results() {
-    final s = _status;
+  List<(String, String)> _results() => _rowsFor(_status);
+
+  List<(String, String)> _rowsFor(TuneStatusDto? s) {
     if (s == null) return const <(String, String)>[('状态', '无数据')];
     String f(double v, [int digits = 3]) => v.toStringAsFixed(digits);
     return switch (_kind) {
@@ -613,6 +624,90 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _historyRow(BuildContext context, _TuneRecord r) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    final selected = r.id == _selectedRecord?.id;
+    final time =
+        '${r.at.hour.toString().padLeft(2, '0')}:${r.at.minute.toString().padLeft(2, '0')}:${r.at.second.toString().padLeft(2, '0')}';
+    return GestureDetector(
+      onTap: () => setState(() => _selectedId = r.id),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 4),
+        padding: const EdgeInsets.fromLTRB(7, 5, 7, 5),
+        decoration: BoxDecoration(
+          color: selected
+              ? p.accent.withValues(alpha: 0.12)
+              : p.bgBase.withValues(alpha: 0.18),
+          border: Border.all(color: selected ? p.accent : p.lineDim),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Text(
+                  '#${r.id}',
+                  style: t.dense.copyWith(
+                    fontSize: 10,
+                    color: selected ? p.accent : p.fgStrong,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  r.recommendation,
+                  style: t.label.copyWith(
+                    fontSize: 9,
+                    color: r.valid ? p.stNormal : p.stFault,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  'score ${r.score.toStringAsFixed(1)} · $time',
+                  style: t.dense.copyWith(fontSize: 9, color: p.fgDim),
+                ),
+                if (selected) ...<Widget>[
+                  const SizedBox(width: 6),
+                  Text(
+                    '已选',
+                    style: t.label.copyWith(fontSize: 9, color: p.accent),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 3),
+            Wrap(
+              spacing: 12,
+              runSpacing: 2,
+              children: <Widget>[
+                for (final (k, v) in _rowsFor(r.toStatus()))
+                  SizedBox(
+                    width: 185,
+                    child: Row(
+                      children: <Widget>[
+                        Text(
+                          k,
+                          style: t.label.copyWith(fontSize: 9, color: p.fgMute),
+                        ),
+                        const Spacer(),
+                        Text(
+                          v,
+                          style: t.dense.copyWith(
+                            fontSize: 9,
+                            color: selected ? p.fgStrong : p.fgDim,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -737,106 +832,97 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
                 ],
               ),
             ],
-            if (_currentRecords.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 5),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: <Widget>[
-                  Text(
-                    '历史结果 ${_currentRecords.length}',
-                    style: t.label.copyWith(fontSize: 9, color: p.fgMute),
-                  ),
-                  SizedBox(
-                    width: 220,
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<int>(
-                        isExpanded: true,
-                        value: _selectedRecord?.id,
-                        dropdownColor: p.bgPanel,
-                        style: t.dense.copyWith(
-                          fontSize: 10,
-                          color: p.fgStrong,
-                        ),
-                        items: <DropdownMenuItem<int>>[
-                          for (final r in _currentRecords)
-                            DropdownMenuItem<int>(
-                              value: r.id,
-                              child: Text(
-                                '#${r.id}  ${r.recommendation}  score ${r.score.toStringAsFixed(1)}  ${r.at.hour.toString().padLeft(2, '0')}:${r.at.minute.toString().padLeft(2, '0')}:${r.at.second.toString().padLeft(2, '0')}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                        ],
-                        onChanged: _busy
-                            ? null
-                            : (v) => setState(() => _selectedId = v),
-                      ),
-                    ),
-                  ),
-                  GuiButton(
-                    label: '应用选中',
-                    variant: GuiButtonVariant.primary,
-                    onPressed: _busy || !(_selectedRecord?.valid ?? false)
-                        ? null
-                        : _applySelected,
-                  ),
-                  GuiButton(
-                    label: '清空记录',
-                    onPressed: _busy ? null : _clearRecords,
-                  ),
-                  if (_kind == 3)
-                    Text(
-                      '齿槽历史表需当次 APPLY',
-                      style: t.label.copyWith(
-                        fontSize: 9,
-                        color: p.valueOrange,
-                      ),
-                    ),
-                ],
-              ),
-            ],
-            if (_selectedRecord != null) ...<Widget>[
-              const SizedBox(height: 3),
-              Text(
-                '已选 #${_selectedRecord!.id} · ${_recordSummary(_selectedRecord)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: t.dense.copyWith(fontSize: 9, color: p.valueCyan),
-              ),
-            ],
             const SizedBox(height: 5),
             Expanded(
               child: SingleChildScrollView(
-                child: Wrap(
-                  spacing: 12,
-                  runSpacing: 4,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    for (final (k, v) in _results())
-                      SizedBox(
-                        width: 190,
-                        child: Row(
-                          children: <Widget>[
-                            Text(
-                              k,
-                              style: t.label.copyWith(
-                                fontSize: 10,
-                                color: p.fgMute,
-                              ),
-                            ),
-                            const Spacer(),
-                            Text(
-                              v,
-                              style: t.dense.copyWith(
-                                fontSize: 10,
-                                color: p.fgStrong,
-                              ),
-                            ),
-                          ],
+                    Row(
+                      children: <Widget>[
+                        Text(
+                          '当前结果',
+                          style: t.label.copyWith(fontSize: 9, color: p.fgMute),
                         ),
-                      ),
+                        const Spacer(),
+                        Text(
+                          _stateText,
+                          style: t.dense.copyWith(
+                            fontSize: 9,
+                            color: _stateColor(p),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 4,
+                      children: <Widget>[
+                        for (final (k, v) in _results())
+                          SizedBox(
+                            width: 190,
+                            child: Row(
+                              children: <Widget>[
+                                Text(
+                                  k,
+                                  style: t.label.copyWith(
+                                    fontSize: 10,
+                                    color: p.fgMute,
+                                  ),
+                                ),
+                                const Spacer(),
+                                Text(
+                                  v,
+                                  style: t.dense.copyWith(
+                                    fontSize: 10,
+                                    color: p.fgStrong,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: <Widget>[
+                        Text(
+                          '历史结果 ${_currentRecords.length} · 按推荐度排序',
+                          style: t.label.copyWith(fontSize: 9, color: p.fgMute),
+                        ),
+                        const Spacer(),
+                        if (_kind == 3)
+                          Text(
+                            '齿槽表需当次 APPLY',
+                            style: t.label.copyWith(
+                              fontSize: 9,
+                              color: p.valueOrange,
+                            ),
+                          ),
+                        const SizedBox(width: 6),
+                        GuiButton(
+                          label: '应用选中',
+                          variant: GuiButtonVariant.primary,
+                          onPressed: _busy || !(_selectedRecord?.valid ?? false)
+                              ? null
+                              : _applySelected,
+                        ),
+                        const SizedBox(width: 5),
+                        GuiButton(
+                          label: '清空记录',
+                          onPressed: _busy ? null : _clearRecords,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    if (_currentRecords.isEmpty)
+                      Text(
+                        '尚无历史结果；每次完成/失败的自整定都会在这里归档。',
+                        style: t.label.copyWith(fontSize: 9, color: p.fgMute),
+                      )
+                    else
+                      for (final r in _currentRecords) _historyRow(context, r),
                   ],
                 ),
               ),
