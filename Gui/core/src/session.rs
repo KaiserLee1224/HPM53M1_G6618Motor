@@ -1,6 +1,7 @@
 //! 会话层：SEQ 配对、超时/重试、响应状态剥离。
 
 use crate::codec::{encode, Decoder, Frame};
+use std::collections::VecDeque;
 use crate::transport::{Transport, TransportError};
 
 const RESPONSE_BIT: u8 = 0x80;
@@ -41,6 +42,7 @@ pub struct Session<T: Transport> {
     decoder: Decoder,
     next_seq: u8,
     stats: SessionStats,
+    events: VecDeque<Frame>,
 }
 
 impl<T: Transport> Session<T> {
@@ -50,6 +52,7 @@ impl<T: Transport> Session<T> {
             decoder: Decoder::new(),
             next_seq: 0,
             stats: SessionStats::default(),
+            events: VecDeque::new(),
         }
     }
 
@@ -63,6 +66,11 @@ impl<T: Transport> Session<T> {
 
     pub fn transport_mut(&mut self) -> &mut T {
         &mut self.transport
+    }
+
+    /// 取走等待响应期间收到的非匹配帧（主要是 1 kHz 遥测流）。
+    pub fn drain_events(&mut self) -> Vec<Frame> {
+        self.events.drain(..).collect()
     }
 
     /// 发起请求并等待匹配 SEQ 的响应。
@@ -142,7 +150,11 @@ impl<T: Transport> Session<T> {
                         Err(SessionError::Status(status))
                     };
                 }
-                // 非匹配帧（含预流/事件）：丢弃，计数在 decoder 内
+                // 非匹配帧（含遥测流）：暂存给上层；限制内存上限。
+                if self.events.len() >= 4096 {
+                    self.events.pop_front();
+                }
+                self.events.push_back(f);
             }
         }
     }

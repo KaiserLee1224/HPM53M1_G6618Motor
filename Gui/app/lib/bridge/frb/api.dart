@@ -3,13 +3,45 @@
 
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
+import 'dfu.dart';
 import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `client`, `ctrl_op`, `f32_at`, `map_err`, `on_tokio`, `pack_reset_payloads`, `parse_proto_info_body`, `parse_status`, `request`, `runtime`, `status_sample`
+import 'serial_terminal.dart';
+
+// These functions are ignored because they are not marked as `pub`: `client`, `ctrl_op`, `f32_at`, `latest_stream_sample`, `map_err`, `on_tokio`, `pack_reset_payloads`, `parse_proto_info_body`, `parse_status`, `request`, `runtime`, `status_sample`, `subscribe_stream`, `unsubscribe_stream`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AnyTransport`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `read_some`, `write_all`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `read_some`, `write_all`
+
+/// List host serial ports for the standalone terminal. The G6618 CDC port
+/// usually appears as an `USB` entry with the application VID/PID.
+Future<List<SerialPortDto>> serialPorts() =>
+    RustLib.instance.api.crateApiSerialPorts();
+
+/// Open a raw serial terminal. Bytes are streamed to Dart unchanged so the UI
+/// can render ANSI/VT100 colour and control sequences.
+Stream<Uint8List> serialOpen({required String portName, required int baud}) =>
+    RustLib.instance.api.crateApiSerialOpen(portName: portName, baud: baud);
+
+Future<void> serialWrite({required List<int> data}) =>
+    RustLib.instance.api.crateApiSerialWrite(data: data);
+
+Future<void> serialClose() => RustLib.instance.api.crateApiSerialClose();
+
+Future<bool> serialIsOpen() => RustLib.instance.api.crateApiSerialIsOpen();
+
+/// Enumerate G6618 native DFU bootloader devices (34B7:6619).
+Future<List<DfuDeviceDto>> dfuDevices() =>
+    RustLib.instance.api.crateApiDfuDevices();
+
+/// Flash a prepared slot image with the host-side DFU implementation.
+Future<String> dfuFlash({required String serial, required String path}) =>
+    RustLib.instance.api.crateApiDfuFlash(serial: serial, path: path);
+
+/// Enumerate connected G6618 application devices by serial.
+Future<List<UsbDeviceDto>> usbDevices() =>
+    RustLib.instance.api.crateApiUsbDevices();
 
 Future<void> connect({required String addr}) =>
     RustLib.instance.api.crateApiConnect(addr: addr);
@@ -319,4 +351,29 @@ class StatusDto {
           speedRadS == other.speedRadS &&
           torqueNm == other.torqueNm &&
           posRad == other.posRad;
+}
+
+class UsbDeviceDto {
+  final String serial;
+  final String product;
+  final String manufacturer;
+
+  const UsbDeviceDto({
+    required this.serial,
+    required this.product,
+    required this.manufacturer,
+  });
+
+  @override
+  int get hashCode =>
+      serial.hashCode ^ product.hashCode ^ manufacturer.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UsbDeviceDto &&
+          runtimeType == other.runtimeType &&
+          serial == other.serial &&
+          product == other.product &&
+          manufacturer == other.manufacturer;
 }

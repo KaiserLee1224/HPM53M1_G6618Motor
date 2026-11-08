@@ -5,7 +5,8 @@ use gui_core::params::{
 use gui_core::proto::{cmd, ctrl};
 use gui_core::session::{RequestKind, Session, SessionError};
 use gui_core::transport::{TcpTransport, Transport};
-use crate::usb_transport::UsbTransport;
+use crate::frb_generated::StreamSink;
+use crate::usb_transport::{list_usb_devices, UsbTransport};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -18,9 +19,108 @@ static RECONNECTS: AtomicU64 = AtomicU64::new(0);
 /// 0 = probe, 1 = STATUS_EXT supported, 2 = fallback STATUS_GET.
 static EXT_STATUS: AtomicU8 = AtomicU8::new(0);
 
+#[derive(Debug, Clone, Copy)]
+struct StreamFields {
+    fault_flags: u32,
+    i_u: f32,
+    i_v: f32,
+    i_w: f32,
+    vbus: f32,
+    ntc_temp: f32,
+    enc_rotor_deg: f32,
+    enc_output_deg: f32,
+    ntc1_temp: f32,
+    i_d: f32,
+    i_q: f32,
+    speed_rad_s: f32,
+    torque_nm: f32,
+    pos_rad: f32,
+}
+
+static LAST_STREAM: std::sync::Mutex<Option<StreamFields>> = std::sync::Mutex::new(None);
+
 pub(crate) fn runtime() -> &'static tokio::runtime::Runtime {
     RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().expect("tokio runtime"))
 }
+pub use crate::serial_terminal::SerialPortDto;
+
+/// List host serial ports for the standalone terminal. The G6618 CDC port
+/// usually appears as an `USB` entry with the application VID/PID.
+pub fn serial_ports() -> Result<Vec<SerialPortDto>, FrbError> {
+    crate::serial_terminal::list_serial_ports().map_err(|e| FrbError { code: 0x201, message: e })
+}
+
+/// Open a raw serial terminal. Bytes are streamed to Dart unchanged so the UI
+/// can render ANSI/VT100 colour and control sequences.
+pub fn serial_open(port_name: String, baud: u32, sink: StreamSink<Vec<u8>>) -> Result<(), FrbError> {
+    crate::serial_terminal::open_serial(port_name, baud, sink)
+        .map_err(|e| FrbError { code: 0x202, message: e })
+}
+
+pub fn serial_write(data: Vec<u8>) -> Result<(), FrbError> {
+    crate::serial_terminal::write_serial(data).map_err(|e| FrbError { code: 0x203, message: e })
+}
+
+pub fn serial_close() {
+    crate::serial_terminal::close_serial();
+}
+
+pub fn serial_is_open() -> bool {
+    crate::serial_terminal::serial_is_open()
+}
+
+pub use crate::dfu::DfuDeviceDto;
+
+/// Enumerate G6618 native DFU bootloader devices (34B7:6619).
+pub async fn dfu_devices() -> Result<Vec<DfuDeviceDto>, FrbError> {
+    on_tokio(async move {
+        crate::dfu::list_dfu_devices().map_err(|e| FrbError { code: 0x301, message: e })
+    })
+    .await?
+}
+
+/// Flash a prepared slot image with the host-side DFU implementation.
+pub async fn dfu_flash(serial: String, path: String) -> Result<String, FrbError> {
+    on_tokio(async move {
+        tokio::task::spawn_blocking(move || {
+            let serial = if serial.is_empty() { None } else { Some(serial.as_str()) };
+            crate::dfu::flash_image(serial, &path)
+        })
+        .await
+        .map_err(|e| FrbError { code: 0x302, message: format!("DFU task: {e}") })?
+        .map_err(|e| FrbError { code: 0x303, message: e })
+    })
+    .await?
+}
+
+#[derive(Debug, Clone)]
+pub struct UsbDeviceDto {
+    pub serial: String,
+    pub product: String,
+    pub manufacturer: String,
+}
+
+/// Enumerate connected G6618 application devices by serial.
+pub async fn usb_devices() -> Result<Vec<UsbDeviceDto>, FrbError> {
+    on_tokio(async move {
+        list_usb_devices()
+            .map(|v| {
+                v.into_iter()
+                    .map(|d| UsbDeviceDto {
+                        serial: d.serial,
+                        product: d.product,
+                        manufacturer: d.manufacturer,
+                    })
+                    .collect()
+            })
+            .map_err(|e| FrbError {
+                code: 0x101,
+                message: e,
+            })
+    })
+    .await?
+}
+
 /// Transport carrier for the single global session. RPITIT is not
 /// object-safe, so the two concrete links are wrapped in a small enum instead
 /// of a trait object.
@@ -123,8 +223,12 @@ async fn request(cmd: u8, payload: Vec<u8>, kind: RequestKind) -> Result<Vec<u8>
 
 pub async fn connect(addr: String) -> Result<(), FrbError> {
     on_tokio(async move {
-        let transport = if addr.eq_ignore_ascii_case("usb") || addr.eq_ignore_ascii_case("usb:auto") {
-            AnyTransport::Usb(UsbTransport::open().map_err(|e| FrbError {
+        let transport = if addr.eq_ignore_ascii_case("usb") || addr.eq_ignore_ascii_case("usb:auto") || addr.starts_with("usb:") {
+            let serial = addr
+                .strip_prefix("usb:")
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+                .map(str::to_string);
+            AnyTransport::Usb(UsbTransport::open(serial.as_deref()).map_err(|e| FrbError {
                 code: 0x101,
                 message: format!("USB: {e}"),
             })?)
@@ -152,6 +256,7 @@ pub async fn connect(addr: String) -> Result<(), FrbError> {
                 .map_err(map_err)?
         };
         EXT_STATUS.store(0, Ordering::Relaxed);
+        *LAST_STREAM.lock().unwrap_or_else(|p| p.into_inner()) = None;
         if body.is_empty() || body[0] != 1 {
             *guard = None;
             CONNECTED.store(false, Ordering::SeqCst);
@@ -170,6 +275,7 @@ pub async fn disconnect() -> Result<(), FrbError> {
         // 先隐式停止采样任务，避免断连后野任务继续打请求。
         crate::watch::stop()?;
         EXT_STATUS.store(0, Ordering::Relaxed);
+        *LAST_STREAM.lock().unwrap_or_else(|p| p.into_inner()) = None;
         *client().lock().await = None;
         CONNECTED.store(false, Ordering::SeqCst);
         Ok(())
@@ -453,6 +559,85 @@ pub(crate) async fn status_sample() -> Result<StatusDto, FrbError> {
     parse_status(&b)
 }
 
+/// Subscribe once to the firmware's 1 kHz telemetry stream. The stream is
+/// read opportunistically while status requests are in flight; this keeps the
+/// single-session request/response path unchanged.
+pub(crate) async fn subscribe_stream() -> Result<(), FrbError> {
+    let mut payload = Vec::with_capacity(4);
+    payload.extend_from_slice(&1000u16.to_le_bytes());
+    payload.extend_from_slice(&7u16.to_le_bytes());
+    request(cmd::STREAM_SUB, payload, RequestKind::Read).await?;
+    Ok(())
+}
+
+pub(crate) async fn unsubscribe_stream() {
+    let _ = request(cmd::STREAM_UNSUB, vec![], RequestKind::Read).await;
+}
+
+/// Drain queued telemetry frames and merge the newest sample into the status
+/// base. The stream sample has NTC1 / dq / motion fields even on firmware that
+/// does not implement STATUS_EXT.
+pub(crate) async fn latest_stream_sample(base: &StatusDto) -> Option<StatusDto> {
+    {
+        let mut guard = client().lock().await;
+        let session = guard.as_mut()?;
+        let events = session.drain_events();
+        let mut stream_guard = LAST_STREAM.lock().unwrap_or_else(|p| p.into_inner());
+        for frame in events {
+            if frame.cmd != cmd::STREAM_DATA || frame.payload.len() < 8 {
+                continue;
+            }
+            let count = u16::from_le_bytes([frame.payload[4], frame.payload[5]]) as usize;
+            let sample_size = frame.payload[6] as usize;
+            if sample_size != 72 || frame.payload.len() < 8 + count.saturating_mul(sample_size) {
+                continue;
+            }
+            for i in 0..count {
+                let off = 8 + i * sample_size;
+                let b = &frame.payload[off..off + sample_size];
+                let u32_at = |p: usize| u32::from_le_bytes(b[p..p + 4].try_into().unwrap());
+                *stream_guard = Some(StreamFields {
+                    fault_flags: u32_at(64),
+                    i_u: f32_at(b, 4),
+                    i_v: f32_at(b, 8),
+                    i_w: f32_at(b, 12),
+                    vbus: f32_at(b, 16),
+                    ntc_temp: f32_at(b, 20),
+                    ntc1_temp: f32_at(b, 24),
+                    enc_rotor_deg: f32_at(b, 36),
+                    enc_output_deg: f32_at(b, 40),
+                    i_d: f32_at(b, 44),
+                    i_q: f32_at(b, 48),
+                    speed_rad_s: f32_at(b, 52),
+                    torque_nm: f32_at(b, 56),
+                    pos_rad: f32_at(b, 60),
+                });
+            }
+        }
+    }
+    let stream = *LAST_STREAM.lock().unwrap_or_else(|p| p.into_inner());
+    let s = stream?;
+    Some(StatusDto {
+        fault_flags: s.fault_flags,
+        motor_running: base.motor_running,
+        motor_state: base.motor_state,
+        freq_hz: base.freq_hz,
+        mod_pct: base.mod_pct,
+        i_u: s.i_u,
+        i_v: s.i_v,
+        i_w: s.i_w,
+        vbus: s.vbus,
+        ntc_temp: s.ntc_temp,
+        enc_rotor_deg: s.enc_rotor_deg,
+        enc_output_deg: s.enc_output_deg,
+        ntc1_temp: Some(s.ntc1_temp),
+        i_d: Some(s.i_d),
+        i_q: Some(s.i_q),
+        speed_rad_s: Some(s.speed_rad_s),
+        torque_nm: Some(s.torque_nm),
+        pos_rad: Some(s.pos_rad),
+    })
+}
 pub async fn status_get() -> Result<StatusDto, FrbError> {
     on_tokio(status_sample()).await?
 }
@@ -476,6 +661,9 @@ pub fn start_status_watch(
 
 /// 停止状态采样任务（幂等）；`disconnect()` 亦隐式调用。
 pub fn stop_status_watch() -> Result<(), FrbError> {
+    let _ = runtime().spawn(async {
+        unsubscribe_stream().await;
+    });
     crate::watch::stop()
 }
 

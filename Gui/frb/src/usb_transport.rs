@@ -28,6 +28,12 @@ enum WriteCmd {
     Close,
 }
 
+pub struct UsbDeviceSummary {
+    pub serial: String,
+    pub product: String,
+    pub manufacturer: String,
+}
+
 pub struct UsbTransport {
     write_tx: std::sync::mpsc::Sender<WriteCmd>,
     read_rx: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
@@ -36,12 +42,19 @@ pub struct UsbTransport {
 }
 
 impl UsbTransport {
-    pub fn open() -> Result<Self, String> {
+    pub fn open(serial: Option<&str>) -> Result<Self, String> {
         let info = list_devices()
             .wait()
             .map_err(|e| format!("USB enumerate: {e}"))?
-            .find(|d| d.vendor_id() == VID && d.product_id() == PID)
-            .ok_or_else(|| format!("USB device {VID:04X}:{PID:04X} not found"))?;
+            .find(|d| {
+                d.vendor_id() == VID
+                    && d.product_id() == PID
+                    && serial.is_none_or(|want| d.serial_number() == Some(want))
+            })
+            .ok_or_else(|| match serial {
+                Some(s) => format!("USB device {VID:04X}:{PID:04X} serial {s} not found"),
+                None => format!("USB device {VID:04X}:{PID:04X} not found"),
+            })?;
         let device = info.open().wait().map_err(|e| format!("USB open: {e}"))?;
         let interface = device
             .claim_interface(INTERFACE)
@@ -146,6 +159,25 @@ impl Transport for UsbTransport {
         }
         Ok(n)
     }
+}
+
+pub fn list_usb_devices() -> Result<Vec<UsbDeviceSummary>, String> {
+    let mut out = Vec::new();
+    for info in list_devices().wait().map_err(|e| format!("USB enumerate: {e}"))? {
+        if info.vendor_id() != VID || info.product_id() != PID {
+            continue;
+        }
+        let serial = info.serial_number().unwrap_or("").to_string();
+        let product = info.product_string().unwrap_or("G6618 Motor Drive").to_string();
+        let manufacturer = info
+            .get_manufacturer_string()
+            .wait()
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "Alliance HardwareGroup".to_string());
+        out.push(UsbDeviceSummary { serial, product, manufacturer });
+    }
+    Ok(out)
 }
 
 impl Drop for UsbTransport {

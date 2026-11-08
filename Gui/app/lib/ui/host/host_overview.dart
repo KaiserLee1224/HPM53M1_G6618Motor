@@ -108,6 +108,10 @@ class _DriveOverview extends StatelessWidget {
     final valid = s != null;
     final rotorRpm = state.rpmRotor ?? 0.0;
     final outputRpm = state.rpmOutput ?? 0.0;
+    final outputAngleRaw = s?.posRad == null
+        ? (s?.encOutputDeg ?? 0.0)
+        : (s!.posRad! * 180.0 / math.pi);
+    final outputAngle = ((outputAngleRaw % 360.0) + 360.0) % 360.0;
     final phaseRms = phaseRmsOf(s);
     final currentIq = s?.iQ ?? phaseRms;
     final torqueEst = s?.torqueNm ?? (phaseRms * 0.117);
@@ -158,7 +162,7 @@ class _DriveOverview extends StatelessWidget {
                     child: HostEncoderGauge(
                       title: '出轴',
                       latin: 'OUTPUT',
-                      angleDeg: s?.encOutputDeg ?? 0,
+                      angleDeg: outputAngle,
                       rpm: outputRpm,
                       maxRpm: 66,
                       color: p.valueGreen,
@@ -1038,16 +1042,18 @@ class _MiniWaveformPanel extends StatefulWidget {
 }
 
 class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
-  static const int _cap = 90;
+  static const int _cap = 60;
+  static const double _periodMs = 50;
   final List<double> _out = List<double>.filled(_cap, 0, growable: true);
   final List<double> _trq = List<double>.filled(_cap, 0, growable: true);
   final List<double> _cur = List<double>.filled(_cap, 0, growable: true);
+  final Set<int> _selected = <int>{0, 1, 2};
   Timer? _timer;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(milliseconds: 60), (_) {
+    _timer = Timer.periodic(Duration(milliseconds: _periodMs.round()), (_) {
       if (!mounted) return;
       final s = widget.state.status;
       final rms = phaseRmsOf(s);
@@ -1056,9 +1062,9 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
       _out.removeAt(0);
       _trq.removeAt(0);
       _cur.removeAt(0);
-      _out.add(((widget.state.rpmOutput ?? 0) / 66).clamp(-1.2, 1.2));
-      _trq.add((torque / 5).clamp(-1.2, 1.2));
-      _cur.add((iq / 10).clamp(-1.2, 1.2));
+      _out.add((widget.state.rpmOutput ?? 0).clamp(-66.0, 66.0));
+      _trq.add(torque.clamp(-5.0, 5.0));
+      _cur.add(iq.clamp(-10.0, 10.0));
       setState(() {});
     });
   }
@@ -1074,9 +1080,15 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
     final s = widget.state.status;
-    final rms = phaseRmsOf(s);
-    final iq = s?.iQ ?? rms;
-    final torque = s?.torqueNm ?? (rms * 0.117);
+    final series = <List<double>>[_out, _trq, _cur];
+    final colors = <Color>[p.valueCyan, p.valueMagenta, p.valueGreen];
+    final labels = <String>['出轴转速', '力矩', '电流'];
+    final units = <String>['RPM', 'N·m', 'A'];
+    final values = <String>[
+      s == null ? '—' : '${(widget.state.rpmOutput ?? 0).toStringAsFixed(1)}',
+      s == null ? '—' : '${(s.torqueNm ?? 0).toStringAsFixed(2)}',
+      s == null ? '—' : '${(s.iQ ?? 0).toStringAsFixed(2)}',
+    ];
     return HostPanel(
       index: 'A3',
       title: '实时波形',
@@ -1093,40 +1105,108 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
         ],
       ),
       footer: HostPanelFoot(
-        left: 'CH1 出轴 · CH2 力矩 · CH3 电流',
-        right: s == null
-            ? 'NO DATA'
-            : 'SAMPLE ${widget.state.freshnessOf(AppState.statusTileKey('I_U')).name.toUpperCase()}',
+        left: 'CH1 出轴 · CH2 力矩 · CH3 电流 · 每通道按自身量程归一化',
+        right: s == null ? 'NO DATA' : '2.4 s WINDOW',
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
         child: Column(
           children: <Widget>[
-            Expanded(
-              child: HostSparkline(
-                series: <List<double>>[_out, _trq, _cur],
-                colors: <Color>[p.valueCyan, p.valueMagenta, p.valueGreen],
-                labels: const <String>['CH1 出轴', 'CH2 力矩', 'CH3 电流'],
-                values: <String>[
-                  s == null
-                      ? '—'
-                      : '${(widget.state.rpmOutput ?? 0).toStringAsFixed(1)} rpm',
-                  s == null ? '—' : '${torque.toStringAsFixed(2)} N·m',
-                  s == null ? '—' : '${iq.toStringAsFixed(2)} A',
+            Row(
+              children: <Widget>[
+                for (var i = 0; i < labels.length; i++) ...<Widget>[
+                  GestureDetector(
+                    onTap: () => setState(() {
+                      if (_selected.contains(i)) {
+                        if (_selected.length > 1) _selected.remove(i);
+                      } else {
+                        _selected.add(i);
+                      }
+                    }),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _selected.contains(i)
+                            ? colors[i].withValues(alpha: 0.14)
+                            : Colors.transparent,
+                        border: Border.all(
+                          color: _selected.contains(i)
+                              ? colors[i].withValues(alpha: 0.75)
+                              : p.lineDim,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Container(
+                            width: 6,
+                            height: 2,
+                            color: _selected.contains(i) ? colors[i] : p.fgMute,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'CH${i + 1} ${labels[i]}',
+                            style: t.label.copyWith(
+                              fontSize: 6,
+                              color: _selected.contains(i)
+                                  ? colors[i]
+                                  : p.fgMute,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${values[i]} ${units[i]}',
+                            style: t.dense.copyWith(
+                              fontSize: 8,
+                              color: _selected.contains(i) ? p.fg : p.fgMute,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (i != labels.length - 1) const SizedBox(width: 4),
                 ],
+                const Spacer(),
+                Text(
+                  '60 samples · 50 ms',
+                  style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                ),
+              ],
+            ),
+            const SizedBox(height: 5),
+            Expanded(
+              child: HostWaveChart(
+                series: series,
+                colors: colors,
+                names: labels,
+                selected: _selected,
               ),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 3),
             Row(
               children: <Widget>[
                 Text(
-                  '1 kHz SAMPLE · 2.4 s WINDOW',
-                  style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+                  '−2.4 s',
+                  style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                ),
+                const Spacer(),
+                Text(
+                  '−1.2 s',
+                  style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                ),
+                const Spacer(),
+                Text(
+                  'NOW',
+                  style: t.label.copyWith(fontSize: 5, color: p.fgDim),
                 ),
                 const Spacer(),
                 Text(
                   'TRIG AUTO',
-                  style: t.label.copyWith(fontSize: 6, color: p.fgDim),
+                  style: t.label.copyWith(fontSize: 5, color: p.fgDim),
                 ),
               ],
             ),
@@ -1135,6 +1215,173 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
       ),
     );
   }
+}
+
+class HostWaveChart extends StatelessWidget {
+  const HostWaveChart({
+    super.key,
+    required this.series,
+    required this.colors,
+    required this.names,
+    required this.selected,
+  });
+
+  final List<List<double>> series;
+  final List<Color> colors;
+  final List<String> names;
+  final Set<int> selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: p.lineDim.withValues(alpha: 0.8)),
+        color: p.bgBase.withValues(alpha: 0.22),
+      ),
+      child: CustomPaint(
+        painter: _HostWavePainter(
+          series: series,
+          colors: colors,
+          names: names,
+          selected: selected,
+          palette: p,
+        ),
+        child: const SizedBox.expand(),
+      ),
+    );
+  }
+}
+
+class _HostWavePainter extends CustomPainter {
+  _HostWavePainter({
+    required this.series,
+    required this.colors,
+    required this.names,
+    required this.selected,
+    required this.palette,
+  });
+
+  final List<List<double>> series;
+  final List<Color> colors;
+  final List<String> names;
+  final Set<int> selected;
+  final GuiPalette palette;
+
+  static const List<double> _maxAbs = <double>[66.0, 5.0, 10.0];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bottomPad = 13.0;
+    final plotH = math.max(10.0, size.height - bottomPad);
+    final center = plotH / 2;
+    final grid = Paint()
+      ..color = palette.lineDim.withValues(alpha: 0.55)
+      ..strokeWidth = 0.7;
+    final major = Paint()
+      ..color = palette.line.withValues(alpha: 0.55)
+      ..strokeWidth = 0.9;
+    for (var i = 0; i <= 6; i++) {
+      final y = plotH * i / 6;
+      canvas.drawLine(
+        Offset(0, y),
+        Offset(size.width, y),
+        i == 3 ? major : grid,
+      );
+    }
+    for (var i = 0; i <= 12; i++) {
+      final x = size.width * i / 12;
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x, plotH),
+        i % 3 == 0 ? major : grid,
+      );
+    }
+    canvas.drawLine(Offset(0, plotH - 1), Offset(size.width, plotH - 1), major);
+    if (selected.isEmpty) {
+      _text(
+        canvas,
+        'NO CHANNEL SELECTED',
+        Offset(size.width / 2, center),
+        palette.fgMute,
+        align: TextAlign.center,
+      );
+      return;
+    }
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(0, 0, size.width, plotH));
+    for (var c = 0; c < series.length; c++) {
+      if (!selected.contains(c)) continue;
+      final data = series[c];
+      if (data.isEmpty) continue;
+      final maxAbs = _maxAbs[c];
+      final path = Path();
+      for (var i = 0; i < data.length; i++) {
+        final x = size.width * i / math.max(1, data.length - 1);
+        final y = center - (data[i] / maxAbs).clamp(-1.0, 1.0) * plotH * 0.38;
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+      final glow = Paint()
+        ..color = colors[c].withValues(alpha: 0.18)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4.0;
+      canvas.drawPath(path, glow);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = colors[c]
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.35,
+      );
+    }
+    canvas.restore();
+    // Right-edge channel tags make the normalized scale explicit.
+    for (var c = 0; c < series.length; c++) {
+      if (!selected.contains(c)) continue;
+      _text(
+        canvas,
+        '${names[c]} ±${_maxAbs[c].toStringAsFixed(0)}',
+        Offset(size.width - 4, 6 + c * 10),
+        colors[c],
+        align: TextAlign.right,
+        size: 6,
+      );
+    }
+  }
+
+  void _text(
+    Canvas canvas,
+    String text,
+    Offset at,
+    Color color, {
+    TextAlign align = TextAlign.left,
+    double size = 7,
+  }) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          fontFamily: GuiTypeScale.denseFamily,
+          fontSize: size,
+          color: color,
+          decoration: TextDecoration.none,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      textAlign: align,
+    )..layout(maxWidth: 180);
+    final dx = align == TextAlign.right
+        ? at.dx - tp.width
+        : (align == TextAlign.center ? at.dx - tp.width / 2 : at.dx);
+    tp.paint(canvas, Offset(dx, at.dy));
+  }
+
+  @override
+  bool shouldRepaint(covariant _HostWavePainter old) => true;
 }
 
 class _ProtectionPanel extends StatelessWidget {

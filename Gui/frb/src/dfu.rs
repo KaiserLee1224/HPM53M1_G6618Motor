@@ -1,0 +1,193 @@
+//! Native USB-DFU flasher for the G6618 bootloader (VID:PID 34B7:6619).
+//!
+//! Implements the standard DFU 1.1 class requests directly through nusb, so
+//! the host application no longer depends on a system `dfu-util` install.
+
+use nusb::transfer::{ControlIn, ControlOut, ControlType, Recipient};
+use nusb::MaybeFuture;
+use std::fs;
+use std::time::Duration;
+
+const VID: u16 = 0x34B7;
+const PID: u16 = 0x6619;
+const IFACE: u8 = 0;
+const TIMEOUT: Duration = Duration::from_secs(6);
+const BLOCK: usize = 1024;
+
+const DFU_DNLOAD: u8 = 0x01;
+const DFU_GETSTATUS: u8 = 0x03;
+const DFU_CLRSTATUS: u8 = 0x04;
+const DFU_ABORT: u8 = 0x06;
+
+#[derive(Debug, Clone)]
+pub struct DfuDeviceDto {
+    pub serial: String,
+    pub product: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct DfuStatus {
+    status: u8,
+    poll_ms: u32,
+    state: u8,
+}
+
+impl DfuStatus {
+    fn parse(data: &[u8]) -> Result<Self, String> {
+        if data.len() < 6 {
+            return Err(format!("DFU_GETSTATUS short reply: {} bytes", data.len()));
+        }
+        Ok(Self {
+            status: data[0],
+            poll_ms: u32::from_le_bytes([data[1], data[2], data[3], 0]),
+            state: data[4],
+        })
+    }
+}
+
+pub fn list_dfu_devices() -> Result<Vec<DfuDeviceDto>, String> {
+    let mut out = Vec::new();
+    for info in nusb::list_devices()
+        .wait()
+        .map_err(|e| format!("DFU enumerate: {e}"))?
+    {
+        if info.vendor_id() == VID && info.product_id() == PID {
+            out.push(DfuDeviceDto {
+                serial: info.serial_number().unwrap_or("").to_string(),
+                product: info.product_string().unwrap_or("G6618 DFU Bootloader").to_string(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn get_status(iface: &nusb::Interface) -> Result<DfuStatus, String> {
+    let data = iface
+        .control_in(
+            ControlIn {
+                control_type: ControlType::Class,
+                recipient: Recipient::Interface,
+                request: DFU_GETSTATUS,
+                value: 0,
+                index: IFACE as u16,
+                length: 6,
+            },
+            TIMEOUT,
+        )
+        .wait()
+        .map_err(|e| format!("DFU_GETSTATUS: {e}"))?;
+    DfuStatus::parse(&data)
+}
+
+fn clear_status(iface: &nusb::Interface) -> Result<(), String> {
+    iface
+        .control_out(
+            ControlOut {
+                control_type: ControlType::Class,
+                recipient: Recipient::Interface,
+                request: DFU_CLRSTATUS,
+                value: 0,
+                index: IFACE as u16,
+                data: &[],
+            },
+            TIMEOUT,
+        )
+        .wait()
+        .map_err(|e| format!("DFU_CLRSTATUS: {e}"))
+}
+
+fn abort(iface: &nusb::Interface) -> Result<(), String> {
+    iface
+        .control_out(
+            ControlOut {
+                control_type: ControlType::Class,
+                recipient: Recipient::Interface,
+                request: DFU_ABORT,
+                value: 0,
+                index: IFACE as u16,
+                data: &[],
+            },
+            TIMEOUT,
+        )
+        .wait()
+        .map_err(|e| format!("DFU_ABORT: {e}"))
+}
+
+fn dnload(iface: &nusb::Interface, block: u16, data: &[u8]) -> Result<(), String> {
+    iface
+        .control_out(
+            ControlOut {
+                control_type: ControlType::Class,
+                recipient: Recipient::Interface,
+                request: DFU_DNLOAD,
+                value: block,
+                index: IFACE as u16,
+                data,
+            },
+            TIMEOUT,
+        )
+        .wait()
+        .map_err(|e| format!("DFU_DNLOAD block {block}: {e}"))
+}
+
+fn wait_idle(iface: &nusb::Interface) -> Result<DfuStatus, String> {
+    loop {
+        let st = get_status(iface)?;
+        if st.state == 10 {
+            return Err(format!("DFU device error status=0x{:02X}", st.status));
+        }
+        if st.state != 4 {
+            return Ok(st);
+        }
+        std::thread::sleep(Duration::from_millis(st.poll_ms.max(1) as u64));
+    }
+}
+
+/// Flash a prepared slot image (including its 64-byte image header).
+pub fn flash_image(serial: Option<&str>, path: &str) -> Result<String, String> {
+    let image = fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    if image.is_empty() {
+        return Err("firmware image is empty".to_string());
+    }
+    let info = nusb::list_devices()
+        .wait()
+        .map_err(|e| format!("DFU enumerate: {e}"))?
+        .find(|d| {
+            d.vendor_id() == VID
+                && d.product_id() == PID
+                && serial.is_none_or(|want| d.serial_number() == Some(want))
+        })
+        .ok_or_else(|| "G6618 DFU device 34B7:6619 not found".to_string())?;
+    let device = info.open().wait().map_err(|e| format!("DFU open: {e}"))?;
+    let iface = device
+        .claim_interface(IFACE)
+        .wait()
+        .map_err(|e| format!("DFU claim interface: {e}"))?;
+    let _ = iface.set_alt_setting(0).wait();
+
+    let mut st = get_status(&iface)?;
+    if st.state == 10 {
+        clear_status(&iface)?;
+        st = get_status(&iface)?;
+    }
+    if st.state != 2 && st.state != 5 {
+        let _ = abort(&iface);
+        return Err(format!("DFU not idle (state={})", st.state));
+    }
+
+    let blocks = image.len().div_ceil(BLOCK);
+    for (index, chunk) in image.chunks(BLOCK).enumerate() {
+        dnload(&iface, index as u16, chunk)?;
+        let st = wait_idle(&iface)?;
+        if st.state != 5 && st.state != 2 {
+            return Err(format!("DFU block {index} unexpected state {}", st.state));
+        }
+    }
+    // Zero-length DNLOAD finalizes the manifest and triggers the reset.
+    dnload(&iface, blocks as u16, &[])?;
+    let _ = wait_idle(&iface);
+    Ok(format!("flashed {} bytes in {} blocks", image.len(), blocks))
+}
+
+#[allow(dead_code)]
+fn _dfu_upload_marker() {}

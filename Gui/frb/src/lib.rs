@@ -2,4 +2,6 @@
 pub mod api;
 pub mod watch;
 mod usb_transport;
+mod dfu;
+mod serial_terminal;
 mod frb_generated;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -50,6 +51,19 @@ class _HostShellState extends State<HostShell> {
   @override
   void initState() {
     super.initState();
+    final startTab = Platform.environment['G6618_START_TAB']?.toLowerCase();
+    if (startTab != null) {
+      const names = <String>[
+        'overview',
+        'tune',
+        'scope',
+        'params',
+        'terminal',
+        'dfu',
+      ];
+      final i = names.indexOf(startTab);
+      if (i >= 0) _index = i;
+    }
     _tickClock();
     _clockTimer = Timer.periodic(
       const Duration(seconds: 1),
@@ -872,6 +886,13 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
   bool _busy = false;
   bool _usb = false;
   String _error = '';
+  String? _usbSerial;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUsb();
+  }
 
   @override
   void dispose() {
@@ -879,12 +900,27 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
     super.dispose();
   }
 
+  Future<void> _loadUsb() async {
+    await widget.state.refreshUsbDevices();
+    if (!mounted) return;
+    setState(() {
+      if (_usbSerial == null && widget.state.usbDevices.isNotEmpty) {
+        _usbSerial = widget.state.usbDevices.first.serial;
+      }
+    });
+  }
+
   Future<void> _connect() async {
     setState(() {
       _busy = true;
       _error = '';
     });
-    final ok = await widget.state.connect(_usb ? 'usb' : _addr.text.trim());
+    final target = _usb
+        ? (_usbSerial == null || _usbSerial!.isEmpty
+              ? 'usb'
+              : 'usb:$_usbSerial')
+        : _addr.text.trim();
+    final ok = await widget.state.connect(target);
     if (!mounted) return;
     setState(() {
       _busy = false;
@@ -922,7 +958,10 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
                 ),
                 const SizedBox(width: 6),
                 GestureDetector(
-                  onTap: () => setState(() => _usb = true),
+                  onTap: () {
+                    setState(() => _usb = true);
+                    _loadUsb();
+                  },
                   child: HostChip(
                     label: 'USB BULK',
                     color: p.valueGreen,
@@ -940,17 +979,64 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
               ],
             ),
             const SizedBox(height: 10),
-            TextField(
-              controller: _addr,
-              enabled: !widget.state.connected && !_usb,
-              style: t.dense.copyWith(fontSize: 13, color: p.fgStrong),
-              decoration: const InputDecoration(hintText: '127.0.0.1:9000'),
-            ),
-            const SizedBox(height: 7),
-            Text(
-              _usb ? 'USB BULK：自动查找 34B7:6618 的 WinUSB interface 0（无需 COM 口号）' : '模拟器：先运行 cargo run -p gui-sim -- --port 9000 --config ../config',
-              style: t.label.copyWith(fontSize: 7, color: p.fgMute),
-            ),
+            if (_usb) ...<Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        isExpanded: true,
+                        value: _usbSerial,
+                        hint: Text(
+                          widget.state.loadingUsbDevices
+                              ? '正在扫描 USB…'
+                              : '未发现 34B7:6618 设备',
+                          style: t.label.copyWith(fontSize: 9, color: p.fgMute),
+                        ),
+                        dropdownColor: p.bgPanel,
+                        style: t.dense.copyWith(
+                          fontSize: 10,
+                          color: p.fgStrong,
+                        ),
+                        items: <DropdownMenuItem<String>>[
+                          for (final d in widget.state.usbDevices)
+                            DropdownMenuItem<String>(
+                              value: d.serial,
+                              child: Text(
+                                '${d.product}  ·  ${d.serial.isEmpty ? 'NO SERIAL' : d.serial}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: widget.state.connected
+                            ? null
+                            : (v) => setState(() => _usbSerial = v),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  GuiButton(label: '刷新', onPressed: _busy ? null : _loadUsb),
+                ],
+              ),
+              const SizedBox(height: 7),
+              Text(
+                'USB BULK：自动查找 34B7:6618 的 WinUSB interface 0；多台同款设备按序列号选择。',
+                style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+              ),
+            ] else ...<Widget>[
+              TextField(
+                controller: _addr,
+                enabled: !widget.state.connected,
+                style: t.dense.copyWith(fontSize: 13, color: p.fgStrong),
+                decoration: const InputDecoration(hintText: '127.0.0.1:9000'),
+              ),
+              const SizedBox(height: 7),
+              Text(
+                '模拟器：先运行 cargo run -p gui-sim -- --port 9000 --config ../config',
+                style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+              ),
+            ],
             if (_error.isNotEmpty) ...<Widget>[
               const SizedBox(height: 8),
               Text(

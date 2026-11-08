@@ -4,13 +4,23 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../bridge/frb/api.dart' as frb;
+import '../bridge/frb/dfu.dart' as frb_dfu;
+import '../bridge/frb/serial_terminal.dart' as frb_serial;
 import '../widgets/chart_history.dart';
 import '../widgets/stale_gate.dart' show Freshness;
 
 // Re-exported so the UI layer depends only on AppState (ui -> state -> bridge)
 // and never imports the generated bridge code directly.
 export '../bridge/frb/api.dart'
-    show ParamMetaDto, ParamValueDto, StatusBatchDto, StatusDto, StatsDto;
+    show
+        ParamMetaDto,
+        ParamValueDto,
+        StatusBatchDto,
+        StatusDto,
+        StatsDto,
+        UsbDeviceDto;
+export '../bridge/frb/dfu.dart' show DfuDeviceDto;
+export '../bridge/frb/serial_terminal.dart' show SerialPortDto;
 
 /// UI refresh ceiling for batched telemetry [Hz]: the coalescing timer fires
 /// every `1000 / kUiRefreshHz` ms (8 ms at 120 Hz), so at most this many
@@ -113,6 +123,98 @@ class AppState extends ChangeNotifier {
 
   /// Client-side count of failed polls / requests.
   int requestFailures = 0;
+
+  /// G6618 DFU bootloader devices (34B7:6619).
+  List<frb_dfu.DfuDeviceDto> dfuDevices = [];
+
+  /// True while [refreshDfuDevices] is scanning.
+  bool loadingDfuDevices = false;
+
+  Future<void> refreshDfuDevices() async {
+    loadingDfuDevices = true;
+    notifyListeners();
+    try {
+      dfuDevices = await frb.dfuDevices();
+    } catch (e) {
+      _recordFailure(e);
+    }
+    loadingDfuDevices = false;
+    notifyListeners();
+  }
+
+  /// Native in-process DFU flash. Returns the bridge summary on success.
+  Future<String?> flashDfu(String serial, String path) async {
+    try {
+      return await frb.dfuFlash(serial: serial, path: path);
+    } catch (e) {
+      _recordFailure(e);
+      return null;
+    }
+  }
+
+  /// Host serial ports available to the terminal page.
+  List<frb_serial.SerialPortDto> serialPorts = [];
+
+  /// True while [refreshSerialPorts] is scanning the host.
+  bool loadingSerialPorts = false;
+
+  /// Refreshes the COM/serial port list for the terminal page.
+  Future<void> refreshSerialPorts() async {
+    loadingSerialPorts = true;
+    notifyListeners();
+    try {
+      serialPorts = await frb.serialPorts();
+    } catch (e) {
+      _recordFailure(e);
+    }
+    loadingSerialPorts = false;
+    notifyListeners();
+  }
+
+  /// Opens a raw serial stream. The returned byte stream is deliberately
+  /// unparsed; the terminal view owns ANSI/VT100 rendering.
+  Stream<Uint8List> openSerial(String portName, int baud) {
+    return frb.serialOpen(portName: portName, baud: baud);
+  }
+
+  Future<bool> writeSerial(List<int> data) async {
+    try {
+      await frb.serialWrite(data: data);
+      return true;
+    } catch (e) {
+      _recordFailure(e);
+      return false;
+    }
+  }
+
+  Future<void> closeSerial() async {
+    try {
+      await frb.serialClose();
+    } catch (e) {
+      _recordFailure(e);
+    }
+    notifyListeners();
+  }
+
+  /// Connected G6618 application devices discovered over WinUSB bulk.
+  List<frb.UsbDeviceDto> usbDevices = [];
+
+  /// True while [refreshUsbDevices] is scanning USB.
+  bool loadingUsbDevices = false;
+
+  /// Refreshes the WinUSB device list. Failures are recorded in [lastError]
+  /// but never disturb an active connection.
+  Future<void> refreshUsbDevices() async {
+    loadingUsbDevices = true;
+    notifyListeners();
+    try {
+      usbDevices = await frb.usbDevices();
+    } catch (e) {
+      _recordFailure(e);
+    }
+    loadingUsbDevices = false;
+    notifyListeners();
+  }
 
   /// Metadata for every device parameter, loaded via [loadMetas].
   List<frb.ParamMetaDto> metas = [];
@@ -263,7 +365,10 @@ class AppState extends ChangeNotifier {
   void _updateSpeeds(frb.StatusDto sample) {
     final now = clock();
     _rotorSpeed.add(now, sample.encRotorDeg);
-    _outputSpeed.add(now, sample.encOutputDeg);
+    final outDeg = sample.posRad == null
+        ? sample.encOutputDeg
+        : sample.posRad! * 180.0 / math.pi;
+    _outputSpeed.add(now, outDeg);
   }
 
   /// Clears the angular-speed estimates and their sample windows (new session /
@@ -1085,7 +1190,8 @@ class _AngularSpeedTracker {
 
     final first = _samples.first;
     final last = _samples.last;
-    final dt = last.$1.difference(first.$1).inMicroseconds /
+    final dt =
+        last.$1.difference(first.$1).inMicroseconds /
         Duration.microsecondsPerSecond;
     if (dt <= 0) return;
 

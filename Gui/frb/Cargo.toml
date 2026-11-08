@@ -12,6 +12,7 @@ gui-core = { path = "../core" }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
 flutter_rust_bridge = "=2.13.0"
 nusb = "0.2.9"
+serialport = "4"
 
 [dev-dependencies]
 gui-sim = { path = "../sim" }

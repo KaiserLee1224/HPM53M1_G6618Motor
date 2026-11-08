@@ -19,15 +19,30 @@ G6618Motor 上位机软件（产品名 **Gui**）：面向电机控制板的参�
 - 运行总览采用双编码器全圆表、参数速览、事件记录和实时波形；
   快速控制映射到真实协议的速度 / 转矩 / 位置三种运动模式。
 - 连接对话框新增 **USB BULK**：
-  - 自动查找 VID:PID `34B7:6618` 的 WinUSB interface 0；
+  - 自动枚举 VID:PID `34B7:6618` 的所有同款设备，按序列号下拉选择；
   - 对应 Rust `nusb` 传输实现，不依赖 COM 口号。
-- 固件页调用系统 `dfu-util`（需在 PATH 中），用于 `dfu-util -l` 与
-  `dfu-util -a 0 -D build/output/slot_backup.bin`；
-  「进入 DFU」按钮通过 `CTRL_ENTER_DFU (0x0B)` 让应用热复位到 bootloader。
-- 终端页当前提供本地命令映射（status / fault / stop / mode / speed / torque /
-  angle / param），原始 CDC 透传作为下一阶段接入。
-- 状态采样优先使用新固件 `STATUS_EXT (0x0F)`：返回标准 42B 状态体 + NTC1 /
-  Id / Iq / speed / torque / pos_rad。旧固件自动回退 `STATUS_GET`，此时驱动温度显示 `—`。
+- **串口终端页**现在直接打开真实 USB CDC / COM 口：
+  - 可刷新并选择任意主机串口，默认优先选择 G6618 的 USB CDC；
+  - 支持 9600..921600 baud、ANSI/VT100 颜色、可选择文本；
+  - 快捷键：`Ctrl+C` 中断、`Ctrl+D` EOF、`Ctrl+L` 清屏、`Ctrl+V` 粘贴、`F5` 刷新。
+- **固件页**改为上位机内置 `nusb` DFU 1.1 实现，不依赖系统 `dfu-util`：
+  - 自动枚举 `34B7:6619` DFU 设备；
+  - 「进入 DFU」通过 `CTRL_ENTER_DFU (0x0B)` 让应用热复位；
+  - 「写入固件」直接发送带镜像头的 `slot_backup.bin`。
+- 状态采样优先订阅固件已有的 1 kHz `STREAM_SUB` 遥测流，获得 NTC1、Id/Iq、
+  speed、torque、pos_rad；旧固件没有流时自动回退 `STATUS_GET`。
+  因此驱动温度（NTC1）和真实波形不再依赖新固件 `STATUS_EXT`。
+- 出轴表盘使用 motion `pos_rad` 换算后的出轴角度，不再直接使用原始输出编码器角。
+- 实时波形支持 CH1 出轴 / CH2 力矩 / CH3 电流任意组合显示，含时间网格、
+  通道量程标签和每通道实时读数。
+
+台架/CI 启动辅助环境变量：
+
+```powershell
+$env:G6618_AUTOCONNECT='usb'          # 或 127.0.0.1:9000
+$env:G6618_START_TAB='terminal'       # overview/tune/scope/params/terminal/dfu
+$env:G6618_SERIAL_AUTOCONNECT='1'     # 终端页自动打开首个 G6618 CDC
+```
 
 ## 目录结构
 

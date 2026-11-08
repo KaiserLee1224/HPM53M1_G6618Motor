@@ -7,7 +7,7 @@
 use crate::api::{FrbError, StatusBatchDto, StatusDto};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::time::MissedTickBehavior;
 
 const RATE_MIN: u32 = 1;
@@ -113,12 +113,32 @@ where
     let mut seq: u64 = 0;
     let mut consecutive_failures: u32 = 0;
 
+    // Subscribe before entering the 1 kHz loop so the first samples can carry
+    // NTC1 / dq / motion even on firmware without STATUS_EXT. Some devices
+    // reject the first subscribe while an old session is still tearing down,
+    // so retry a few times if no stream frame has ever arrived.
+    let _ = crate::api::subscribe_stream().await;
+    let mut stream_seen = false;
+    let mut last_resub = Instant::now();
+    let mut resub_attempts = 0u32;
+
     loop {
         interval.tick().await;
         match crate::api::status_sample().await {
-            Ok(sample) => {
+            Ok(base) => {
                 consecutive_failures = 0;
-                samples.push(sample);
+                let streamed = crate::api::latest_stream_sample(&base).await;
+                if streamed.is_some() {
+                    stream_seen = true;
+                } else if !stream_seen
+                    && resub_attempts < 8
+                    && last_resub.elapsed() >= Duration::from_millis(500)
+                {
+                    let _ = crate::api::subscribe_stream().await;
+                    last_resub = Instant::now();
+                    resub_attempts += 1;
+                }
+                samples.push(streamed.unwrap_or(base));
                 if samples.len() >= FLUSH_EVERY_SAMPLES {
                     let batch = StatusBatchDto {
                         samples: std::mem::take(&mut samples),
