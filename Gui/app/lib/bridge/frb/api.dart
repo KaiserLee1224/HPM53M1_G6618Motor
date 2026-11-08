@@ -12,11 +12,21 @@ import 'serial_terminal.dart';
 
 // These functions are ignored because they are not marked as `pub`: `client`, `crc32_ieee`, `ctrl_op`, `f32_at`, `latest_stream_sample`, `map_err`, `on_tokio`, `pack_reset_payloads`, `parse_proto_info_body`, `parse_status`, `request`, `runtime`, `status_sample`, `subscribe_stream`, `unsubscribe_stream`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AnyTransport`, `StreamFields`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `read_some`, `write_all`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `read_some`, `write_all`
 
 /// Parse and verify a 64-byte G6618 slot image header, including payload CRC.
 Future<FirmwareInfoDto> inspectFirmware({required String path}) =>
     RustLib.instance.api.crateApiInspectFirmware(path: path);
+
+/// DFU flash with per-block progress events. The returned Dart value is a
+/// stream; it closes after a final DONE/ERROR event.
+Stream<DfuProgressDto> dfuFlashWithProgress({
+  required String serial,
+  required String path,
+}) => RustLib.instance.api.crateApiDfuFlashWithProgress(
+  serial: serial,
+  path: path,
+);
 
 /// v1.6 boot metadata: active slot, pending slot, boot attempts and version.
 Future<BootInfoDto> bootInfo() => RustLib.instance.api.crateApiBootInfo();
@@ -133,6 +143,12 @@ Future<void> ctrlSetSpeed({required double rpm}) =>
 Future<void> ctrlSetAngle({required double deg}) =>
     RustLib.instance.api.crateApiCtrlSetAngle(deg: deg);
 
+/// v1.8：位置扩展命令。
+/// op: 1=单圈绝对, 2=多圈绝对, 3=多圈相对, 4=力位混控, 5=力位限幅。
+/// values 按 op 依次为 deg / (deg, vel_ff, torque_ff) / (deg, vel_limit, torque_ff, iq_limit)。
+Future<void> motionEx({required int op, required List<double> values}) =>
+    RustLib.instance.api.crateApiMotionEx(op: op, values: values);
+
 /// v1.6: request the application to hot-reset into the DFU bootloader.
 /// The device may reset before answering, so callers should treat a timeout
 /// after the command as "reset likely happened", not as a hard failure.
@@ -189,6 +205,45 @@ class BootInfoDto {
           targetSlot == other.targetSlot &&
           targetValid == other.targetValid &&
           version == other.version;
+}
+
+class DfuProgressDto {
+  final int written;
+  final int total;
+  final int block;
+  final int blocks;
+  final String state;
+  final String message;
+
+  const DfuProgressDto({
+    required this.written,
+    required this.total,
+    required this.block,
+    required this.blocks,
+    required this.state,
+    required this.message,
+  });
+
+  @override
+  int get hashCode =>
+      written.hashCode ^
+      total.hashCode ^
+      block.hashCode ^
+      blocks.hashCode ^
+      state.hashCode ^
+      message.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DfuProgressDto &&
+          runtimeType == other.runtimeType &&
+          written == other.written &&
+          total == other.total &&
+          block == other.block &&
+          blocks == other.blocks &&
+          state == other.state &&
+          message == other.message;
 }
 
 class FirmwareInfoDto {

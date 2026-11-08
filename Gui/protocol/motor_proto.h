@@ -43,7 +43,8 @@ typedef enum {
     MP_CMD_STREAM_UNSUB     = 0x0C, /* 取消订阅 */
     MP_CMD_PARAM_RESET      = 0x0D, /* v1.3：按名单/全部恢复出厂默认值（独立命令字） */
     MP_CMD_BOOT_INFO        = 0x0E, /* v1.6：active/backup 槽与启动控制状态 */
-    MP_CMD_STATUS_EXT       = 0x0F  /* v1.7：STATUS_GET + NTC1 / dq / motion 扩展字段 */
+    MP_CMD_STATUS_EXT       = 0x0F, /* v1.7：STATUS_GET + NTC1 / dq / motion 扩展字段 */
+    MP_CMD_MOTION_EX        = 0x10  /* v1.8：单圈/多圈/力位混控位置命令 */
 } mp_cmd_t;
 
 /* v1.4：设备→主机遥测数据帧（非响应，SEQ 为帧计数，主机按 CMD 识别） */
@@ -146,6 +147,20 @@ typedef struct {
 /* motor_state 取值 */
 #define MP_MOTOR_STOP (0x00u)
 #define MP_MOTOR_RUN  (0x01u)
+
+/* ---- v1.8 位置控制扩展（MOTION_EX）----
+ * payload = op u8 | f32 args...（小端）
+ * 0x01 单圈绝对：pos_deg
+ * 0x02 多圈绝对：pos_deg
+ * 0x03 多圈相对：delta_deg
+ * 0x04 力位混控：pos_deg | vel_ff_rad_s | torque_ff_nm
+ * 0x05 力位限幅：pos_deg | vel_limit_rad_s | torque_ff_nm | iq_limit_a
+ */
+#define MP_MOTION_POS_SINGLE      (0x01u)
+#define MP_MOTION_POS_MULTI       (0x02u)
+#define MP_MOTION_POS_REL         (0x03u)
+#define MP_MOTION_POS_FF          (0x04u)
+#define MP_MOTION_POS_LIMITED     (0x05u)
 
 /* ---- v1.4 遥测流（STREAM_SUB）----
  *

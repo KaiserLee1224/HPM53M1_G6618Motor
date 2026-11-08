@@ -468,8 +468,13 @@ class HostQuickControl extends StatefulWidget {
 
 class _HostQuickControlState extends State<HostQuickControl> {
   int _mode = 2;
+  int _posMode = 0;
   double _target = 0;
   late final TextEditingController _targetCtrl = TextEditingController(
+    text: '0.0',
+  );
+  final TextEditingController _velFfCtrl = TextEditingController(text: '0.0');
+  final TextEditingController _torqueFfCtrl = TextEditingController(
     text: '0.0',
   );
 
@@ -491,6 +496,8 @@ class _HostQuickControlState extends State<HostQuickControl> {
   @override
   void dispose() {
     _targetCtrl.dispose();
+    _velFfCtrl.dispose();
+    _torqueFfCtrl.dispose();
     super.dispose();
   }
 
@@ -509,19 +516,26 @@ class _HostQuickControlState extends State<HostQuickControl> {
   double get _min => switch (_mode) {
     1 => -5,
     2 => -66,
-    _ => -180,
+    _ when _posMode == 1 => -3600,
+    _ when _posMode == 2 => -360,
+    _ => 0,
   };
 
   double get _max => switch (_mode) {
     1 => 5,
     2 => 66,
-    _ => 180,
+    _ when _posMode == 1 => 3600,
+    _ when _posMode == 2 => 360,
+    _ => 360,
   };
 
   String get _hint => switch (_mode) {
     1 => '±5 N·m · 中心 0',
     2 => '±66 rpm · 中心 0',
-    _ => '±180° · 中心 0',
+    _ when _posMode == 0 => '单圈绝对 0–360°',
+    _ when _posMode == 1 => '多圈绝对 -3600–3600°',
+    _ when _posMode == 2 => '多圈相对 -360–360°',
+    _ => '力位混控 · 0–360°',
   };
 
   String get _loop => switch (_mode) {
@@ -566,6 +580,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
     }
     setState(() {
       _mode = mode;
+      _posMode = 0;
       _target = 0;
       _targetCtrl.text = '0.0';
     });
@@ -602,13 +617,30 @@ class _HostQuickControlState extends State<HostQuickControl> {
   double _scale(double v) =>
       (v * (_mode == 1 ? 100 : 10)).roundToDouble() / (_mode == 1 ? 100 : 10);
 
-  Future<bool> _applyTarget() async {
+  void _setPosMode(int posMode) {
+    setState(() {
+      _posMode = posMode;
+      _target = _target.clamp(_min, _max).toDouble();
+      _targetCtrl.text = _target.toStringAsFixed(_mode == 1 ? 2 : 1);
+    });
+  }
+
+  void _stageTarget() {
+    widget.onLog(
+      'SET',
+      '已在上位机准备 ${_title} ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit',
+    );
+    showGuiToast(context, '目标已设定，点击“测试运行”使能并下发', tone: ToastTone.info);
+  }
+
+  Future<bool> _sendTarget() async {
     if (!widget.state.connected) {
       showGuiToast(context, '请先连接设备', tone: ToastTone.warn);
       return false;
     }
     if (!await _ensureEnabled()) return false;
-    final okMode = await widget.state.setCtrlMode(_mode);
+    final protoMode = _mode <= 3 ? _mode : 3;
+    final okMode = await widget.state.setCtrlMode(protoMode);
     if (!okMode) {
       if (mounted) {
         showGuiToast(
@@ -622,7 +654,16 @@ class _HostQuickControlState extends State<HostQuickControl> {
     final ok = switch (_mode) {
       1 => await widget.state.setTorque(_target),
       2 => await widget.state.setSpeed(_target),
-      _ => await widget.state.setAngle(_target),
+      _ => switch (_posMode) {
+        0 => await widget.state.motionEx(1, <double>[_target]),
+        1 => await widget.state.motionEx(2, <double>[_target]),
+        2 => await widget.state.motionEx(3, <double>[_target]),
+        _ => await widget.state.motionEx(4, <double>[
+          _target,
+          double.tryParse(_velFfCtrl.text) ?? 0.0,
+          double.tryParse(_torqueFfCtrl.text) ?? 0.0,
+        ]),
+      },
     };
     if (!mounted) return false;
     if (ok) {
@@ -647,7 +688,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
       showGuiToast(context, '请先连接设备', tone: ToastTone.warn);
       return;
     }
-    final ok = await _applyTarget();
+    final ok = await _sendTarget();
     if (!mounted || !widget.state.connected) return;
     if (!ok) return;
     widget.onLog(
@@ -704,6 +745,50 @@ class _HostQuickControlState extends State<HostQuickControl> {
                 ],
               ],
             ),
+            if (_mode == 3) ...<Widget>[
+              const SizedBox(height: 4),
+              Row(
+                children: <Widget>[
+                  for (final (id, zh, en) in <(int, String, String)>[
+                    (0, '单圈', 'SINGLE'),
+                    (1, '多圈绝对', 'MULTI ABS'),
+                    (2, '多圈相对', 'MULTI REL'),
+                    (3, '力位混控', 'POS + FF'),
+                  ]) ...<Widget>[
+                    Expanded(
+                      child: _ModeButton(
+                        zh: zh,
+                        en: en,
+                        active: _posMode == id,
+                        enabled: true,
+                        onTap: () => _setPosMode(id),
+                      ),
+                    ),
+                    if (id != 3) const SizedBox(width: 2),
+                  ],
+                ],
+              ),
+              if (_posMode == 3) ...<Widget>[
+                const SizedBox(height: 4),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: _SmallNumberField(
+                        label: 'VEL FF rad/s',
+                        controller: _velFfCtrl,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: _SmallNumberField(
+                        label: 'TORQUE FF N·m',
+                        controller: _torqueFfCtrl,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
             const SizedBox(height: 4),
             Row(
               children: <Widget>[
@@ -796,7 +881,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
                       ],
                     ),
                   ),
-                  GuiButton(label: '使能并下发', onPressed: () => _applyTarget()),
+                  GuiButton(label: '设定', onPressed: _stageTarget),
                 ],
               ),
             ),
@@ -880,6 +965,42 @@ class _HostQuickControlState extends State<HostQuickControl> {
             'SET ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit · ${_target == 0 ? 'CENTER' : (_target > 0 ? 'FWD' : 'REV')}',
         right: widget.state.motorRunning ? 'RUN' : 'OFF',
       ),
+    );
+  }
+}
+
+class _SmallNumberField extends StatelessWidget {
+  const _SmallNumberField({required this.label, required this.controller});
+
+  final String label;
+  final TextEditingController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(label, style: t.label.copyWith(fontSize: 6, color: p.fgMute)),
+        const SizedBox(height: 2),
+        SizedBox(
+          height: 28,
+          child: TextField(
+            controller: controller,
+            style: t.dense.copyWith(fontSize: 10, color: p.fgStrong),
+            keyboardType: const TextInputType.numberWithOptions(
+              signed: true,
+              decimal: true,
+            ),
+            decoration: const InputDecoration(
+              isDense: true,
+              border: OutlineInputBorder(borderRadius: BorderRadius.zero),
+              contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

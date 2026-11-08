@@ -87,6 +87,64 @@ pub fn inspect_firmware(path: String) -> Result<FirmwareInfoDto, FrbError> {
 }
 
 #[derive(Debug, Clone)]
+pub struct DfuProgressDto {
+    pub written: u32,
+    pub total: u32,
+    pub block: u32,
+    pub blocks: u32,
+    pub state: String,
+    pub message: String,
+}
+
+/// DFU flash with per-block progress events. The returned Dart value is a
+/// stream; it closes after a final DONE/ERROR event.
+pub fn dfu_flash_with_progress(
+    serial: String,
+    path: String,
+    sink: StreamSink<DfuProgressDto>,
+) -> Result<(), FrbError> {
+    std::thread::spawn(move || {
+        let result = crate::dfu::flash_image_with_progress(
+            if serial.is_empty() { None } else { Some(serial.as_str()) },
+            &path,
+            |written, total, block, blocks| {
+                let _ = sink.add(DfuProgressDto {
+                    written: written.min(u32::MAX as u64) as u32,
+                    total: total.min(u32::MAX as u64) as u32,
+                    block,
+                    blocks,
+                    state: "FLASHING".to_string(),
+                    message: String::new(),
+                });
+            },
+        );
+        match result {
+            Ok(msg) => {
+                let _ = sink.add(DfuProgressDto {
+                    written: 0,
+                    total: 0,
+                    block: 0,
+                    blocks: 0,
+                    state: "DONE".to_string(),
+                    message: msg,
+                });
+            }
+            Err(e) => {
+                let _ = sink.add(DfuProgressDto {
+                    written: 0,
+                    total: 0,
+                    block: 0,
+                    blocks: 0,
+                    state: "ERROR".to_string(),
+                    message: e,
+                });
+            }
+        }
+    });
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
 pub struct BootInfoDto {
     pub running_slot: u8,
     pub active_slot: u8,
@@ -813,6 +871,19 @@ pub async fn ctrl_set_speed(rpm: f32) -> Result<(), FrbError> {
 /// v1.2：设置角度设定（°；负值允许；非有限值 → `RANGE_ERR`；运行中 → `LOCKED`）。
 pub async fn ctrl_set_angle(deg: f32) -> Result<(), FrbError> {
     on_tokio(ctrl_op(ctrl::SET_ANGLE, deg)).await?
+}
+
+/// v1.8：位置扩展命令。
+/// op: 1=单圈绝对, 2=多圈绝对, 3=多圈相对, 4=力位混控, 5=力位限幅。
+/// values 按 op 依次为 deg / (deg, vel_ff, torque_ff) / (deg, vel_limit, torque_ff, iq_limit)。
+pub async fn motion_ex(op: u8, values: Vec<f32>) -> Result<(), FrbError> {
+    let mut payload = Vec::with_capacity(1 + values.len() * 4);
+    payload.push(op);
+    for v in values {
+        payload.extend_from_slice(&v.to_le_bytes());
+    }
+    on_tokio(request(cmd::MOTION_EX, payload, RequestKind::Write)).await??;
+    Ok(())
 }
 
 /// v1.6: request the application to hot-reset into the DFU bootloader.

@@ -14,6 +14,7 @@ import '../widgets/stale_gate.dart' show Freshness;
 export '../bridge/frb/api.dart'
     show
         BootInfoDto,
+        DfuProgressDto,
         FirmwareInfoDto,
         ParamMetaDto,
         ParamValueDto,
@@ -165,6 +166,10 @@ class AppState extends ChangeNotifier {
       return null;
     }
   }
+
+  /// Native DFU flash with per-block progress events.
+  Stream<frb.DfuProgressDto> flashDfuProgress(String serial, String path) =>
+      frb.dfuFlashWithProgress(serial: serial, path: path);
 
   /// Native in-process DFU flash. Returns the bridge summary on success.
   Future<String?> flashDfu(String serial, String path) async {
@@ -869,6 +874,10 @@ class AppState extends ChangeNotifier {
 
   /// Stops the motor. Returns false on failure (see [lastErrorCode]).
   Future<bool> ctrlStop() => _ctrl('stop', frb.ctrlStop);
+
+  /// v1.8 position extension: single-turn / multi-turn / force-position hybrid.
+  Future<bool> motionEx(int op, List<double> values) =>
+      _ctrl('motionEx', () => frb.motionEx(op: op, values: values));
 
   /// Sets the commanded frequency in Hz.
   Future<bool> ctrlSetFreq(double hz) =>

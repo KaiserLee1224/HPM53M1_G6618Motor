@@ -6,6 +6,7 @@
 use nusb::transfer::{ControlIn, ControlOut, ControlType, Recipient};
 use nusb::MaybeFuture;
 use std::fs;
+use std::num::NonZeroU8;
 use std::time::Duration;
 
 const VID: u16 = 0x34B7;
@@ -23,6 +24,7 @@ const DFU_ABORT: u8 = 0x06;
 pub struct DfuDeviceDto {
     pub serial: String,
     pub product: String,
+    pub target_slot: Option<u8>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -52,9 +54,41 @@ pub fn list_dfu_devices() -> Result<Vec<DfuDeviceDto>, String> {
         .map_err(|e| format!("DFU enumerate: {e}"))?
     {
         if info.vendor_id() == VID && info.product_id() == PID {
+            let mut label = info
+                .interfaces()
+                .find_map(|i| i.interface_string().map(str::to_string))
+                .unwrap_or_default();
+            if label.is_empty() {
+                if let Ok(dev) = info.open().wait() {
+                    if let Ok(s) = dev
+                        .get_string_descriptor(
+                            NonZeroU8::new(4).unwrap(),
+                            0x0409,
+                            Duration::from_millis(600),
+                        )
+                        .wait()
+                    {
+                        label = s;
+                    }
+                }
+            }
+            if label.is_empty() {
+                label = info
+                    .product_string()
+                    .unwrap_or("G6618 DFU Bootloader")
+                    .to_string();
+            }
+            let target_slot = if label.contains("(B)") || label.contains("BACKUP") {
+                Some(1)
+            } else if label.contains("(A)") || label.contains("ACTIVE") {
+                Some(0)
+            } else {
+                None
+            };
             out.push(DfuDeviceDto {
                 serial: info.serial_number().unwrap_or("").to_string(),
-                product: info.product_string().unwrap_or("G6618 DFU Bootloader").to_string(),
+                product: label,
+                target_slot,
             });
         }
     }
@@ -145,6 +179,18 @@ fn wait_idle(iface: &nusb::Interface) -> Result<DfuStatus, String> {
 
 /// Flash a prepared slot image (including its 64-byte image header).
 pub fn flash_image(serial: Option<&str>, path: &str) -> Result<String, String> {
+    flash_image_with_progress(serial, path, |_, _, _, _| {})
+}
+
+/// Same as [`flash_image`], with a per-block progress callback.
+pub fn flash_image_with_progress<F>(
+    serial: Option<&str>,
+    path: &str,
+    mut progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(u64, u64, u32, u32),
+{
     let image = fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
     if image.is_empty() {
         return Err("firmware image is empty".to_string());
@@ -166,26 +212,39 @@ pub fn flash_image(serial: Option<&str>, path: &str) -> Result<String, String> {
     let _ = iface.set_alt_setting(0).wait();
 
     let mut st = get_status(&iface)?;
-    if st.state == 10 {
-        clear_status(&iface)?;
+    if st.status != 0 || st.state == 10 {
+        let _ = clear_status(&iface);
         st = get_status(&iface)?;
+    }
+    if st.status != 0 {
+        let _ = abort(&iface);
+        return Err(format!(
+            "DFU device error status=0x{:02X} state={}",
+            st.status, st.state
+        ));
     }
     if st.state != 2 && st.state != 5 {
         let _ = abort(&iface);
         return Err(format!("DFU not idle (state={})", st.state));
     }
 
+    let total = image.len() as u64;
     let blocks = image.len().div_ceil(BLOCK);
+    progress(0, total, 0, blocks as u32);
+    let mut written = 0u64;
     for (index, chunk) in image.chunks(BLOCK).enumerate() {
         dnload(&iface, index as u16, chunk)?;
         let st = wait_idle(&iface)?;
         if st.state != 5 && st.state != 2 {
             return Err(format!("DFU block {index} unexpected state {}", st.state));
         }
+        written += chunk.len() as u64;
+        progress(written, total, (index + 1) as u32, blocks as u32);
     }
     // Zero-length DNLOAD finalizes the manifest and triggers the reset.
     dnload(&iface, blocks as u16, &[])?;
     let _ = wait_idle(&iface);
+    progress(total, total, blocks as u32, blocks as u32);
     Ok(format!("flashed {} bytes in {} blocks", image.len(), blocks))
 }
 

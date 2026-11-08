@@ -860,10 +860,15 @@ class _TermButton extends StatelessWidget {
 }
 
 class _FirmwareDiff extends StatelessWidget {
-  const _FirmwareDiff({required this.selected, required this.current});
+  const _FirmwareDiff({
+    required this.selected,
+    required this.current,
+    required this.targetSlot,
+  });
 
   final FirmwareInfoDto? selected;
   final BootInfoDto? current;
+  final int? targetSlot;
 
   String _slot(int? s) => switch (s) {
     0 => 'A',
@@ -963,7 +968,8 @@ class _FirmwareDiff extends StatelessWidget {
                     style: t.label.copyWith(
                       fontSize: 7,
                       color:
-                          fw.version == cur.version && fw.slot == cur.targetSlot
+                          fw.version == cur.version &&
+                              fw.slot == (targetSlot ?? cur.targetSlot)
                           ? p.stNormal
                           : p.valueOrange,
                     ),
@@ -1002,9 +1008,9 @@ class _FirmwareDiff extends StatelessWidget {
     final version = delta == 0
         ? '版本相同'
         : (delta > 0 ? '版本 +$delta' : '版本 $delta');
-    final slot = fw.slot == cur.targetSlot
-        ? '槽位匹配目标 ${_slot(cur.targetSlot)}'
-        : '槽位与目标 ${_slot(cur.targetSlot)} 不一致';
+    final slot = fw.slot == (targetSlot ?? cur.targetSlot)
+        ? '槽位匹配目标 ${_slot(targetSlot ?? cur.targetSlot)}'
+        : '槽位与目标 ${_slot(targetSlot ?? cur.targetSlot)} 不一致';
     return '$version · $slot · 当前运行 ${_slot(cur.runningSlot)}';
   }
 }
@@ -1031,6 +1037,9 @@ class _HostDfuPageState extends State<HostDfuPage> {
   String? _serial;
   FirmwareInfoDto? _firmwareInfo;
   bool _pathAutoSelected = false;
+  StreamSubscription<DfuProgressDto>? _dfuSub;
+  double _dfuProgress = 0;
+  String _dfuProgressText = '';
 
   @override
   void initState() {
@@ -1043,6 +1052,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
 
   @override
   void dispose() {
+    _dfuSub?.cancel();
     _path.dispose();
     super.dispose();
   }
@@ -1054,6 +1064,10 @@ class _HostDfuPageState extends State<HostDfuPage> {
       if (_log.length > 100) _log.removeAt(0);
     });
   }
+
+  int? get _dfuTargetSlot => widget.state.dfuDevices.isNotEmpty
+      ? widget.state.dfuDevices.first.targetSlot
+      : widget.state.bootInfo?.targetSlot;
 
   Future<void> _pickFirmware() async {
     const group = XTypeGroup(
@@ -1084,11 +1098,14 @@ class _HostDfuPageState extends State<HostDfuPage> {
       if (_serial == null && widget.state.dfuDevices.isNotEmpty) {
         _serial = widget.state.dfuDevices.first.serial;
       }
-      final info = widget.state.bootInfo;
-      if (!_pathAutoSelected && info != null) {
-        _path.text = info.activeSlot == 1
-            ? 'build/output/ota/slot_active.bin'
-            : 'build/output/ota/slot_backup.bin';
+      final target = widget.state.dfuDevices.isNotEmpty
+          ? widget.state.dfuDevices.first.targetSlot
+          : widget.state.bootInfo?.targetSlot;
+      if (target != null &&
+          (!_pathAutoSelected || widget.state.dfuDevices.isNotEmpty)) {
+        _path.text = target == 1
+            ? 'build/output/ota/slot_backup.bin'
+            : 'build/output/ota/slot_active.bin';
         _pathAutoSelected = true;
       }
       _status = widget.state.dfuDevices.isEmpty
@@ -1146,21 +1163,70 @@ class _HostDfuPageState extends State<HostDfuPage> {
     }
     setState(() {
       _busy = true;
+      _dfuProgress = 0;
+      _dfuProgressText = '准备写入…';
       _status = 'FLASHING';
     });
     _append('\$ native-dfu flash ${_path.text.trim()}');
-    final result = await widget.state.flashDfu(
-      _serial ?? '',
-      _path.text.trim(),
-    );
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _status = result == null ? 'FAILED' : 'DONE · ${result.toUpperCase()}';
-    });
-    _append(
-      result == null ? '[ERR] ${widget.state.lastError}' : '[OK] $result',
-    );
+    await _dfuSub?.cancel();
+    try {
+      _dfuSub = widget.state
+          .flashDfuProgress(_serial ?? '', _path.text.trim())
+          .listen(
+            (p) {
+              if (!mounted) return;
+              if (p.state == 'FLASHING') {
+                final pct = p.total == 0 ? 0.0 : p.written / p.total;
+                setState(() {
+                  _dfuProgress = pct;
+                  _dfuProgressText =
+                      '${(pct * 100).toStringAsFixed(1)}%  ·  block ${p.block}/${p.blocks}  ·  ${p.written}/${p.total} B';
+                  _status = 'FLASHING ${(pct * 100).toStringAsFixed(0)}%';
+                });
+              } else {
+                setState(() {
+                  _busy = false;
+                  _dfuProgress = p.state == 'DONE' ? 1 : _dfuProgress;
+                  _dfuProgressText = p.message;
+                  _status = p.state == 'DONE'
+                      ? 'DONE · ${p.message}'
+                      : 'FAILED';
+                });
+                _append(
+                  p.state == 'DONE'
+                      ? '[OK] ${p.message}'
+                      : '[ERR] ${p.message}',
+                );
+              }
+            },
+            onError: (Object e) {
+              if (!mounted) return;
+              setState(() {
+                _busy = false;
+                _status = 'FAILED';
+                _dfuProgressText = '$e';
+              });
+              _append('[ERR] $e');
+            },
+            onDone: () {
+              if (!mounted) return;
+              if (_busy) {
+                setState(() {
+                  _busy = false;
+                  _status = 'FAILED · stream closed';
+                });
+              }
+            },
+          );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _status = 'FAILED';
+        _dfuProgressText = '$e';
+      });
+      _append('[ERR] $e');
+    }
   }
 
   String _bootSlotText(int? slot, String label) {
@@ -1332,6 +1398,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
                   _FirmwareDiff(
                     selected: _firmwareInfo,
                     current: widget.state.bootInfo,
+                    targetSlot: _dfuTargetSlot,
                   ),
                   const SizedBox(height: 8),
                   Row(
@@ -1363,6 +1430,19 @@ class _HostDfuPageState extends State<HostDfuPage> {
                     ],
                   ),
                   const SizedBox(height: 8),
+                  if (_busy || _dfuProgress > 0) ...<Widget>[
+                    LinearProgressIndicator(
+                      value: _dfuProgress,
+                      minHeight: 7,
+                      backgroundColor: p.lineDim,
+                      color: _status.startsWith('DONE') ? p.stNormal : p.accent,
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _dfuProgressText,
+                      style: t.dense.copyWith(fontSize: 8, color: p.fgDim),
+                    ),
+                  ],
                   Container(
                     padding: const EdgeInsets.all(7),
                     decoration: BoxDecoration(

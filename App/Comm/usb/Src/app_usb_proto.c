@@ -762,6 +762,51 @@ static uint16_t proto_ctrl(const uint8_t *payload, uint16_t len, uint8_t *out) {
 }
 
 /* ============================================================================
+ * v1.8 位置控制扩展
+ * ============================================================================ */
+static float proto_motion_f32(const uint8_t *p) {
+    union { float f; uint32_t u; } bits;
+    bits.u = (uint32_t) p[0] | ((uint32_t) p[1] << 8)
+           | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
+    return bits.f;
+}
+
+static uint16_t proto_motion_ex(const uint8_t *payload, uint16_t len, uint8_t *out) {
+    const float rad_per_deg = 0.01745329252f;
+    if (len < 1U) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+    const uint8_t op = payload[0];
+    switch (op) {
+    case MP_MOTION_POS_SINGLE:
+        if (len < 5U) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        return proto_status_only(out, proto_motion_status(
+            app_motion_position(proto_motion_f32(&payload[1]) * rad_per_deg, 0.0f, 0.0f)));
+    case MP_MOTION_POS_MULTI:
+        if (len < 5U) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        return proto_status_only(out, proto_motion_status(
+            app_motion_position_multi(proto_motion_f32(&payload[1]) * rad_per_deg, 0.0f, 0.0f)));
+    case MP_MOTION_POS_REL:
+        if (len < 5U) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        return proto_status_only(out, proto_motion_status(
+            app_motion_position_rel(proto_motion_f32(&payload[1]) * rad_per_deg, 0.0f, 0.0f)));
+    case MP_MOTION_POS_FF:
+        if (len < 13U) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        return proto_status_only(out, proto_motion_status(app_motion_position(
+            proto_motion_f32(&payload[1]) * rad_per_deg,
+            proto_motion_f32(&payload[5]),
+            proto_motion_f32(&payload[9]))));
+    case MP_MOTION_POS_LIMITED:
+        if (len < 17U) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        return proto_status_only(out, proto_motion_status(app_motion_position_limited(
+            proto_motion_f32(&payload[1]) * rad_per_deg,
+            proto_motion_f32(&payload[5]),
+            proto_motion_f32(&payload[9]),
+            proto_motion_f32(&payload[13]))));
+    default:
+        return proto_status_only(out, MP_STATUS_BAD_CMD);
+    }
+}
+
+/* ============================================================================
  * 命令分发
  * ============================================================================ */
 
@@ -902,6 +947,9 @@ static uint16_t proto_dispatch(uint8_t cmd, const uint8_t *payload, uint16_t len
 
     case MP_CMD_CTRL_CMD:
         return proto_ctrl(payload, len, out);
+
+    case MP_CMD_MOTION_EX:
+        return proto_motion_ex(payload, len, out);
 
     default:
         return proto_status_only(out, MP_STATUS_BAD_CMD);

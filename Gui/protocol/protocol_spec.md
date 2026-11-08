@@ -347,6 +347,22 @@ v1.2 增量 `MP_CTRL_SET_TORQUE=0x08`、`MP_CTRL_SET_SPEED=0x09`、
 旧固件返回 `BAD_CMD` 时主机自动回退到 `STATUS_GET`；新固件保留
 标准 42 字节前缀，旧主机仍可忽略尾部字段。
 
+### 3.14 `MP_CMD_MOTION_EX = 0x10`（v1.8：多圈 / 力位混控位置命令）
+
+请求载荷：`op u8 | f32 args...`（小端）。
+
+| op | 名称 | args |
+| :--- | :--- | :--- |
+| `0x01` | `MP_MOTION_POS_SINGLE` | `pos_deg` |
+| `0x02` | `MP_MOTION_POS_MULTI` | `pos_deg`（连续多圈绝对坐标） |
+| `0x03` | `MP_MOTION_POS_REL` | `delta_deg`（多圈相对增量） |
+| `0x04` | `MP_MOTION_POS_FF` | `pos_deg \| vel_ff_rad_s \| torque_ff_nm` |
+| `0x05` | `MP_MOTION_POS_LIMITED` | `pos_deg \| vel_limit_rad_s \| torque_ff_nm \| iq_limit_a` |
+
+响应载荷：`status`。所有 op 走固件 `app_motion_*` 同一联锁：
+需 FOC READY/RUN、已标定、反馈新鲜；多圈还要求连续行程基准。
+单圈位置目标范围 `[0, 360]°`。
+
 ---
 
 ## 4. 状态码表（`mp_status_t`）

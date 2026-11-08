@@ -221,6 +221,9 @@ impl SimDevice {
                 self.advance_angle_ramp();
                 (status::OK, self.status_ext_body())
             }
+            cmd::MOTION_EX => {
+                if payload.is_empty() { (status::BAD_PARAM, Vec::new()) } else { (status::OK, Vec::new()) }
+            }
             cmd::CTRL_CMD => self.ctrl_cmd(payload),
             cmd::FAULT_GET => {
                 let mut body = Vec::with_capacity(8);

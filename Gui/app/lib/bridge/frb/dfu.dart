@@ -10,11 +10,16 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 class DfuDeviceDto {
   final String serial;
   final String product;
+  final int? targetSlot;
 
-  const DfuDeviceDto({required this.serial, required this.product});
+  const DfuDeviceDto({
+    required this.serial,
+    required this.product,
+    this.targetSlot,
+  });
 
   @override
-  int get hashCode => serial.hashCode ^ product.hashCode;
+  int get hashCode => serial.hashCode ^ product.hashCode ^ targetSlot.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -22,5 +27,6 @@ class DfuDeviceDto {
       other is DfuDeviceDto &&
           runtimeType == other.runtimeType &&
           serial == other.serial &&
-          product == other.product;
+          product == other.product &&
+          targetSlot == other.targetSlot;
 }
