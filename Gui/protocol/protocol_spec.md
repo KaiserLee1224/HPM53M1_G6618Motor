@@ -811,7 +811,7 @@ v1.5 起 `caps = PARAM_WRITE | CONTROL | STREAM = 0x00000007`。
 
 **请求载荷**：空。
 
-**响应载荷**（12 字节）：
+**响应载荷**（21 字节）：
 
 | 序号 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -824,12 +824,17 @@ v1.5 起 `caps = PARAM_WRITE | CONTROL | STREAM = 0x00000007`。
 | 6 | `target_slot` | u8 | 下一次 DFU 的目标槽（= `running_slot ^ 1`；进入 DFU 前应用会先确认运行槽） |
 | 7 | `target_valid` | u8 | 目标槽镜像头合法（0/1，仅头+槽号，不含 payload CRC） |
 | 8..11 | `image_version` | u32 | 运行槽镜像头 `image_version`；无效/非槽构建为 0 |
+| 12..15 | `slot_a_version` | u32 | A 槽镜像版本（无效为 0） |
+| 16 | `slot_a_valid` | u8 | A 槽镜像头有效 |
+| 17..20 | `slot_b_version` | u32 | B 槽镜像版本（无效为 0） |
+| 21 | `slot_b_valid` | u8 | B 槽镜像头有效 |
 
 **语义**：
 
-- 主机在发起升级前读取本命令，用 `target_slot` 决定发送 `slot_active.bin` 还是 `slot_backup.bin`；
-  bootloader 在 DFU manifest 阶段会再次校验镜像头的 `slot_id`，发错文件会被拒绝（`
-  DFU_STATUS_ERR_FIRMWARE`），旧镜像不受影响。
+- 主机在发起升级前读取本命令；v1.9 起推荐发送单一 `g6618_firmware.ota` 包，
+  包内同时包含 A/B payload，主机按 DFU 目标槽自动选择。
+- bootloader 在 DFU manifest 阶段会再次校验镜像头的 `slot_id`，发错槽 payload 会被拒绝
+  （`DFU_STATUS_ERR_FIRMWARE`），旧镜像不受影响。
 - 旧固件对 `0x0E` 返回 `BAD_CMD`；主机应据此认为设备不支持 OTA。
 
 ### 12.2 `MP_CTRL_ENTER_DFU = 0x0B`（`MP_CMD_CTRL_CMD` 内）
@@ -842,7 +847,21 @@ v1.5 起 `caps = PARAM_WRITE | CONTROL | STREAM = 0x00000007`。
 - manifest 校验通过后，bootloader 写 `pending = target` 并复位；应用启动 2s 内确认
   `active`。连续 3 次未确认自动回滚到旧槽。
 
-### 12.3 caps
+### 12.3 `MP_CMD_BOOT_CTRL = 0x11`（v1.9：指定启动/DFU 目标槽）
+
+请求载荷：`op u8 | args...`。
+
+| op | 名称 | args | 说明 |
+| :--- | :--- | :--- | :--- |
+| `0x01` | `SET_ACTIVE` | `slot u8` | 设置下次启动活动槽；需 FOC OFF |
+| `0x02` | `ENTER_DFU_TARGET` | `target_slot u8` | 指定 DFU 目标槽并热复位；需 FOC OFF，应答可能丢失 |
+| `0x03` | `REBOOT` | 空 | 热重启应用；应答可能丢失 |
+
+响应载荷：`status`。应用会为旧 bootloader 做兼容：进入指定目标 DFU 前把
+`active` 指向目标槽对侧，使旧 bootloader 的 `active ^ 1` 仍落到目标槽；
+新 bootloader 同时读取邮箱 GPR14 中的显式 target。
+
+### 12.4 caps
 
 v1.6 起 `caps = PARAM_WRITE | CONTROL | STREAM | DFU = 0x0000000F`。
 `CAP_DFU` 表示设备支持 `BOOT_INFO` 与 `ENTER_DFU`（不表示当前一定有可回滚的镜像）。

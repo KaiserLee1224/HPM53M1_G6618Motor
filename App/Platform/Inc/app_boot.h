@@ -48,6 +48,8 @@ typedef struct {
     uint8_t upgrade_target_slot; /**< bootloader 的 DFU 目标槽（= active ^ 1） */
     bool upgrade_target_valid;   /**< 目标槽存在有效镜像头 */
     uint32_t running_version;    /**< 运行槽 image_version */
+    uint32_t slot_version[2];    /**< A/B 槽镜像版本（无效槽=0） */
+    bool slot_valid[2];          /**< A/B 槽是否有有效镜像头 */
 } app_boot_status_t;
 
 /**
@@ -76,5 +78,8 @@ int app_boot_set_active(uint8_t slot);
  * @note 调用方必须先确认 FOC OFF / 桥已断开；本函数不再做联锁
  */
 void app_boot_request_dfu(void) __attribute__((noreturn));
+
+/** @brief 进入 DFU，并强制指定 bootloader 目标槽（0=A, 1=B） */
+void app_boot_request_dfu_target(uint8_t target_slot) __attribute__((noreturn));
 
 #endif /* APP_BOOT_H */

@@ -122,6 +122,8 @@ _Static_assert(sizeof(boot_control_record_t) == 16U, "boot_control_record_t must
 #define BOOT_MAILBOX_MAGIC       (0x47363631UL) /* "G661" */
 #define BOOT_MAILBOX_REQUEST_DFU (0x44465530UL) /* "DFU0" */
 #define BOOT_MAILBOX_GPR_INDEX   (12U)
+#define BOOT_MAILBOX_TARGET_GPR_INDEX (14U)
+#define BOOT_MAILBOX_TARGET_NONE  (0xFFU)
 
 /* ============================================================================
  * Flash 访问后端（bootloader 用 ROM XPI，应用用 intf_flash）
@@ -185,9 +187,11 @@ int boot_confirm_running_slot(const boot_flash_ops_t *ops, uint8_t slot_id);
 
 /** @brief 写启动邮箱请求 DFU（不复位；复位由调用方执行） */
 void boot_mailbox_request_dfu(void);
+void boot_mailbox_request_dfu_target(uint8_t target_slot);
 
 /** @brief 消费 DFU 请求（读取后清零；true = 本次复位来自 DFU 请求） */
 bool boot_mailbox_consume_dfu(void);
+bool boot_mailbox_consume_dfu_target(uint8_t *target_slot);
 
 /** @brief 软件复位（PPOR；不返回） */
 void boot_system_reset(void) __attribute__((noreturn));

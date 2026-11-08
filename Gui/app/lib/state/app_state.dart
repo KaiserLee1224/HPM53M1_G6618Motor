@@ -875,6 +875,28 @@ class AppState extends ChangeNotifier {
   /// Stops the motor. Returns false on failure (see [lastErrorCode]).
   Future<bool> ctrlStop() => _ctrl('stop', frb.ctrlStop);
 
+  /// v1.9: select the next boot active slot without flashing.
+  Future<bool> bootSetActive(int slot) =>
+      _ctrl('bootSetActive', () => frb.bootSetActive(slot: slot));
+
+  /// v1.9: enter DFU with an explicit target slot. Ack may be lost on reset.
+  Future<void> bootEnterDfuTarget(int slot) async {
+    try {
+      await frb.bootEnterDfuTarget(slot: slot);
+    } catch (_) {
+      // The device resets before the response; this is expected.
+    }
+    notifyListeners();
+  }
+
+  /// v1.9: reboot the application. Ack may be lost on reset.
+  Future<void> bootReboot() async {
+    try {
+      await frb.bootReboot();
+    } catch (_) {}
+    notifyListeners();
+  }
+
   /// v1.8 position extension: single-turn / multi-turn / force-position hybrid.
   Future<bool> motionEx(int op, List<double> values) =>
       _ctrl('motionEx', () => frb.motionEx(op: op, values: values));

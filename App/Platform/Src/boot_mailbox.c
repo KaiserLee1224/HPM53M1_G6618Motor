@@ -17,14 +17,21 @@
 #include "hpm_ppor_drv.h"
 #include "hpm_sysctl_drv.h"
 
-void boot_mailbox_request_dfu(void) {
+void boot_mailbox_request_dfu_target(uint8_t target_slot) {
     uint32_t values[2] = {BOOT_MAILBOX_MAGIC, BOOT_MAILBOX_REQUEST_DFU};
+    uint32_t target[1] = {(target_slot <= 1U) ? target_slot : BOOT_MAILBOX_TARGET_NONE};
 
     (void) sysctl_cpu0_set_gpr(HPM_SYSCTL, BOOT_MAILBOX_GPR_INDEX, 2U, values, false);
+    (void) sysctl_cpu0_set_gpr(HPM_SYSCTL, BOOT_MAILBOX_TARGET_GPR_INDEX, 1U, target, false);
 }
 
-bool boot_mailbox_consume_dfu(void) {
+void boot_mailbox_request_dfu(void) {
+    boot_mailbox_request_dfu_target(BOOT_MAILBOX_TARGET_NONE);
+}
+
+bool boot_mailbox_consume_dfu_target(uint8_t *target_slot) {
     uint32_t values[2] = {0U, 0U};
+    uint32_t target[1] = {BOOT_MAILBOX_TARGET_NONE};
     bool requested;
 
     if (sysctl_cpu0_get_gpr(HPM_SYSCTL, BOOT_MAILBOX_GPR_INDEX, 2U, values) != status_success) {
@@ -32,11 +39,21 @@ bool boot_mailbox_consume_dfu(void) {
     }
     requested = (values[0] == BOOT_MAILBOX_MAGIC) && (values[1] == BOOT_MAILBOX_REQUEST_DFU);
     if (requested) {
+        (void) sysctl_cpu0_get_gpr(HPM_SYSCTL, BOOT_MAILBOX_TARGET_GPR_INDEX, 1U, target);
+        if (target_slot != NULL) {
+            *target_slot = (target[0] <= 1U) ? (uint8_t) target[0] : BOOT_MAILBOX_TARGET_NONE;
+        }
         values[0] = 0U;
         values[1] = 0U;
+        target[0] = BOOT_MAILBOX_TARGET_NONE;
         (void) sysctl_cpu0_set_gpr(HPM_SYSCTL, BOOT_MAILBOX_GPR_INDEX, 2U, values, false);
+        (void) sysctl_cpu0_set_gpr(HPM_SYSCTL, BOOT_MAILBOX_TARGET_GPR_INDEX, 1U, target, false);
     }
     return requested;
+}
+
+bool boot_mailbox_consume_dfu(void) {
+    return boot_mailbox_consume_dfu_target(NULL);
 }
 
 void boot_system_reset(void) {

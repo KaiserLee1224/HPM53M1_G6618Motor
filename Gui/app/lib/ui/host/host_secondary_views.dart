@@ -891,7 +891,7 @@ class _FirmwareDiff extends StatelessWidget {
       child: fw == null
           ? Text(
               '选择或输入固件后，在此对比镜像与当前活动固件。',
-              style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+              style: t.label.copyWith(fontSize: 9, color: p.fgMute),
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -899,8 +899,8 @@ class _FirmwareDiff extends StatelessWidget {
                 Row(
                   children: <Widget>[
                     Text(
-                      '选中镜像',
-                      style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+                      fw.isPackage ? '单一升级产物 / PACKAGE' : '选中镜像 / IMAGE',
+                      style: t.label.copyWith(fontSize: 9, color: p.fgMute),
                     ),
                     const Spacer(),
                     HostChip(
@@ -909,69 +909,116 @@ class _FirmwareDiff extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: 4),
                 Text(
                   '${fw.path}  ·  ${fw.fileSize} B',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: t.dense.copyWith(fontSize: 10, color: p.fgDim),
                 ),
-                const SizedBox(height: 4),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: _kv(t, p, 'SLOT', _slot(fw.slot), p.valueMagenta),
-                    ),
-                    Expanded(
-                      child: _kv(t, p, 'VERSION', 'v${fw.version}', p.fgStrong),
-                    ),
-                    Expanded(
-                      child: _kv(
-                        t,
-                        p,
-                        'CRC32',
-                        '0x${fw.payloadCrc32.toRadixString(16).toUpperCase().padLeft(8, '0')}',
-                        p.valueCyan,
-                      ),
-                    ),
-                  ],
-                ),
-                if (cur != null) ...<Widget>[
-                  const SizedBox(height: 4),
-                  Divider(color: p.lineDim, height: 1),
-                  const SizedBox(height: 4),
+                const SizedBox(height: 5),
+                if (fw.isPackage)
                   Row(
                     children: <Widget>[
                       Expanded(
-                        child: _kv(t, p, '当前运行', _slot(cur.runningSlot), p.fg),
-                      ),
-                      Expanded(
-                        child: _kv(t, p, '当前活动', _slot(cur.activeSlot), p.fg),
+                        child: _kv(
+                          t,
+                          p,
+                          'PACKAGE',
+                          'v${fw.packageVersion}',
+                          p.fgStrong,
+                        ),
                       ),
                       Expanded(
                         child: _kv(
                           t,
                           p,
-                          '目标槽',
-                          _slot(cur.targetSlot),
+                          'A 槽',
+                          fw.slotAVersion == null ? '—' : 'v${fw.slotAVersion}',
+                          p.valueCyan,
+                        ),
+                      ),
+                      Expanded(
+                        child: _kv(
+                          t,
+                          p,
+                          'B 槽',
+                          fw.slotBVersion == null ? '—' : 'v${fw.slotBVersion}',
+                          p.valueMagenta,
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _kv(
+                          t,
+                          p,
+                          'SLOT',
+                          _slot(fw.slot),
+                          p.valueMagenta,
+                        ),
+                      ),
+                      Expanded(
+                        child: _kv(
+                          t,
+                          p,
+                          'VERSION',
+                          'v${fw.version}',
+                          p.fgStrong,
+                        ),
+                      ),
+                      Expanded(
+                        child: _kv(
+                          t,
+                          p,
+                          'CRC32',
+                          '0x${fw.payloadCrc32.toRadixString(16).toUpperCase().padLeft(8, '0')}',
+                          p.valueCyan,
+                        ),
+                      ),
+                    ],
+                  ),
+                if (cur != null) ...<Widget>[
+                  const SizedBox(height: 5),
+                  Divider(color: p.lineDim, height: 1),
+                  const SizedBox(height: 5),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _kv(t, p, '运行', _slot(cur.runningSlot), p.fg),
+                      ),
+                      Expanded(
+                        child: _kv(t, p, '活动', _slot(cur.activeSlot), p.fg),
+                      ),
+                      Expanded(
+                        child: _kv(
+                          t,
+                          p,
+                          '目标',
+                          _slot(targetSlot ?? cur.targetSlot),
                           p.valueOrange,
                         ),
                       ),
                       Expanded(
-                        child: _kv(t, p, '当前 FW', 'v${cur.version}', p.fgDim),
+                        child: _kv(
+                          t,
+                          p,
+                          'A/B',
+                          '${cur.slotAVersion == null ? '—' : 'v${cur.slotAVersion}'} / ${cur.slotBVersion == null ? '—' : 'v${cur.slotBVersion}'}',
+                          p.fgDim,
+                        ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 5),
                   Text(
                     _diffLine(fw, cur),
                     style: t.label.copyWith(
                       fontSize: 9,
-                      color:
-                          fw.version == cur.version &&
-                              fw.slot == (targetSlot ?? cur.targetSlot)
-                          ? p.stNormal
-                          : p.valueOrange,
+                      color: fw.valid ? p.stNormal : p.stFault,
                     ),
                   ),
                 ],
@@ -1004,14 +1051,16 @@ class _FirmwareDiff extends StatelessWidget {
   }
 
   String _diffLine(FirmwareInfoDto fw, BootInfoDto cur) {
+    final target = _slot(targetSlot ?? cur.targetSlot);
+    if (fw.isPackage) {
+      return 'A/B 双镜像自动选择 · DFU 目标 $target · 当前运行 ${_slot(cur.runningSlot)}';
+    }
     final delta = fw.version.toInt() - cur.version.toInt();
     final version = delta == 0
         ? '版本相同'
         : (delta > 0 ? '版本 +$delta' : '版本 $delta');
-    final slot = fw.slot == (targetSlot ?? cur.targetSlot)
-        ? '槽位匹配目标 ${_slot(targetSlot ?? cur.targetSlot)}'
-        : '槽位与目标 ${_slot(targetSlot ?? cur.targetSlot)} 不一致';
-    return '$version · $slot · 当前运行 ${_slot(cur.runningSlot)}';
+    final match = fw.slot == (targetSlot ?? cur.targetSlot);
+    return '$version · ${match ? '槽位匹配目标' : '槽位与目标不匹配'} $target';
   }
 }
 
@@ -1026,7 +1075,7 @@ class HostDfuPage extends StatefulWidget {
 
 class _HostDfuPageState extends State<HostDfuPage> {
   final TextEditingController _path = TextEditingController(
-    text: 'build/output/slot_backup.bin',
+    text: 'build/output/g6618_firmware.ota',
   );
   final List<String> _log = <String>[
     'DFU 工具链：内置 nusb DFU 1.1 · 目标 VID:PID = 34B7:6619',
@@ -1037,6 +1086,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
   String? _serial;
   FirmwareInfoDto? _firmwareInfo;
   bool _pathAutoSelected = false;
+  int _updateStrategy = 0;
   StreamSubscription<DfuProgressDto>? _dfuSub;
   double _dfuProgress = 0;
   String _dfuProgressText = '';
@@ -1072,7 +1122,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
   Future<void> _pickFirmware() async {
     const group = XTypeGroup(
       label: 'G6618 firmware',
-      extensions: <String>['bin'],
+      extensions: <String>['ota', 'bin'],
     );
     final file = await openFile(acceptedTypeGroups: <XTypeGroup>[group]);
     if (file == null) return;
@@ -1103,9 +1153,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
           : widget.state.bootInfo?.targetSlot;
       if (target != null &&
           (!_pathAutoSelected || widget.state.dfuDevices.isNotEmpty)) {
-        _path.text = target == 1
-            ? 'build/output/ota/slot_backup.bin'
-            : 'build/output/ota/slot_active.bin';
+        _path.text = 'build/output/g6618_firmware.ota';
         _pathAutoSelected = true;
       }
       _status = widget.state.dfuDevices.isEmpty
@@ -1120,20 +1168,68 @@ class _HostDfuPageState extends State<HostDfuPage> {
     );
   }
 
-  Future<void> _enterDfu() async {
+  Future<void> _switchSlot(int slot) async {
     if (!widget.state.connected) {
       showGuiToast(context, '请先连接应用固件', tone: ToastTone.warn);
       return;
     }
-    final ok = await widget.state.enterDfu();
-    _append(
-      ok
-          ? '[OK] ENTER_DFU command accepted'
-          : '[WARN] ENTER_DFU response lost: ${widget.state.lastError}',
+    if (widget.state.motorRunning) {
+      showGuiToast(context, '请先停止电机', tone: ToastTone.warn);
+      return;
+    }
+    final info = widget.state.bootInfo;
+    final valid = slot == 0
+        ? (info?.slotAValid ?? false)
+        : (info?.slotBValid ?? false);
+    if (!valid) {
+      showGuiToast(context, '目标槽没有有效镜像，不能切换', tone: ToastTone.error);
+      return;
+    }
+    final ok = await widget.state.bootSetActive(slot);
+    if (!mounted) return;
+    if (!ok) {
+      showGuiToast(
+        context,
+        '设置活动槽失败：${widget.state.lastError}',
+        tone: ToastTone.error,
+      );
+      return;
+    }
+    _append('[OK] active slot set to ${slot == 0 ? 'A' : 'B'}; rebooting');
+    showGuiToast(
+      context,
+      '已设为 ${slot == 0 ? 'A' : 'B'} 槽，正在重启',
+      tone: ToastTone.success,
     );
+    Future<void>.delayed(
+      const Duration(milliseconds: 300),
+      widget.state.bootReboot,
+    );
+  }
+
+  Future<void> _enterDfu() async {
+    if (!widget.state.connected) {
+      showGuiToast(context, '请先连接应用固件，才能指定 DFU 目标槽', tone: ToastTone.warn);
+      return;
+    }
+    final info = widget.state.bootInfo;
+    if (info == null) {
+      showGuiToast(context, '启动信息未就绪，请刷新后再试', tone: ToastTone.warn);
+      return;
+    }
+    final target = _updateStrategy == 0 ? info.targetSlot : info.activeSlot;
+    _append(
+      _updateStrategy == 0
+          ? '[..] rolling update: target ${target == 0 ? 'A' : 'B'}'
+          : '[..] keep backup: overwrite active ${target == 0 ? 'A' : 'B'}',
+    );
+    setState(
+      () => _status = 'DFU REQUESTED · TARGET ${target == 0 ? 'A' : 'B'}',
+    );
+    await widget.state.bootEnterDfuTarget(target);
+    Future<void>.delayed(const Duration(milliseconds: 1500), _refreshDfu);
     if (mounted) {
-      setState(() => _status = ok ? 'DFU REQUESTED' : 'DFU RESET / UNKNOWN');
-      Future<void>.delayed(const Duration(milliseconds: 1200), _refreshDfu);
+      setState(() => _status = 'DFU RESET · WAIT ENUMERATION');
     }
   }
 
@@ -1162,7 +1258,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
       return;
     }
     final target = _dfuTargetSlot;
-    if (target != null && info.slot != target) {
+    if (!info.isPackage && target != null && info.slot != target) {
       final want = target == 0 ? 'slot_active.bin' : 'slot_backup.bin';
       showGuiToast(
         context,
@@ -1332,6 +1428,77 @@ class _HostDfuPageState extends State<HostDfuPage> {
                             ),
                           ],
                         ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: <Widget>[
+                            Text(
+                              '更新策略',
+                              style: t.label.copyWith(
+                                fontSize: 8,
+                                color: p.fgMute,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: DropdownButtonHideUnderline(
+                                child: DropdownButton<int>(
+                                  isExpanded: true,
+                                  value: _updateStrategy,
+                                  dropdownColor: p.bgPanel,
+                                  style: t.dense.copyWith(
+                                    fontSize: 9,
+                                    color: p.fgStrong,
+                                  ),
+                                  items: const <DropdownMenuItem<int>>[
+                                    DropdownMenuItem(
+                                      value: 0,
+                                      child: Text('滚动更新 · 新版本激活，旧活动版本转为备份'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: 1,
+                                      child: Text('保留备份 · 覆盖当前活动槽（风险较高）'),
+                                    ),
+                                  ],
+                                  onChanged: _busy
+                                      ? null
+                                      : (v) => setState(
+                                          () => _updateStrategy = v ?? 0,
+                                        ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: <Widget>[
+                            Text(
+                              '活动版本切换',
+                              style: t.label.copyWith(
+                                fontSize: 8,
+                                color: p.fgMute,
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              'A ${widget.state.bootInfo?.slotAVersion == null ? '—' : 'v${widget.state.bootInfo!.slotAVersion}'}  ·  B ${widget.state.bootInfo?.slotBVersion == null ? '—' : 'v${widget.state.bootInfo!.slotBVersion}'}',
+                              style: t.dense.copyWith(
+                                fontSize: 8,
+                                color: p.fgDim,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            GuiButton(
+                              label: '设为 A',
+                              onPressed: _busy ? null : () => _switchSlot(0),
+                            ),
+                            const SizedBox(width: 4),
+                            GuiButton(
+                              label: '设为 B',
+                              onPressed: _busy ? null : () => _switchSlot(1),
+                            ),
+                          ],
+                        ),
                         const SizedBox(height: 5),
                         DropdownButtonHideUnderline(
                           child: DropdownButton<String>(
@@ -1391,7 +1558,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
                             color: p.fgStrong,
                           ),
                           decoration: const InputDecoration(
-                            hintText: 'build/output/ota/slot_backup.bin',
+                            hintText: 'build/output/g6618_firmware.ota',
                           ),
                           onChanged: (_) => _inspectFirmware(),
                         ),

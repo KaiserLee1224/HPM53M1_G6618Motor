@@ -27,13 +27,13 @@ G6618Motor 上位机软件（产品名 **Gui**）：面向电机控制板的参�
   - 可刷新并选择任意主机串口，默认优先选择 G6618 的 USB CDC；
   - 支持 9600..921600 baud、可选择文本；快捷键按钮保留 `Ctrl+C/D/L`、清屏、复制。
 - **固件页**改为上位机内置 `nusb` DFU 1.1 实现，不依赖系统 `dfu-util`：
-  - 自动枚举 `34B7:6619` DFU 设备；
-  - 「进入 DFU」通过 `CTRL_ENTER_DFU (0x0B)` 让应用热复位；
-  - 使用 Windows 文件选择器选 `.bin`，本地校验 64B 镜像头/CRC32；
-  - 自动读取 `BOOT_INFO`，并在 DFU 模式下读取接口字符串获得真实 DFU 目标槽；
-  - 显示当前 active/target/版本，并与选中镜像做差异对比；
+  - 唯一用户升级产物为 `build/output/g6618_firmware.ota`，包内同时含 A/B linked payload，主机按真实 DFU 目标槽自动选择；
+  - 自动枚举 `34B7:6619` DFU 设备，并读取接口字符串中的真实目标槽 `G6618 DFU (A/B)`；
+  - 「进入 DFU」可指定滚动更新目标或保留备份的原地更新目标；
+  - 使用 Windows 文件选择器选 `.ota`/`.bin`，本地校验包目录、64B 镜像头、CRC32；
+  - 自动读取 `BOOT_INFO`，显示 A/B 槽版本、当前 active/target/版本，并与选中包做差异对比；
   - 刷写过程显示逐块百分比、block 和字节进度条；
-  - 「写入固件」直接发送带镜像头的目标槽镜像。
+  - 支持设置下次启动活动槽 A/B 并重启，用于在两个已安装版本之间切换。
 - 状态采样优先订阅固件已有的 1 kHz `STREAM_SUB` 遥测流，获得 NTC1、Id/Iq、
   speed、torque、pos_rad；旧固件没有流时自动回退 `STATUS_GET`。
   因此驱动温度（NTC1）和真实波形不再依赖新固件 `STATUS_EXT`。

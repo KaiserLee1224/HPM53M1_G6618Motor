@@ -144,6 +144,17 @@ int app_boot_get_status(app_boot_status_t *out) {
     out->upgrade_target_valid = boot_image_header_valid(
         (const boot_image_header_t *) boot_slot_address(out->upgrade_target_slot),
         out->upgrade_target_slot);
+    for (uint8_t s = 0U; s < BOOT_SLOT_COUNT; s++) {
+        boot_image_header_t hdr;
+        out->slot_version[s] = 0U;
+        out->slot_valid[s] = false;
+        if ((ops->read != NULL)
+            && (ops->read(boot_slot_address(s), &hdr, sizeof(hdr)) == 0)
+            && boot_image_header_valid(&hdr, s)) {
+            out->slot_version[s] = hdr.image_version;
+            out->slot_valid[s] = true;
+        }
+    }
     return 0;
 }
 
@@ -185,18 +196,31 @@ int app_boot_set_active(uint8_t slot) {
 /* ============================================================================
  * 进入 DFU
  * ============================================================================ */
-void app_boot_request_dfu(void) {
-    /* 先把当前运行槽确认为 active：否则在“pending 槽已启动但尚未确认”的窗口内
-     * 进 DFU，bootloader 的 target = active^1 会等于正在运行的槽。
-     * 确认失败也继续（active 仍是可回退镜像，最坏是重写运行槽）。 */
-    (void) app_boot_confirm();
-
-    /* 必须先写邮箱再复位；复位类型用 hot reset（保留 SYSCTL GPR），
-     * 否则冷复位会清掉邮箱，bootloader 将看不到 DFU 请求。 */
-    boot_mailbox_request_dfu();
+void app_boot_request_dfu_target(uint8_t target_slot) {
+    if (target_slot <= 1U) {
+        /* 兼容旧 bootloader：它按 active^1 选 DFU 目标，不读新邮箱 target。
+         * 先把 active 指到 target 的另一槽，使 active^1 == target。
+         * 新 bootloader 会优先读取邮箱 target，行为不受影响。
+         * 这样"滚动更新"和"保留备份的原地更新"都可在旧 bootloader 上工作。 */
+        app_boot_status_t st;
+        if ((app_boot_get_status(&st) != 0)
+            || !st.slot_valid[(uint8_t) (target_slot ^ 1U)]) {
+            boot_system_reset(); /* 不应发生：调用方应检查目标对侧槽有效 */
+        }
+        if (app_boot_set_active((uint8_t) (target_slot ^ 1U)) != 0) {
+            boot_system_reset();
+        }
+    } else {
+        /* 自动目标：确认当前运行槽，避免 pending 窗口误判。 */
+        (void) app_boot_confirm();
+    }
+    boot_mailbox_request_dfu_target(target_slot);
     boot_system_reset();
-
     for (;;) {
         /* 不应返回 */
     }
+}
+
+void app_boot_request_dfu(void) {
+    app_boot_request_dfu_target(BOOT_MAILBOX_TARGET_NONE);
 }

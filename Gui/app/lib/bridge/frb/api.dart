@@ -149,6 +149,18 @@ Future<void> ctrlSetAngle({required double deg}) =>
 Future<void> motionEx({required int op, required List<double> values}) =>
     RustLib.instance.api.crateApiMotionEx(op: op, values: values);
 
+/// v1.9: set the next boot active slot (0=A, 1=B). Requires FOC OFF.
+Future<void> bootSetActive({required int slot}) =>
+    RustLib.instance.api.crateApiBootSetActive(slot: slot);
+
+/// v1.9: ask the application to hot-reset into DFU with an explicit target
+/// slot. The response may be lost because the device resets immediately.
+Future<void> bootEnterDfuTarget({required int slot}) =>
+    RustLib.instance.api.crateApiBootEnterDfuTarget(slot: slot);
+
+/// v1.9: hot-reboot the application. The response may be lost.
+Future<void> bootReboot() => RustLib.instance.api.crateApiBootReboot();
+
 /// v1.6: request the application to hot-reset into the DFU bootloader.
 /// The device may reset before answering, so callers should treat a timeout
 /// after the command as "reset likely happened", not as a hard failure.
@@ -169,6 +181,10 @@ class BootInfoDto {
   final int targetSlot;
   final bool targetValid;
   final int version;
+  final int? slotAVersion;
+  final bool slotAValid;
+  final int? slotBVersion;
+  final bool slotBValid;
 
   const BootInfoDto({
     required this.runningSlot,
@@ -179,6 +195,10 @@ class BootInfoDto {
     required this.targetSlot,
     required this.targetValid,
     required this.version,
+    this.slotAVersion,
+    required this.slotAValid,
+    this.slotBVersion,
+    required this.slotBValid,
   });
 
   @override
@@ -190,7 +210,11 @@ class BootInfoDto {
       confirmed.hashCode ^
       targetSlot.hashCode ^
       targetValid.hashCode ^
-      version.hashCode;
+      version.hashCode ^
+      slotAVersion.hashCode ^
+      slotAValid.hashCode ^
+      slotBVersion.hashCode ^
+      slotBValid.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -204,7 +228,11 @@ class BootInfoDto {
           confirmed == other.confirmed &&
           targetSlot == other.targetSlot &&
           targetValid == other.targetValid &&
-          version == other.version;
+          version == other.version &&
+          slotAVersion == other.slotAVersion &&
+          slotAValid == other.slotAValid &&
+          slotBVersion == other.slotBVersion &&
+          slotBValid == other.slotBValid;
 }
 
 class DfuProgressDto {
@@ -257,6 +285,12 @@ class FirmwareInfoDto {
   final int entry;
   final bool valid;
   final String error;
+  final bool isPackage;
+  final int packageVersion;
+  final int? slotAVersion;
+  final int? slotACrc32;
+  final int? slotBVersion;
+  final int? slotBCrc32;
 
   const FirmwareInfoDto({
     required this.path,
@@ -269,6 +303,12 @@ class FirmwareInfoDto {
     required this.entry,
     required this.valid,
     required this.error,
+    required this.isPackage,
+    required this.packageVersion,
+    this.slotAVersion,
+    this.slotACrc32,
+    this.slotBVersion,
+    this.slotBCrc32,
   });
 
   @override
@@ -282,7 +322,13 @@ class FirmwareInfoDto {
       loadAddr.hashCode ^
       entry.hashCode ^
       valid.hashCode ^
-      error.hashCode;
+      error.hashCode ^
+      isPackage.hashCode ^
+      packageVersion.hashCode ^
+      slotAVersion.hashCode ^
+      slotACrc32.hashCode ^
+      slotBVersion.hashCode ^
+      slotBCrc32.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -298,7 +344,13 @@ class FirmwareInfoDto {
           loadAddr == other.loadAddr &&
           entry == other.entry &&
           valid == other.valid &&
-          error == other.error;
+          error == other.error &&
+          isPackage == other.isPackage &&
+          packageVersion == other.packageVersion &&
+          slotAVersion == other.slotAVersion &&
+          slotACrc32 == other.slotACrc32 &&
+          slotBVersion == other.slotBVersion &&
+          slotBCrc32 == other.slotBCrc32;
 }
 
 class FrbError implements FrbException {

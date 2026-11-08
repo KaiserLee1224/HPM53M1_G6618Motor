@@ -253,8 +253,12 @@ slot-backup:
 slot-a: slot-active
 slot-b: slot-backup
 
+# 单一用户升级产物：包含 A/B 两个槽 payload，主机按 DFU 目标槽自动选择
+firmware-package: slot-active slot-backup
+	$(PYTHON) $(ROOT_DIR)/scripts/gen_firmware_package.py 		--active $(OUTPUT_DIR)/slot_active.bin 		--backup $(OUTPUT_DIR)/slot_backup.bin 		--output $(OUTPUT_DIR)/g6618_firmware.ota
+
 # 发布包：bootloader + 两个槽镜像 + manifest（清空后按顺序重建 manifest）
-ota-package: bootloader slot-active slot-backup flash-info
+ota-package: bootloader slot-active slot-backup flash-info firmware-package
 	@rm -f $(OTA_OUTPUT_DIR)/manifest.json
 	@rm -f $(OUTPUT_DIR)/slot_a.bin $(OUTPUT_DIR)/slot_b.bin \
 		$(OUTPUT_DIR)/slot_a.elf $(OUTPUT_DIR)/slot_b.elf \

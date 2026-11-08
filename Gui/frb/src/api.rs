@@ -31,6 +31,12 @@ pub struct FirmwareInfoDto {
     pub entry: u32,
     pub valid: bool,
     pub error: String,
+    pub is_package: bool,
+    pub package_version: u32,
+    pub slot_a_version: Option<u32>,
+    pub slot_a_crc32: Option<u32>,
+    pub slot_b_version: Option<u32>,
+    pub slot_b_crc32: Option<u32>,
 }
 
 fn crc32_ieee(data: &[u8]) -> u32 {
@@ -48,7 +54,47 @@ fn crc32_ieee(data: &[u8]) -> u32 {
 pub fn inspect_firmware(path: String) -> Result<FirmwareInfoDto, FrbError> {
     let data = std::fs::read(&path).map_err(|e| FrbError { code: 0x401, message: format!("read {path}: {e}") })?;
     if data.len() < 64 {
-        return Ok(FirmwareInfoDto { path, file_size: data.len() as u32, slot: 0, version: 0, payload_size: 0, payload_crc32: 0, load_addr: 0, entry: 0, valid: false, error: "file smaller than 64-byte header".into() });
+        return Ok(FirmwareInfoDto { path, file_size: data.len() as u32, slot: 0, version: 0, payload_size: 0, payload_crc32: 0, load_addr: 0, entry: 0, valid: false, error: "file smaller than 64-byte header".into(), is_package: false, package_version: 0, slot_a_version: None, slot_a_crc32: None, slot_b_version: None, slot_b_crc32: None });
+    }
+    if data.starts_with(b"GOTA") {
+        return match crate::dfu::parse_firmware_package(&data) {
+            Ok(pkg) => Ok(FirmwareInfoDto {
+                path,
+                file_size: data.len() as u32,
+                slot: 0xFF,
+                version: pkg.version,
+                payload_size: 0,
+                payload_crc32: 0,
+                load_addr: 0,
+                entry: 0,
+                valid: true,
+                error: String::new(),
+                is_package: true,
+                package_version: pkg.version,
+                slot_a_version: pkg.slots[0].as_ref().map(|s| s.version),
+                slot_a_crc32: pkg.slots[0].as_ref().map(|s| s.image_crc32),
+                slot_b_version: pkg.slots[1].as_ref().map(|s| s.version),
+                slot_b_crc32: pkg.slots[1].as_ref().map(|s| s.image_crc32),
+            }),
+            Err(e) => Ok(FirmwareInfoDto {
+                path,
+                file_size: data.len() as u32,
+                slot: 0xFF,
+                version: 0,
+                payload_size: 0,
+                payload_crc32: 0,
+                load_addr: 0,
+                entry: 0,
+                valid: false,
+                error: e,
+                is_package: true,
+                package_version: 0,
+                slot_a_version: None,
+                slot_a_crc32: None,
+                slot_b_version: None,
+                slot_b_crc32: None,
+            }),
+        };
     }
     let u16_at = |o: usize| u16::from_le_bytes(data[o..o + 2].try_into().unwrap());
     let u32_at = |o: usize| u32::from_le_bytes(data[o..o + 4].try_into().unwrap());
@@ -83,6 +129,12 @@ pub fn inspect_firmware(path: String) -> Result<FirmwareInfoDto, FrbError> {
         entry: load_addr.saturating_add(entry_offset),
         valid: error.is_empty(),
         error,
+        is_package: false,
+        package_version: 0,
+        slot_a_version: None,
+        slot_a_crc32: None,
+        slot_b_version: None,
+        slot_b_crc32: None,
     })
 }
 
@@ -154,6 +206,10 @@ pub struct BootInfoDto {
     pub target_slot: u8,
     pub target_valid: bool,
     pub version: u32,
+    pub slot_a_version: Option<u32>,
+    pub slot_a_valid: bool,
+    pub slot_b_version: Option<u32>,
+    pub slot_b_valid: bool,
 }
 
 /// v1.6 boot metadata: active slot, pending slot, boot attempts and version.
@@ -171,6 +227,10 @@ pub async fn boot_info() -> Result<BootInfoDto, FrbError> {
         target_slot: b[5],
         target_valid: b[6] != 0,
         version: u32::from_le_bytes(b[7..11].try_into().unwrap()),
+        slot_a_version: (b.len() >= 21).then(|| u32::from_le_bytes(b[11..15].try_into().unwrap())),
+        slot_a_valid: b.len() >= 21 && b[15] != 0,
+        slot_b_version: (b.len() >= 21).then(|| u32::from_le_bytes(b[16..20].try_into().unwrap())),
+        slot_b_valid: b.len() >= 21 && b[20] != 0,
     })
 }
 
@@ -883,6 +943,25 @@ pub async fn motion_ex(op: u8, values: Vec<f32>) -> Result<(), FrbError> {
         payload.extend_from_slice(&v.to_le_bytes());
     }
     on_tokio(request(cmd::MOTION_EX, payload, RequestKind::Write)).await??;
+    Ok(())
+}
+
+/// v1.9: set the next boot active slot (0=A, 1=B). Requires FOC OFF.
+pub async fn boot_set_active(slot: u8) -> Result<(), FrbError> {
+    on_tokio(request(cmd::BOOT_CTRL, vec![0x01, slot], RequestKind::Write)).await??;
+    Ok(())
+}
+
+/// v1.9: ask the application to hot-reset into DFU with an explicit target
+/// slot. The response may be lost because the device resets immediately.
+pub async fn boot_enter_dfu_target(slot: u8) -> Result<(), FrbError> {
+    on_tokio(request(cmd::BOOT_CTRL, vec![0x02, slot], RequestKind::Write)).await??;
+    Ok(())
+}
+
+/// v1.9: hot-reboot the application. The response may be lost.
+pub async fn boot_reboot() -> Result<(), FrbError> {
+    on_tokio(request(cmd::BOOT_CTRL, vec![0x03], RequestKind::Write)).await??;
     Ok(())
 }
 

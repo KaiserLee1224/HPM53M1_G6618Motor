@@ -26,12 +26,13 @@ int main(void) {
     uint8_t target_slot;
     uint8_t slot = 0U;
     bool dfu_requested;
+    uint8_t forced_target = BOOT_MAILBOX_TARGET_NONE;
 
     board_init();
     intf_clock_init();
     boot_init();
 
-    dfu_requested = boot_mailbox_consume_dfu();
+    dfu_requested = boot_mailbox_consume_dfu_target(&forced_target);
 
     if (!dfu_requested && (boot_decide(&slot, false) == BOOT_DECISION_APP)) {
         boot_jump(slot);
@@ -45,7 +46,9 @@ int main(void) {
     /* 目标槽：active 可用 → 写另一槽（保留可回退镜像）；
      * active 本身无效（例如只烧了 bootloader）→ 直接写 active，首次安装落到 A。
      * 这样空片首次 DFU 应发送 slot_active.bin，而不是 slot_backup.bin。 */
-    target_slot = active_valid ? (uint8_t) (control.active ^ 1U) : control.active;
+    target_slot = (forced_target <= 1U)
+                      ? forced_target
+                      : (active_valid ? (uint8_t) (control.active ^ 1U) : control.active);
 
     dfu_run(target_slot, active_valid);
 

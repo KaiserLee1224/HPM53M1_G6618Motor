@@ -762,6 +762,35 @@ static uint16_t proto_ctrl(const uint8_t *payload, uint16_t len, uint8_t *out) {
 }
 
 /* ============================================================================
+ * v1.9 启动控制
+ * ============================================================================ */
+static uint16_t proto_boot_ctrl(const uint8_t *payload, uint16_t len, uint8_t *out) {
+    if (len < 1U) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+    const uint8_t op = payload[0];
+    const bool can_switch = !app_foc_stop_pending()
+                            && (app_foc_get_state() == APP_FOC_STATE_OFF);
+    switch (op) {
+    case MP_BOOT_CTRL_SET_ACTIVE:
+        if (len < 2U) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        if (!can_switch || payload[1] > 1U) return proto_status_only(out, MP_STATUS_LOCKED);
+        return proto_status_only(out, (app_boot_set_active(payload[1]) == 0)
+                                         ? MP_STATUS_OK
+                                         : MP_STATUS_LOCKED);
+    case MP_BOOT_CTRL_ENTER_DFU_TARGET:
+        if (len < 2U) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        if (!can_switch || payload[1] > 1U) return proto_status_only(out, MP_STATUS_LOCKED);
+        app_boot_request_dfu_target(payload[1]); /* noreturn */
+        return proto_status_only(out, MP_STATUS_LOCKED);
+    case MP_BOOT_CTRL_REBOOT:
+        if (!can_switch) return proto_status_only(out, MP_STATUS_LOCKED);
+        boot_system_reset(); /* noreturn */
+        return proto_status_only(out, MP_STATUS_LOCKED);
+    default:
+        return proto_status_only(out, MP_STATUS_BAD_CMD);
+    }
+}
+
+/* ============================================================================
  * v1.8 位置控制扩展
  * ============================================================================ */
 static float proto_motion_f32(const uint8_t *p) {
@@ -933,6 +962,12 @@ static uint16_t proto_dispatch(uint8_t cmd, const uint8_t *payload, uint16_t len
         out[pos++] = st.upgrade_target_valid ? 1U : 0U;
         put_u32(&out[pos], st.running_version);
         pos = (uint16_t) (pos + 4U);
+        put_u32(&out[pos], st.slot_version[0]);
+        pos = (uint16_t) (pos + 4U);
+        out[pos++] = st.slot_valid[0] ? 1U : 0U;
+        put_u32(&out[pos], st.slot_version[1]);
+        pos = (uint16_t) (pos + 4U);
+        out[pos++] = st.slot_valid[1] ? 1U : 0U;
         return pos;
     }
 
@@ -950,6 +985,9 @@ static uint16_t proto_dispatch(uint8_t cmd, const uint8_t *payload, uint16_t len
 
     case MP_CMD_MOTION_EX:
         return proto_motion_ex(payload, len, out);
+
+    case MP_CMD_BOOT_CTRL:
+        return proto_boot_ctrl(payload, len, out);
 
     default:
         return proto_status_only(out, MP_STATUS_BAD_CMD);

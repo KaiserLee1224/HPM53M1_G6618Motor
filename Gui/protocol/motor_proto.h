@@ -44,7 +44,8 @@ typedef enum {
     MP_CMD_PARAM_RESET      = 0x0D, /* v1.3：按名单/全部恢复出厂默认值（独立命令字） */
     MP_CMD_BOOT_INFO        = 0x0E, /* v1.6：active/backup 槽与启动控制状态 */
     MP_CMD_STATUS_EXT       = 0x0F, /* v1.7：STATUS_GET + NTC1 / dq / motion 扩展字段 */
-    MP_CMD_MOTION_EX        = 0x10  /* v1.8：单圈/多圈/力位混控位置命令 */
+    MP_CMD_MOTION_EX        = 0x10, /* v1.8：单圈/多圈/力位混控位置命令 */
+    MP_CMD_BOOT_CTRL        = 0x11  /* v1.9：活动槽切换 / 指定目标槽进 DFU */
 } mp_cmd_t;
 
 /* v1.4：设备→主机遥测数据帧（非响应，SEQ 为帧计数，主机按 CMD 识别） */
@@ -147,6 +148,16 @@ typedef struct {
 /* motor_state 取值 */
 #define MP_MOTOR_STOP (0x00u)
 #define MP_MOTOR_RUN  (0x01u)
+
+/* ---- v1.9 启动控制（BOOT_CTRL）----
+ * payload = op u8 | args...
+ * 0x01 SET_ACTIVE：slot u8，设置下次启动活动槽（立即返回）
+ * 0x02 ENTER_DFU_TARGET：target_slot u8，写邮箱并复位进 DFU（应答可能丢失）
+ * 0x03 REBOOT：重启应用（应答可能丢失）
+ */
+#define MP_BOOT_CTRL_SET_ACTIVE       (0x01u)
+#define MP_BOOT_CTRL_ENTER_DFU_TARGET (0x02u)
+#define MP_BOOT_CTRL_REBOOT           (0x03u)
 
 /* ---- v1.8 位置控制扩展（MOTION_EX）----
  * payload = op u8 | f32 args...（小端）

@@ -93,6 +93,81 @@ fn slot_name(slot: u8) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct PackageSlot {
+    pub slot: u8,
+    pub version: u32,
+    pub image_size: u32,
+    pub image_crc32: u32,
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PackageInfo {
+    pub version: u32,
+    pub slots: [Option<PackageSlot>; 2],
+}
+
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+pub(crate) fn parse_firmware_package(data: &[u8]) -> Result<PackageInfo, String> {
+    const HEADER: usize = 96;
+    const ENTRY: usize = 32;
+    if data.len() < HEADER || &data[0..4] != b"GOTA" {
+        return Err("not a GOTA firmware package".to_string());
+    }
+    let u16_at = |o: usize| u16::from_le_bytes(data[o..o + 2].try_into().unwrap());
+    let u32_at = |o: usize| u32::from_le_bytes(data[o..o + 4].try_into().unwrap());
+    if u16_at(4) != 1 || u16_at(6) != 2 || u32_at(12) != HEADER as u32
+        || u32_at(16) as usize != data.len()
+    {
+        return Err("bad GOTA package header".to_string());
+    }
+    let version = u32_at(8);
+    let mut slots: [Option<PackageSlot>; 2] = [None, None];
+    for i in 0..2 {
+        let base = 0x20 + i * ENTRY;
+        let slot = data[base];
+        let flags = data[base + 1];
+        let slot_version = u32_at(base + 4);
+        let image_size = u32_at(base + 8);
+        let image_crc32 = u32_at(base + 12);
+        let offset = u32_at(base + 16);
+        if slot > 1 || (flags & 1) == 0 {
+            continue;
+        }
+        let start = offset as usize;
+        let end = start.saturating_add(image_size as usize);
+        if end > data.len() || image_size < 64 {
+            return Err(format!("bad GOTA slot {slot} range"));
+        }
+        let payload = data[start..end].to_vec();
+        if crc32_ieee(&payload) != image_crc32 {
+            return Err(format!("bad GOTA slot {slot} CRC"));
+        }
+        if image_slot(&payload)? != slot {
+            return Err(format!("GOTA slot {slot} payload header mismatch"));
+        }
+        slots[slot as usize] = Some(PackageSlot {
+            slot,
+            version: slot_version,
+            image_size,
+            image_crc32,
+            data: payload,
+        });
+    }
+    Ok(PackageInfo { version, slots })
+}
+
 fn image_slot(image: &[u8]) -> Result<u8, String> {
     if image.len() < 64 {
         return Err(format!("image too small: {} < 64", image.len()));
@@ -233,8 +308,8 @@ pub fn flash_image_with_progress<F>(
 where
     F: FnMut(u64, u64, u32, u32),
 {
-    let image = fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
-    if image.is_empty() {
+    let raw = fs::read(path).map_err(|e| format!("read {path}: {e}"))?;
+    if raw.is_empty() {
         return Err("firmware image is empty".to_string());
     }
     let info = nusb::list_devices()
@@ -252,9 +327,20 @@ where
             "cannot determine DFU target slot from '{label}'; enter DFU again and refresh"
         )
     })?;
+    let image = if raw.starts_with(b"GOTA") {
+        let package = parse_firmware_package(&raw)?;
+        package
+            .slots
+            .get(target as usize)
+            .and_then(|x| x.as_ref())
+            .map(|s| s.data.clone())
+            .ok_or_else(|| format!("package has no slot {} payload", slot_name(target)))?
+    } else {
+        raw
+    };
     let image_slot = image_slot(&image)?;
     if image_slot != target {
-        let want = if target == 0 { "slot_active.bin" } else { "slot_backup.bin" };
+        let want = if target == 0 { "slot A payload" } else { "slot B payload" };
         return Err(format!(
             "image slot {} does not match DFU target {}; select {want}",
             slot_name(image_slot),
