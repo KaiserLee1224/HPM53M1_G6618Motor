@@ -779,7 +779,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
                   GuiButton(
                     label: '应用选中',
                     variant: GuiButtonVariant.primary,
-                    onPressed: _busy || _selectedRecord == null
+                    onPressed: _busy || !(_selectedRecord?.valid ?? false)
                         ? null
                         : _applySelected,
                   ),
