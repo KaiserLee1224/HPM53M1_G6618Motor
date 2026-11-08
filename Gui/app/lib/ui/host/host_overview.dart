@@ -625,7 +625,41 @@ class _HostQuickControlState extends State<HostQuickControl> {
     });
   }
 
+  /// Parses the text field and makes it authoritative before staging or
+  /// sending. Previously only Enter committed the text, so clicking 设定 /
+  /// 测试运行 could send the stale slider value instead of what the user typed.
+  bool _syncTargetFromText({bool showError = true}) {
+    final text = _targetCtrl.text.trim();
+    final parsed = double.tryParse(text);
+    if (parsed == null || !parsed.isFinite) {
+      if (showError) {
+        showGuiToast(context, '请输入有效数值', tone: ToastTone.error);
+      }
+      return false;
+    }
+    if (parsed < _min || parsed > _max) {
+      if (showError) {
+        showGuiToast(
+          context,
+          '目标越界：$_min ~ $_max $_unit',
+          tone: ToastTone.error,
+        );
+      }
+      return false;
+    }
+    _setTarget(parsed);
+    return true;
+  }
+
+  void _onTargetTextChanged(String text) {
+    final parsed = double.tryParse(text.trim());
+    if (parsed == null || !parsed.isFinite) return;
+    final clamped = parsed.clamp(_min, _max).toDouble();
+    setState(() => _target = _scale(clamped));
+  }
+
   void _stageTarget() {
+    if (!_syncTargetFromText()) return;
     widget.onLog(
       'SET',
       '已在上位机准备 ${_title} ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit',
@@ -638,6 +672,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
       showGuiToast(context, '请先连接设备', tone: ToastTone.warn);
       return false;
     }
+    if (!_syncTargetFromText()) return false;
     if (!await _ensureEnabled()) return false;
     final protoMode = _mode <= 3 ? _mode : 3;
     final okMode = await widget.state.setCtrlMode(protoMode);
@@ -848,12 +883,19 @@ class _HostQuickControlState extends State<HostQuickControl> {
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: <Widget>[
                             SizedBox(
-                              width: 100,
+                              width: 150,
                               child: TextField(
                                 controller: _targetCtrl,
-                                keyboardType: TextInputType.number,
-                                onSubmitted: (v) =>
-                                    _setTarget(double.tryParse(v) ?? 0),
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      signed: true,
+                                      decimal: true,
+                                    ),
+                                onChanged: _onTargetTextChanged,
+                                onSubmitted: (v) {
+                                  final parsed = double.tryParse(v);
+                                  if (parsed != null) _setTarget(parsed);
+                                },
                                 style: t.data.copyWith(
                                   fontSize: 40,
                                   height: 0.8,
