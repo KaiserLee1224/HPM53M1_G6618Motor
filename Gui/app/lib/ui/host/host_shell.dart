@@ -471,7 +471,7 @@ class _HostShellState extends State<HostShell> {
         'LINK',
         s.connected ? 'ONLINE' : 'OFF',
         s.connected ? 'TCP · OK' : 'NO LINK',
-        s.connected ? p.stNormal : p.fgMute,
+        s.connected ? p.stNormal : p.stWarn,
       ),
       (Icons.memory, 'NODE', '01', 'G6618', p.fgDim),
       (
@@ -502,7 +502,7 @@ class _HostShellState extends State<HostShell> {
         'READY',
         s.connected ? 'READY' : 'WAIT',
         'HOST',
-        s.connected ? p.stNormal : p.fgMute,
+        s.connected ? p.stNormal : p.stWarn,
       ),
       (Icons.info_outline, 'BUILD', '0.1', 'VISUAL PROOF', p.fgMute),
     ];
@@ -518,7 +518,7 @@ class _HostShellState extends State<HostShell> {
           children: <Widget>[
             for (final item in items)
               SizedBox(
-                width: 142,
+                width: 168,
                 child: _resItem(t, item.$1, item.$2, item.$3, item.$4, item.$5),
               ),
           ],
@@ -542,22 +542,33 @@ class _HostShellState extends State<HostShell> {
         children: <Widget>[
           Icon(icon, size: 12, color: color),
           const SizedBox(width: 5),
-          Text(label, style: t.label.copyWith(fontSize: 6, color: p.fgMute)),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.label.copyWith(fontSize: 8, color: p.fgMute),
+            ),
+          ),
           const SizedBox(width: 5),
           Flexible(
+            flex: 2,
             child: Text(
               value,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: t.dense.copyWith(fontSize: 9, color: color),
+              style: t.dense.copyWith(fontSize: 10, color: color),
             ),
           ),
           const SizedBox(width: 4),
-          Text(
-            sub,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+          Flexible(
+            flex: 2,
+            child: Text(
+              sub,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+            ),
           ),
         ],
       ),
@@ -592,7 +603,7 @@ class _HostShellState extends State<HostShell> {
                 const Spacer(),
                 Text(
                   'SYSTEM',
-                  style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                  style: t.label.copyWith(fontSize: 7, color: p.fgMute),
                 ),
               ],
             ),
@@ -644,14 +655,14 @@ class _HostShellState extends State<HostShell> {
                   children: <Widget>[
                     Text(
                       'LINK / 链路',
-                      style: t.label.copyWith(fontSize: 7, color: p.fgDim),
+                      style: t.label.copyWith(fontSize: 9, color: p.fgDim),
                     ),
                     const Spacer(),
                     Text(
                       s.connected ? 'TCP' : 'OFF',
                       style: t.label.copyWith(
-                        fontSize: 6,
-                        color: s.connected ? p.stNormal : p.fgMute,
+                        fontSize: 8,
+                        color: s.connected ? p.stNormal : p.stWarn,
                       ),
                     ),
                   ],
@@ -676,13 +687,13 @@ class _HostShellState extends State<HostShell> {
                   children: <Widget>[
                     Text(
                       'NODE 01',
-                      style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                      style: t.label.copyWith(fontSize: 7, color: p.fgMute),
                     ),
                     const Spacer(),
                     Text(
                       s.connected ? 'STABLE' : '—',
                       style: t.label.copyWith(
-                        fontSize: 5,
+                        fontSize: 7,
                         color: s.connected ? p.stNormal : p.fgMute,
                       ),
                     ),
@@ -783,7 +794,7 @@ class _HostShellState extends State<HostShell> {
               value,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: t.dense.copyWith(fontSize: 9, color: color ?? p.fg),
+              style: t.dense.copyWith(fontSize: 10, color: color ?? p.fg),
             ),
           ),
         ],

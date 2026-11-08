@@ -131,6 +131,11 @@ class AppState extends ChangeNotifier {
   frb.BootInfoDto? bootInfo;
 
   Future<void> refreshBootInfo() async {
+    if (!connected) {
+      bootInfo = null;
+      notifyListeners();
+      return;
+    }
     try {
       bootInfo = await frb.bootInfo();
     } catch (e) {
@@ -364,6 +369,9 @@ class AppState extends ChangeNotifier {
   /// when the bridge does not provide the watch.
   StreamSubscription<frb.StatusBatchDto>? _batchSub;
 
+  /// Consecutive slow-poll failures before the transport is declared lost.
+  int _linkFailures = 0;
+
   /// Sample rate requested from `start_status_watch` [Hz].
   static const int watchRateHz = 1000;
 
@@ -379,6 +387,7 @@ class AppState extends ChangeNotifier {
   /// [kUiRefreshHz] tick and never fire once per sample.
   void _applyBatch(frb.StatusBatchDto batch) {
     if (_disposed) return;
+    _linkFailures = 0;
     chartHistory.pushBatch(batch.samples);
     if (batch.samples.isNotEmpty) {
       status = batch.samples.last;
@@ -462,13 +471,60 @@ class AppState extends ChangeNotifier {
       _batchSub = stream.listen(
         _applyBatch,
         onError: (Object error) {
-          _recordFailure(error);
-          if (!_disposed) notifyListeners();
+          _handleLinkLost(error);
         },
+        onDone: () {
+          // An injected test stream closing is not a device loss.
+          if (batch == null) _handleLinkLost();
+        },
+        cancelOnError: true,
       );
     } catch (_) {
       _batchSub = null;
     }
+  }
+
+  /// Public hook used by pages that intentionally reset the device into DFU.
+  /// The app side must stop pretending the old USB session is still alive.
+  void markLinkLost() => _handleLinkLost();
+
+  /// Transport loss path shared by the 1 kHz watch, its onDone/onError and the
+  /// slow poll watchdog. It clears the session so the shell honestly shows
+  /// OFFLINE and the user has to press connect again.
+  void _handleLinkLost([Object? error]) {
+    if (_disposed || !connected) return;
+    _stopPolling();
+    _batchSub?.cancel();
+    _batchSub = null;
+    _stopUiTimer();
+    try {
+      frb.stopStatusWatch();
+    } catch (_) {}
+    if (error != null) {
+      _recordFailure(error);
+    } else {
+      lastError = '设备已断开，请重新连接';
+      lastErrorCode = -1;
+    }
+    connected = false;
+    deviceName = '';
+    protoMajor = 0;
+    protoMinor = 0;
+    capabilities = 0;
+    sessionStart = null;
+    sessionUptime = null;
+    attempts = 0;
+    rttMs = null;
+    status = null;
+    latchedFlags = 0;
+    bootInfo = null;
+    staged.clear();
+    chartHistory.clear();
+    _lastSeq = null;
+    droppedBatches = 0;
+    _resetSpeeds();
+    _freshAt.clear();
+    notifyListeners();
   }
 
   /// Stops the watch: cancels the subscription, then asks the device to stop
@@ -979,6 +1035,7 @@ class AppState extends ChangeNotifier {
       connected = true;
       sessionStart = DateTime.now();
       sessionUptime = Duration.zero;
+      _linkFailures = 0;
       _clearError();
       _startPolling();
       _startWatch();
@@ -1019,6 +1076,7 @@ class AppState extends ChangeNotifier {
       rttMs = null;
       status = null;
       latchedFlags = 0;
+      bootInfo = null;
       staged.clear();
       chartHistory.clear();
       _lastSeq = null;
@@ -1065,6 +1123,11 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     } catch (e) {
       if (_disposed) return;
+      _linkFailures++;
+      if (_linkFailures >= 3) {
+        _handleLinkLost(e);
+        return;
+      }
       _recordFailure(e);
       notifyListeners();
     }

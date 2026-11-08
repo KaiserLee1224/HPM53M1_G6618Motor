@@ -82,6 +82,23 @@ void main() {
     expect(state.statusTimer, isNull);
   });
 
+  test('链路丢失后立即回落 OFFLINE 并清空陈旧会话与 bootInfo', () async {
+    final state = AppState.test();
+    addTearDown(state.dispose);
+    state.onConnect = (addr) async => (1, 0, 0x03, 'G6618 Motor Controller');
+    await state.connect('127.0.0.1:9000');
+    expect(state.connected, isTrue);
+
+    state.markLinkLost();
+
+    expect(state.connected, isFalse);
+    expect(state.deviceName, isEmpty);
+    expect(state.statusTimer, isNull);
+    expect(state.bootInfo, isNull);
+    expect(state.sessionUptime, isNull);
+    expect(state.lastError, contains('设备已断开'));
+  });
+
   test('控制请求抛 FrbError(code:4) 时 requestFailures 恰 +1 且记录设备码', () async {
     final state = AppState.test();
     addTearDown(state.dispose);

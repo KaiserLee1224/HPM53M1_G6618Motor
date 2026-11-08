@@ -521,6 +521,7 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
   bool _connecting = false;
   bool _connected = false;
   bool _autoTried = false;
+  bool _releasing = false;
   String _status = 'IDLE';
 
   @override
@@ -532,6 +533,7 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
 
   @override
   void dispose() {
+    _releasing = true;
     _sub?.cancel();
     widget.state.closeSerial();
     _focus.dispose();
@@ -569,16 +571,35 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
     }
   }
 
-  Future<void> _connectOrClose() async {
-    if (_connected) {
-      await _sub?.cancel();
-      _sub = null;
+  Future<void> _releasePort(String status) async {
+    if (_releasing) return;
+    _releasing = true;
+    final sub = _sub;
+    _sub = null;
+    await sub?.cancel();
+    try {
       await widget.state.closeSerial();
-      if (!mounted) return;
+    } catch (_) {
+      // The OS may already have removed the port after unplug.
+    }
+    // A closed port is a new terminal session: drop the old screen and the
+    // explicit port choice so the user cannot accidentally keep writing to a
+    // stale COM handle.
+    _terminal.write('\x1b[2J\x1b[3J\x1b[H');
+    if (mounted) {
       setState(() {
         _connected = false;
-        _status = 'CLOSED';
+        _connecting = false;
+        _port = null;
+        _status = status;
       });
+    }
+    _releasing = false;
+  }
+
+  Future<void> _connectOrClose() async {
+    if (_connected) {
+      await _releasePort('CLOSED');
       return;
     }
     final port = _port;
@@ -601,21 +622,13 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
               if (!mounted) return;
               setState(() {});
             },
-            onError: (Object e) {
-              _terminal.write('\r\n[terminal error: $e]\r\n');
+            onError: (Object e) async {
+              await _releasePort('ERROR');
               if (!mounted) return;
-              setState(() {
-                _connected = false;
-                _status = 'ERROR';
-              });
               showGuiToast(context, '串口错误：$e', tone: ToastTone.error);
             },
-            onDone: () {
-              if (!mounted) return;
-              setState(() {
-                _connected = false;
-                _status = 'PORT CLOSED';
-              });
+            onDone: () async {
+              await _releasePort('PORT CLOSED');
             },
           );
       if (!mounted) return;
@@ -642,7 +655,7 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
   }
 
   void _clearScreen() {
-    _terminal.write('\x1b[2J\x1b[H');
+    _terminal.write('\x1b[2J\x1b[3J\x1b[H');
     _focus.requestFocus();
   }
 
@@ -705,73 +718,113 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Row(
-              children: <Widget>[
-                Expanded(
-                  flex: 5,
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      isExpanded: true,
-                      value: _port,
-                      hint: Text(
-                        '选择串口设备',
-                        style: t.label.copyWith(fontSize: 9, color: p.fgMute),
-                      ),
-                      dropdownColor: p.bgPanel,
-                      style: t.dense.copyWith(fontSize: 10, color: p.fgStrong),
-                      items: <DropdownMenuItem<String>>[
-                        for (final port in ports)
-                          DropdownMenuItem<String>(
-                            value: port.portName,
-                            child: Text(
-                              '${port.portName}  ·  ${port.kind}  ${port.detail}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final portWidth = constraints.hasBoundedWidth
+                    ? math.min(
+                        560.0,
+                        math.max(280.0, constraints.maxWidth * 0.48),
+                      )
+                    : 560.0;
+                return Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    SizedBox(
+                      width: portWidth,
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          isExpanded: true,
+                          value: _port,
+                          hint: Text(
+                            '选择串口设备',
+                            style: t.label.copyWith(
+                              fontSize: 11,
+                              color: p.fgMute,
                             ),
                           ),
-                      ],
-                      onChanged: _connected
-                          ? null
-                          : (v) => setState(() => _port = v),
+                          dropdownColor: p.bgPanel,
+                          style: t.dense.copyWith(
+                            fontSize: 12,
+                            color: p.fgStrong,
+                          ),
+                          items: <DropdownMenuItem<String>>[
+                            for (final port in ports)
+                              DropdownMenuItem<String>(
+                                value: port.portName,
+                                child: Text(
+                                  '${port.portName}  ·  ${port.kind}  ${port.detail}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: _connected
+                              ? null
+                              : (v) => setState(() => _port = v),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                SizedBox(
-                  width: 108,
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<int>(
-                      isExpanded: true,
-                      value: _baud,
-                      dropdownColor: p.bgPanel,
-                      style: t.dense.copyWith(fontSize: 10, color: p.fgStrong),
-                      items: const <DropdownMenuItem<int>>[
-                        DropdownMenuItem(value: 9600, child: Text('9600')),
-                        DropdownMenuItem(value: 19200, child: Text('19200')),
-                        DropdownMenuItem(value: 38400, child: Text('38400')),
-                        DropdownMenuItem(value: 57600, child: Text('57600')),
-                        DropdownMenuItem(value: 115200, child: Text('115200')),
-                        DropdownMenuItem(value: 230400, child: Text('230400')),
-                        DropdownMenuItem(value: 460800, child: Text('460800')),
-                        DropdownMenuItem(value: 921600, child: Text('921600')),
-                      ],
-                      onChanged: _connected
-                          ? null
-                          : (v) => setState(() => _baud = v ?? 115200),
+                    SizedBox(
+                      width: 108,
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<int>(
+                          isExpanded: true,
+                          value: _baud,
+                          dropdownColor: p.bgPanel,
+                          style: t.dense.copyWith(
+                            fontSize: 12,
+                            color: p.fgStrong,
+                          ),
+                          items: const <DropdownMenuItem<int>>[
+                            DropdownMenuItem(value: 9600, child: Text('9600')),
+                            DropdownMenuItem(
+                              value: 19200,
+                              child: Text('19200'),
+                            ),
+                            DropdownMenuItem(
+                              value: 38400,
+                              child: Text('38400'),
+                            ),
+                            DropdownMenuItem(
+                              value: 57600,
+                              child: Text('57600'),
+                            ),
+                            DropdownMenuItem(
+                              value: 115200,
+                              child: Text('115200'),
+                            ),
+                            DropdownMenuItem(
+                              value: 230400,
+                              child: Text('230400'),
+                            ),
+                            DropdownMenuItem(
+                              value: 460800,
+                              child: Text('460800'),
+                            ),
+                            DropdownMenuItem(
+                              value: 921600,
+                              child: Text('921600'),
+                            ),
+                          ],
+                          onChanged: _connected
+                              ? null
+                              : (v) => setState(() => _baud = v ?? 115200),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                GuiButton(label: '刷新', onPressed: _refreshPorts),
-                const SizedBox(width: 6),
-                GuiButton(
-                  label: _connected ? '断开' : '连接',
-                  variant: _connected
-                      ? GuiButtonVariant.danger
-                      : GuiButtonVariant.primary,
-                  onPressed: _connecting ? null : _connectOrClose,
-                ),
-              ],
+                    GuiButton(label: '刷新', onPressed: _refreshPorts),
+                    GuiButton(
+                      label: _connected ? '断开' : '连接',
+                      variant: _connected
+                          ? GuiButtonVariant.danger
+                          : GuiButtonVariant.primary,
+                      onPressed: _connecting ? null : _connectOrClose,
+                    ),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 6),
             Expanded(
@@ -793,8 +846,8 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
                       'SimSun',
                       'monospace',
                     ],
-                    fontSize: 12,
-                    height: 1.25,
+                    fontSize: 13,
+                    height: 1.28,
                   ),
                   focusNode: _focus,
                   autofocus: true,
@@ -891,7 +944,7 @@ class _FirmwareDiff extends StatelessWidget {
       child: fw == null
           ? Text(
               '选择或输入固件后，在此对比镜像与当前活动固件。',
-              style: t.label.copyWith(fontSize: 9, color: p.fgMute),
+              style: t.label.copyWith(fontSize: 12, color: p.fgMute),
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -900,7 +953,7 @@ class _FirmwareDiff extends StatelessWidget {
                   children: <Widget>[
                     Text(
                       fw.isPackage ? '单一升级产物 / PACKAGE' : '选中镜像 / IMAGE',
-                      style: t.label.copyWith(fontSize: 9, color: p.fgMute),
+                      style: t.label.copyWith(fontSize: 12, color: p.fgMute),
                     ),
                     const Spacer(),
                     HostChip(
@@ -914,7 +967,7 @@ class _FirmwareDiff extends StatelessWidget {
                   '${fw.path}  ·  ${fw.fileSize} B',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: t.dense.copyWith(fontSize: 10, color: p.fgDim),
+                  style: t.dense.copyWith(fontSize: 12, color: p.fgDim),
                 ),
                 const SizedBox(height: 5),
                 if (fw.isPackage)
@@ -1017,7 +1070,7 @@ class _FirmwareDiff extends StatelessWidget {
                   Text(
                     _diffLine(fw, cur),
                     style: t.label.copyWith(
-                      fontSize: 9,
+                      fontSize: 12,
                       color: fw.valid ? p.stNormal : p.stFault,
                     ),
                   ),
@@ -1037,13 +1090,13 @@ class _FirmwareDiff extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        Text('$key ', style: t.label.copyWith(fontSize: 8, color: p.fgMute)),
+        Text('$key ', style: t.label.copyWith(fontSize: 11, color: p.fgMute)),
         Flexible(
           child: Text(
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: t.dense.copyWith(fontSize: 10, color: color),
+            style: t.dense.copyWith(fontSize: 12, color: color),
           ),
         ),
       ],
@@ -1064,6 +1117,30 @@ class _FirmwareDiff extends StatelessWidget {
   }
 }
 
+String _defaultFirmwarePath() {
+  final envRoot = Platform.environment['G6618_PROJECT_ROOT'];
+  final roots = <Directory>[
+    Directory.current,
+    File(Platform.resolvedExecutable).parent,
+    if (envRoot != null && envRoot.isNotEmpty) Directory(envRoot),
+  ];
+  for (final start in roots) {
+    var dir = start;
+    for (var depth = 0; depth < 10; depth++) {
+      final candidate = File(
+        '${dir.path}${Platform.pathSeparator}build'
+        '${Platform.pathSeparator}output'
+        '${Platform.pathSeparator}g6618_firmware.ota',
+      );
+      if (candidate.existsSync()) return candidate.path;
+      final parent = dir.parent;
+      if (parent.path == dir.path) break;
+      dir = parent;
+    }
+  }
+  return 'build/output/g6618_firmware.ota';
+}
+
 class HostDfuPage extends StatefulWidget {
   const HostDfuPage({super.key, required this.state});
 
@@ -1074,12 +1151,12 @@ class HostDfuPage extends StatefulWidget {
 }
 
 class _HostDfuPageState extends State<HostDfuPage> {
-  final TextEditingController _path = TextEditingController(
-    text: 'build/output/g6618_firmware.ota',
-  );
+  late final TextEditingController _path;
   final List<String> _log = <String>[
-    'DFU 工具链：内置 nusb DFU 1.1 · 目标 VID:PID = 34B7:6619',
-    '写入前请确认 FOC OFF；失败不会影响当前活动槽。',
+    '内置 nusb DFU 1.1',
+    '目标 VID:PID = 34B7:6619',
+    '写入前确认 FOC OFF',
+    '失败不影响当前活动槽',
   ];
   bool _busy = false;
   String _status = 'IDLE · 等待操作';
@@ -1094,6 +1171,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
   @override
   void initState() {
     super.initState();
+    _path = TextEditingController(text: _defaultFirmwarePath());
     _refreshDfu();
     Future<void>.delayed(const Duration(milliseconds: 1800), () {
       if (mounted) _refreshDfu();
@@ -1153,7 +1231,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
           : widget.state.bootInfo?.targetSlot;
       if (target != null &&
           (!_pathAutoSelected || widget.state.dfuDevices.isNotEmpty)) {
-        _path.text = 'build/output/g6618_firmware.ota';
+        _path.text = _defaultFirmwarePath();
         _pathAutoSelected = true;
       }
       _status = widget.state.dfuDevices.isEmpty
@@ -1201,10 +1279,10 @@ class _HostDfuPageState extends State<HostDfuPage> {
       '已设为 ${slot == 0 ? 'A' : 'B'} 槽，正在重启',
       tone: ToastTone.success,
     );
-    Future<void>.delayed(
-      const Duration(milliseconds: 300),
-      widget.state.bootReboot,
-    );
+    Future<void>.delayed(const Duration(milliseconds: 300), () async {
+      await widget.state.bootReboot();
+      widget.state.markLinkLost();
+    });
   }
 
   Future<void> _enterDfu() async {
@@ -1227,6 +1305,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
       () => _status = 'DFU REQUESTED · TARGET ${target == 0 ? 'A' : 'B'}',
     );
     await widget.state.bootEnterDfuTarget(target);
+    widget.state.markLinkLost();
     Future<void>.delayed(const Duration(milliseconds: 1500), _refreshDfu);
     if (mounted) {
       setState(() => _status = 'DFU RESET · WAIT ENUMERATION');
@@ -1379,21 +1458,43 @@ class _HostDfuPageState extends State<HostDfuPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   Container(
-                    padding: const EdgeInsets.all(8),
+                    padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
                     decoration: BoxDecoration(
-                      border: Border.all(
-                        color: p.valueMagenta.withValues(alpha: 0.55),
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: <Color>[
+                          p.valueMagenta.withValues(alpha: 0.075),
+                          p.bgBase.withValues(alpha: 0.08),
+                        ],
                       ),
+                      border: Border.all(
+                        color: p.valueMagenta.withValues(alpha: 0.62),
+                      ),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: p.valueMagenta.withValues(alpha: 0.08),
+                          blurRadius: 14,
+                          spreadRadius: 1,
+                        ),
+                      ],
                     ),
                     child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Text(
                           '目标槽 / TARGET',
-                          style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+                          style: t.label.copyWith(
+                            fontSize: 10,
+                            color: p.fgMute,
+                          ),
                         ),
                         const SizedBox(height: 4),
-                        Row(
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 5,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: <Widget>[
                             Text(
                               _bootSlotText(
@@ -1401,28 +1502,26 @@ class _HostDfuPageState extends State<HostDfuPage> {
                                 'ACTIVE',
                               ),
                               style: t.dense.copyWith(
-                                fontSize: 10,
+                                fontSize: 12,
                                 color: p.fg,
                               ),
                             ),
-                            const SizedBox(width: 12),
                             Text(
                               _bootSlotText(
                                 widget.state.bootInfo?.targetSlot,
                                 'TARGET',
                               ),
                               style: t.dense.copyWith(
-                                fontSize: 10,
+                                fontSize: 12,
                                 color: p.valueMagenta,
                               ),
                             ),
-                            const SizedBox(width: 12),
                             Text(
                               widget.state.bootInfo == null
                                   ? 'FW —'
                                   : 'FW v${widget.state.bootInfo!.version}',
                               style: t.dense.copyWith(
-                                fontSize: 10,
+                                fontSize: 12,
                                 color: p.fgDim,
                               ),
                             ),
@@ -1434,7 +1533,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
                             Text(
                               '更新策略',
                               style: t.label.copyWith(
-                                fontSize: 8,
+                                fontSize: 11,
                                 color: p.fgMute,
                               ),
                             ),
@@ -1446,7 +1545,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
                                   value: _updateStrategy,
                                   dropdownColor: p.bgPanel,
                                   style: t.dense.copyWith(
-                                    fontSize: 9,
+                                    fontSize: 12,
                                     color: p.fgStrong,
                                   ),
                                   items: const <DropdownMenuItem<int>>[
@@ -1470,29 +1569,29 @@ class _HostDfuPageState extends State<HostDfuPage> {
                           ],
                         ),
                         const SizedBox(height: 6),
-                        Row(
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: <Widget>[
                             Text(
                               '活动版本切换',
                               style: t.label.copyWith(
-                                fontSize: 8,
+                                fontSize: 11,
                                 color: p.fgMute,
                               ),
                             ),
-                            const Spacer(),
                             Text(
                               'A ${widget.state.bootInfo?.slotAVersion == null ? '—' : 'v${widget.state.bootInfo!.slotAVersion}'}  ·  B ${widget.state.bootInfo?.slotBVersion == null ? '—' : 'v${widget.state.bootInfo!.slotBVersion}'}',
                               style: t.dense.copyWith(
-                                fontSize: 8,
+                                fontSize: 11,
                                 color: p.fgDim,
                               ),
                             ),
-                            const SizedBox(width: 8),
                             GuiButton(
                               label: '设为 A',
                               onPressed: _busy ? null : () => _switchSlot(0),
                             ),
-                            const SizedBox(width: 4),
                             GuiButton(
                               label: '设为 B',
                               onPressed: _busy ? null : () => _switchSlot(1),
@@ -1509,13 +1608,13 @@ class _HostDfuPageState extends State<HostDfuPage> {
                                   ? '正在扫描 DFU…'
                                   : '未发现 34B7:6619 DFU 设备',
                               style: t.label.copyWith(
-                                fontSize: 8,
+                                fontSize: 11,
                                 color: p.fgMute,
                               ),
                             ),
                             dropdownColor: p.bgPanel,
                             style: t.dense.copyWith(
-                              fontSize: 9,
+                              fontSize: 12,
                               color: p.fgStrong,
                             ),
                             items: <DropdownMenuItem<String>>[
@@ -1537,15 +1636,34 @@ class _HostDfuPageState extends State<HostDfuPage> {
                         const SizedBox(height: 5),
                         Text(
                           '设备进入 DFU 后由内置 DFU 后端按 VID:PID 识别；串口 COM 号不参与目标定位。',
-                          style: t.label.copyWith(fontSize: 7, color: p.fgDim),
+                          style: t.label.copyWith(fontSize: 10, color: p.fgDim),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  if (!widget.state.connected &&
+                      widget.state.dfuDevices.isEmpty) ...<Widget>[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.stFault.withValues(alpha: 0.10),
+                        border: Border.all(
+                          color: p.stFault.withValues(alpha: 0.55),
+                        ),
+                      ),
+                      child: Text(
+                        '链路已断开 / LINK LOST · 请重新连接应用后再进入 DFU',
+                        style: t.body.copyWith(fontSize: 12, color: p.stFault),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   Text(
                     '固件文件',
-                    style: t.body.copyWith(fontSize: 10, color: p.fgDim),
+                    style: t.body.copyWith(fontSize: 12, color: p.fgDim),
                   ),
                   const SizedBox(height: 4),
                   Row(
@@ -1554,7 +1672,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
                         child: TextField(
                           controller: _path,
                           style: t.dense.copyWith(
-                            fontSize: 11,
+                            fontSize: 13,
                             color: p.fgStrong,
                           ),
                           decoration: const InputDecoration(
@@ -1617,7 +1735,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
                     const SizedBox(height: 3),
                     Text(
                       _dfuProgressText,
-                      style: t.dense.copyWith(fontSize: 8, color: p.fgDim),
+                      style: t.dense.copyWith(fontSize: 11, color: p.fgDim),
                     ),
                   ],
                   Container(
@@ -1631,7 +1749,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
                     child: Text(
                       '▲ 写入前必须 FOC OFF；若下载中断，重新上电仍从活动槽启动。',
                       style: t.label.copyWith(
-                        fontSize: 7,
+                        fontSize: 10,
                         color: p.valueOrange,
                       ),
                     ),
@@ -1639,7 +1757,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
                   const Spacer(),
                   Text(
                     '本页内置 nusb DFU 实现，不依赖系统 dfu-util。',
-                    style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+                    style: t.label.copyWith(fontSize: 10, color: p.fgMute),
                   ),
                 ],
               ),
@@ -1660,7 +1778,10 @@ class _HostDfuPageState extends State<HostDfuPage> {
                       children: <Widget>[
                         Text(
                           'DFU LOG',
-                          style: t.label.copyWith(fontSize: 7, color: p.accent),
+                          style: t.label.copyWith(
+                            fontSize: 10,
+                            color: p.accent,
+                          ),
                         ),
                         const Spacer(),
                         if (_busy)
@@ -1676,22 +1797,38 @@ class _HostDfuPageState extends State<HostDfuPage> {
                     ),
                     const SizedBox(height: 5),
                     Expanded(
-                      child: ListView.builder(
-                        itemCount: _log.length,
-                        itemBuilder: (context, i) => Padding(
-                          padding: const EdgeInsets.only(bottom: 3),
-                          child: SelectableText(
-                            _log[i],
-                            style: t.dense.copyWith(
-                              fontSize: 9,
-                              color: _log[i].startsWith('[ERR]')
-                                  ? p.stFault
-                                  : (_log[i].startsWith('[OK]')
-                                        ? p.stNormal
-                                        : p.fgDim),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) =>
+                            SingleChildScrollView(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: SizedBox(
+                                width: constraints.maxWidth - 8,
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: <Widget>[
+                                    for (final line in _log)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 4,
+                                        ),
+                                        child: Text(
+                                          line,
+                                          softWrap: true,
+                                          style: t.dense.copyWith(
+                                            fontSize: 12,
+                                            color: line.startsWith('[ERR]')
+                                                ? p.stFault
+                                                : (line.startsWith('[OK]')
+                                                      ? p.stNormal
+                                                      : p.fgDim),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
                       ),
                     ),
                   ],

@@ -39,14 +39,24 @@ class HostPanel extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: <Color>[p.bgRaise.withValues(alpha: 0.78), p.bgPanel],
+          colors: <Color>[p.bgRaise.withValues(alpha: 0.82), p.bgPanel],
         ),
-        border: Border.all(color: p.line.withValues(alpha: 0.9)),
+        border: Border(
+          top: BorderSide(color: a.withValues(alpha: 0.78), width: 1.4),
+          left: BorderSide(color: p.line.withValues(alpha: 0.9)),
+          right: BorderSide(color: p.line.withValues(alpha: 0.9)),
+          bottom: BorderSide(color: p.line.withValues(alpha: 0.9)),
+        ),
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: p.bgVoid.withValues(alpha: 0.22),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
+            color: p.bgVoid.withValues(alpha: 0.28),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+          BoxShadow(
+            color: a.withValues(alpha: 0.035),
+            blurRadius: 18,
+            spreadRadius: 1,
           ),
         ],
       ),
@@ -88,27 +98,30 @@ class HostPanel extends StatelessWidget {
                 const SizedBox(width: 9),
                 Text(title, style: t.sectionTitle.copyWith(fontSize: 13)),
                 const SizedBox(width: 9),
+                if (trailing != null) ...<Widget>[
+                  trailing!,
+                  const SizedBox(width: 9),
+                ],
                 Expanded(
                   child: Text(
                     latin.toUpperCase(),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.label.copyWith(
-                      fontSize: 8,
+                      fontSize: 9,
                       color: p.fgDim,
                       letterSpacing: 1.2,
                     ),
                   ),
                 ),
-                if (trailing != null) trailing!,
               ],
             ),
           ),
           if (expand) body else child,
           if (footer != null)
             Container(
-              height: 23,
-              padding: const EdgeInsets.symmetric(horizontal: 9),
+              height: 26,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
               decoration: BoxDecoration(
                 border: Border(top: BorderSide(color: p.lineDim)),
                 color: p.bgBase.withValues(alpha: 0.25),
@@ -138,7 +151,7 @@ class HostPanelFoot extends StatelessWidget {
             left.toUpperCase(),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+            style: t.label.copyWith(fontSize: 9, color: p.fgMute),
           ),
         ),
         const Spacer(),
@@ -147,7 +160,7 @@ class HostPanelFoot extends StatelessWidget {
             right!,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: t.label.copyWith(fontSize: 7, color: p.fgDim),
+            style: t.label.copyWith(fontSize: 9, color: p.fgDim),
           ),
       ],
     );
@@ -174,8 +187,8 @@ class HostChip extends StatelessWidget {
     final t = GuiTypeScale.of(context);
     final c = color ?? p.accent;
     return Container(
-      height: 21,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
+      height: 24,
+      padding: const EdgeInsets.symmetric(horizontal: 7),
       decoration: BoxDecoration(
         color: filled ? c.withValues(alpha: 0.16) : Colors.transparent,
         border: Border.all(color: c.withValues(alpha: 0.60)),
@@ -189,7 +202,7 @@ class HostChip extends StatelessWidget {
           ],
           Text(
             label,
-            style: t.label.copyWith(fontSize: 7, color: c, letterSpacing: 0.8),
+            style: t.label.copyWith(fontSize: 9, color: c, letterSpacing: 0.8),
           ),
         ],
       ),
