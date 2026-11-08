@@ -139,6 +139,27 @@ pub fn inspect_firmware(path: String) -> Result<FirmwareInfoDto, FrbError> {
 }
 
 #[derive(Debug, Clone)]
+pub struct TuneStatusDto {
+    pub kind: u8,
+    pub flags: u8,
+    pub failure: u8,
+    pub progress: f32,
+    pub elapsed_ms: u32,
+    pub f0: f32,
+    pub f1: f32,
+    pub f2: f32,
+    pub f3: f32,
+    pub f4: f32,
+    pub f5: f32,
+    pub f6: f32,
+    pub f7: f32,
+    pub u0: u32,
+    pub u1: u32,
+    pub u2: u32,
+    pub u3: u32,
+}
+
+#[derive(Debug, Clone)]
 pub struct DfuProgressDto {
     pub written: u32,
     pub total: u32,
@@ -949,6 +970,37 @@ pub async fn ctrl_set_angle(deg: f32) -> Result<(), FrbError> {
 /// v1.8：位置扩展命令。
 /// op: 1=单圈绝对, 2=多圈绝对, 3=多圈相对, 4=力位混控, 5=力位限幅。
 /// values 按 op 依次为 deg / (deg, vel_ff, torque_ff) / (deg, vel_limit, torque_ff, iq_limit)。
+/// v1.10 self-tuning control/status.
+///
+/// `op`: 0=status, 1=start, 2=abort, 3=apply, 4=save, 5=clear.
+/// `kind`: 0=encoder, 1=current RL, 2=inertia, 3=cogging, 4=friction.
+pub async fn tune_control(op: u8, kind: u8, args: Vec<f32>) -> Result<TuneStatusDto, FrbError> {
+    let mut payload = Vec::with_capacity(2 + args.len() * 4);
+    payload.push(op);
+    payload.push(kind);
+    for v in args {
+        payload.extend_from_slice(&v.to_le_bytes());
+    }
+    let b = on_tokio(request(cmd::TUNE_CTRL, payload, RequestKind::Write)).await??;
+    // Session::wait_response strips the leading status byte, so the body is
+    // kind | flags | failure | progress | elapsed | f[8] | u[4] = 59 bytes.
+    if b.len() < 59 {
+        return Err(FrbError { code: 0x1FF, message: format!("short TUNE status {}", b.len()) });
+    }
+    let f32_at = |o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+    let u32_at = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+    Ok(TuneStatusDto {
+        kind: b[0],
+        flags: b[1],
+        failure: b[2],
+        progress: f32_at(3),
+        elapsed_ms: u32_at(7),
+        f0: f32_at(11), f1: f32_at(15), f2: f32_at(19), f3: f32_at(23),
+        f4: f32_at(27), f5: f32_at(31), f6: f32_at(35), f7: f32_at(39),
+        u0: u32_at(43), u1: u32_at(47), u2: u32_at(51), u3: u32_at(55),
+    })
+}
+
 pub async fn motion_ex(op: u8, values: Vec<f32>) -> Result<(), FrbError> {
     let mut payload = Vec::with_capacity(1 + values.len() * 4);
     payload.push(op);

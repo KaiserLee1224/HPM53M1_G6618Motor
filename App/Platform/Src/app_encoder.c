@@ -33,6 +33,7 @@
 #include "intf_sys.h"
 #include "intf_trgm.h"
 
+#include <math.h>
 #include <string.h>
 
 #define APP_ENCODER_SCLK_HZ \
@@ -499,6 +500,34 @@ int app_encoder_set_zero(app_encoder_id_t id) {
     }
 
     s_zero[id] = raw;
+    s_param_loaded = true;
+    return 0;
+}
+
+int app_encoder_set_zero_angle(app_encoder_id_t id, float deg) {
+    encoder_param_t param;
+    uint16_t raw;
+
+    if ((id >= APP_ENCODER_COUNT) || (s_encoder_dev[id] == NULL) || !isfinite(deg)) {
+        return -1;
+    }
+    if (app_encoder_read_raw(id, &raw) != 0) {
+        return -1;
+    }
+    float wrapped = fmodf(deg, 360.0f);
+    if (wrapped < 0.0f) {
+        wrapped += 360.0f;
+    }
+    uint32_t target_counts = (uint32_t) lroundf(wrapped / s_deg_scale[id]);
+    target_counts &= 0xFFFFU;
+
+    memset(&param, 0, sizeof(param));
+    (void) app_param_load(APP_PARAM_KEY_ENCODER, &param, sizeof(param));
+    param.zero[id] = (uint16_t) (raw - (uint16_t) target_counts);
+    if (app_param_store(APP_PARAM_KEY_ENCODER, &param, sizeof(param)) != 0) {
+        return -1;
+    }
+    s_zero[id] = param.zero[id];
     s_param_loaded = true;
     return 0;
 }

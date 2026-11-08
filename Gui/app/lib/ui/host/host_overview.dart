@@ -159,20 +159,30 @@ class _DriveOverview extends StatelessWidget {
                   ),
                   _RatioBridge(rpm: outputRpm),
                   Expanded(
-                    child: HostEncoderGauge(
-                      title: '出轴',
-                      latin: 'OUTPUT',
-                      angleDeg: outputAngle,
-                      rpm: outputRpm,
-                      maxRpm: 66,
-                      color: p.valueGreen,
-                      rangeLabel: '0–66',
-                      direction: valid
-                          ? (outputRpm > 0.05
-                                ? 'FWD / 正转'
-                                : (outputRpm < -0.05 ? 'REV / 反转' : 'ENC HOLD'))
-                          : 'WAIT LINK',
-                      scaleLabel: 'ENC',
+                    child: Column(
+                      children: <Widget>[
+                        Expanded(
+                          child: HostEncoderGauge(
+                            title: '出轴',
+                            latin: 'OUTPUT',
+                            angleDeg: outputAngle,
+                            rpm: outputRpm,
+                            maxRpm: 66,
+                            color: p.valueGreen,
+                            rangeLabel: '0–66',
+                            direction: valid
+                                ? (outputRpm > 0.05
+                                      ? 'FWD / 正转'
+                                      : (outputRpm < -0.05
+                                            ? 'REV / 反转'
+                                            : 'ENC HOLD'))
+                                : 'WAIT LINK',
+                            scaleLabel: 'ENC',
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        _OutputZeroControl(state: state),
+                      ],
                     ),
                   ),
                 ],
@@ -273,6 +283,138 @@ class _DriveOverview extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OutputZeroControl extends StatefulWidget {
+  const _OutputZeroControl({required this.state});
+
+  final AppState state;
+
+  @override
+  State<_OutputZeroControl> createState() => _OutputZeroControlState();
+}
+
+class _OutputZeroControlState extends State<_OutputZeroControl> {
+  final TextEditingController _angle = TextEditingController(text: '0.0');
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _angle.dispose();
+    super.dispose();
+  }
+
+  Future<void> _run({required bool current}) async {
+    if (!widget.state.connected) {
+      showGuiToast(context, '请先连接设备', tone: ToastTone.warn);
+      return;
+    }
+    if (widget.state.motorRunning) {
+      showGuiToast(context, '请先停止电机', tone: ToastTone.warn);
+      return;
+    }
+    final deg = current ? 0.0 : double.tryParse(_angle.text.trim());
+    if (!current && (deg == null || !deg.isFinite)) {
+      showGuiToast(context, '请输入有效角度', tone: ToastTone.error);
+      return;
+    }
+    setState(() => _busy = true);
+    final ok = current
+        ? await widget.state.setOutputZeroNow()
+        : await widget.state.setOutputZeroAbs(deg!);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    showGuiToast(
+      context,
+      ok
+          ? (current
+                ? '当前出轴角已设为零点并保存'
+                : '出轴角 ${deg!.toStringAsFixed(2)}° 已设为当前角并保存')
+          : '零点设置失败：${widget.state.lastError}',
+      tone: ok ? ToastTone.success : ToastTone.error,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Text('出轴零点', style: t.label.copyWith(fontSize: 9, color: p.fgMute)),
+            const SizedBox(width: 4),
+            SizedBox(
+              width: 58,
+              height: 22,
+              child: TextField(
+                controller: _angle,
+                keyboardType: const TextInputType.numberWithOptions(
+                  signed: true,
+                  decimal: true,
+                ),
+                style: t.dense.copyWith(fontSize: 11, color: p.fgStrong),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 3,
+                  ),
+                ),
+              ),
+            ),
+            Text('°', style: t.label.copyWith(fontSize: 9, color: p.fgDim)),
+            const Spacer(),
+            _ZeroAction(
+              label: '当前归零',
+              onTap: _busy ? null : () => _run(current: true),
+            ),
+          ],
+        ),
+        const SizedBox(height: 3),
+        Row(
+          children: <Widget>[
+            const Spacer(),
+            _ZeroAction(
+              label: '设为该角',
+              onTap: _busy ? null : () => _run(current: false),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _ZeroAction extends StatelessWidget {
+  const _ZeroAction({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 24,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: p.accent.withValues(alpha: 0.08),
+          border: Border.all(color: p.accent.withValues(alpha: 0.55)),
+        ),
+        child: Text(
+          label,
+          style: t.label.copyWith(fontSize: 9, color: p.accent),
         ),
       ),
     );

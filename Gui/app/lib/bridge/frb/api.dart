@@ -12,7 +12,7 @@ import 'serial_terminal.dart';
 
 // These functions are ignored because they are not marked as `pub`: `client`, `crc32_ieee`, `ctrl_op`, `f32_at`, `latest_stream_sample`, `map_err`, `on_tokio`, `pack_reset_payloads`, `parse_proto_info_body`, `parse_status`, `request`, `runtime`, `status_sample`, `subscribe_stream`, `unsubscribe_stream`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AnyTransport`, `StreamFields`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `read_some`, `write_all`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `read_some`, `write_all`
 
 /// Parse and verify a 64-byte G6618 slot image header, including payload CRC.
 Future<FirmwareInfoDto> inspectFirmware({required String path}) =>
@@ -146,6 +146,16 @@ Future<void> ctrlSetAngle({required double deg}) =>
 /// v1.8：位置扩展命令。
 /// op: 1=单圈绝对, 2=多圈绝对, 3=多圈相对, 4=力位混控, 5=力位限幅。
 /// values 按 op 依次为 deg / (deg, vel_ff, torque_ff) / (deg, vel_limit, torque_ff, iq_limit)。
+/// v1.10 self-tuning control/status.
+///
+/// `op`: 0=status, 1=start, 2=abort, 3=apply, 4=save, 5=clear.
+/// `kind`: 0=encoder, 1=current RL, 2=inertia, 3=cogging, 4=friction.
+Future<TuneStatusDto> tuneControl({
+  required int op,
+  required int kind,
+  required List<double> args,
+}) => RustLib.instance.api.crateApiTuneControl(op: op, kind: kind, args: args);
+
 Future<void> motionEx({required int op, required List<double> values}) =>
     RustLib.instance.api.crateApiMotionEx(op: op, values: values);
 
@@ -567,6 +577,89 @@ class StatusDto {
           speedRadS == other.speedRadS &&
           torqueNm == other.torqueNm &&
           posRad == other.posRad;
+}
+
+class TuneStatusDto {
+  final int kind;
+  final int flags;
+  final int failure;
+  final double progress;
+  final int elapsedMs;
+  final double f0;
+  final double f1;
+  final double f2;
+  final double f3;
+  final double f4;
+  final double f5;
+  final double f6;
+  final double f7;
+  final int u0;
+  final int u1;
+  final int u2;
+  final int u3;
+
+  const TuneStatusDto({
+    required this.kind,
+    required this.flags,
+    required this.failure,
+    required this.progress,
+    required this.elapsedMs,
+    required this.f0,
+    required this.f1,
+    required this.f2,
+    required this.f3,
+    required this.f4,
+    required this.f5,
+    required this.f6,
+    required this.f7,
+    required this.u0,
+    required this.u1,
+    required this.u2,
+    required this.u3,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      flags.hashCode ^
+      failure.hashCode ^
+      progress.hashCode ^
+      elapsedMs.hashCode ^
+      f0.hashCode ^
+      f1.hashCode ^
+      f2.hashCode ^
+      f3.hashCode ^
+      f4.hashCode ^
+      f5.hashCode ^
+      f6.hashCode ^
+      f7.hashCode ^
+      u0.hashCode ^
+      u1.hashCode ^
+      u2.hashCode ^
+      u3.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TuneStatusDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          flags == other.flags &&
+          failure == other.failure &&
+          progress == other.progress &&
+          elapsedMs == other.elapsedMs &&
+          f0 == other.f0 &&
+          f1 == other.f1 &&
+          f2 == other.f2 &&
+          f3 == other.f3 &&
+          f4 == other.f4 &&
+          f5 == other.f5 &&
+          f6 == other.f6 &&
+          f7 == other.f7 &&
+          u0 == other.u0 &&
+          u1 == other.u1 &&
+          u2 == other.u2 &&
+          u3 == other.u3;
 }
 
 class UsbDeviceDto {

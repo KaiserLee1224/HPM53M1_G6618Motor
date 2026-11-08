@@ -20,6 +20,7 @@ export '../bridge/frb/api.dart'
         ParamValueDto,
         StatusBatchDto,
         StatusDto,
+        TuneStatusDto,
         StatsDto,
         UsbDeviceDto;
 export '../bridge/frb/dfu.dart' show DfuDeviceDto;
@@ -958,6 +959,28 @@ class AppState extends ChangeNotifier {
 
   /// Stops the motor. Returns false on failure (see [lastErrorCode]).
   Future<bool> ctrlStop() => _ctrl('stop', frb.ctrlStop);
+
+  /// v1.10: generic self-tuning status/control.
+  Future<frb.TuneStatusDto?> tuneControl(
+    int op,
+    int kind, {
+    List<double> args = const <double>[],
+  }) async {
+    try {
+      final r = await frb.tuneControl(
+        op: op,
+        kind: kind,
+        args: args.map((e) => e.toDouble()).toList(growable: false),
+      );
+      _clearError();
+      notifyListeners();
+      return r;
+    } catch (e) {
+      _recordFailure(e);
+      notifyListeners();
+      return null;
+    }
+  }
 
   /// v1.9: select the next boot active slot without flashing.
   Future<bool> bootSetActive(int slot) =>

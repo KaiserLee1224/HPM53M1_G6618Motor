@@ -787,7 +787,7 @@ v1.4 起 `caps` bit2 = `CAP_STREAM` 置 1。
 | `SET_SPEED` | `app_motion_speed(rpm × 2π/60)`；`\|rpm\| > 20000` → `RANGE_ERR` |
 | `SET_ANGLE` | `app_motion_position(deg × π/180, 0, 0)` |
 | `SET_FREQ` / `SET_MOD` | `UNSUPPORTED`（本机为 FOC 伺服，无 V/F） |
-| `SET_OUTPUT_ZERO_NOW` / `_ABS` | `UNSUPPORTED`（零点写入需停机 + flash job，仍在终端执行） |
+| `SET_OUTPUT_ZERO_NOW` / `_ABS` | v1.10 起支持：停机窗口写软件零点并持久化 flash |
 
 **联锁（与 v1.1–v1.3 的差异）**：设定值允许**运行中**修改；`LOCKED` 只用于
 FOC 状态不允许（未标定/反馈失效/模式冲突/故障）与 flash 类操作。
@@ -861,7 +861,22 @@ v1.5 起 `caps = PARAM_WRITE | CONTROL | STREAM = 0x00000007`。
 `active` 指向目标槽对侧，使旧 bootloader 的 `active ^ 1` 仍落到目标槽；
 新 bootloader 同时读取邮箱 GPR14 中的显式 target。
 
-### 12.4 caps
+### 12.4 `MP_CMD_TUNE_CTRL = 0x12`（v1.10：自整定与结果回读）
+
+请求载荷：`op u8 | kind u8 | args...`。
+
+- `op`：`0=STATUS`、`1=START`、`2=ABORT`、`3=APPLY`、`4=SAVE`、`5=CLEAR`
+- `kind`：`0=电角度`、`1=电流环 Rs/Ld/PI`、`2=负载惯量`、`3=齿槽/传动表`、`4=摩擦`
+
+启动参数：kind 0/1 无；kind 2 `max_current_a f32`；kind 3 `speed_rad_s f32 | revs f32`；
+kind 4 `tolerance f32`。
+
+状态响应（去除统一 status 字节后 59 字节）：
+`kind u8 | flags u8 | failure u8 | progress f32 | elapsed_ms u32 | f[8] f32 | u[4] u32`。
+`flags`：bit0 active、bit1 done、bit2 failed、bit3 valid、bit4 applied、bit5 busy。
+各 kind 的 `f[]/u[]` 含义由上位机按类型解释；结果先 APPLY 再 SAVE。
+
+### 12.5 caps
 
 v1.6 起 `caps = PARAM_WRITE | CONTROL | STREAM | DFU = 0x0000000F`。
 `CAP_DFU` 表示设备支持 `BOOT_INFO` 与 `ENTER_DFU`（不表示当前一定有可回滚的镜像）。

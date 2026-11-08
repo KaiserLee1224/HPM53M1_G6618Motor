@@ -45,7 +45,8 @@ typedef enum {
     MP_CMD_BOOT_INFO        = 0x0E, /* v1.6：active/backup 槽与启动控制状态 */
     MP_CMD_STATUS_EXT       = 0x0F, /* v1.7：STATUS_GET + NTC1 / dq / motion 扩展字段 */
     MP_CMD_MOTION_EX        = 0x10, /* v1.8：单圈/多圈/力位混控位置命令 */
-    MP_CMD_BOOT_CTRL        = 0x11  /* v1.9：活动槽切换 / 指定目标槽进 DFU */
+    MP_CMD_BOOT_CTRL        = 0x11, /* v1.9：活动槽切换 / 指定目标槽进 DFU */
+    MP_CMD_TUNE_CTRL        = 0x12  /* v1.10：自整定控制与状态回读 */
 } mp_cmd_t;
 
 /* v1.4：设备→主机遥测数据帧（非响应，SEQ 为帧计数，主机按 CMD 识别） */
@@ -148,6 +149,33 @@ typedef struct {
 /* motor_state 取值 */
 #define MP_MOTOR_STOP (0x00u)
 #define MP_MOTOR_RUN  (0x01u)
+
+/* ---- v1.10 自整定（TUNE_CTRL）----
+ * payload = op u8 | kind u8 | args (f32/u16 little endian)
+ * op: 0=STATUS, 1=START, 2=ABORT, 3=APPLY, 4=SAVE, 5=CLEAR
+ * kind: 0=encoder, 1=current R/L, 2=inertia, 3=cogging, 4=friction
+ */
+#define MP_TUNE_OP_STATUS (0x00u)
+#define MP_TUNE_OP_START  (0x01u)
+#define MP_TUNE_OP_ABORT  (0x02u)
+#define MP_TUNE_OP_APPLY  (0x03u)
+#define MP_TUNE_OP_SAVE   (0x04u)
+#define MP_TUNE_OP_CLEAR  (0x05u)
+
+#define MP_TUNE_KIND_ENCODER (0u)
+#define MP_TUNE_KIND_CURRENT (1u)
+#define MP_TUNE_KIND_INERTIA (2u)
+#define MP_TUNE_KIND_COGGING (3u)
+#define MP_TUNE_KIND_FRICTION (4u)
+
+/* status response: status u8 | kind u8 | flags u8 | failure u8 |
+ * progress f32 | elapsed_ms u32 | f[8] f32 | u[4] u32 = 60 bytes */
+#define MP_TUNE_FLAG_ACTIVE  (1u << 0)
+#define MP_TUNE_FLAG_DONE    (1u << 1)
+#define MP_TUNE_FLAG_FAILED  (1u << 2)
+#define MP_TUNE_FLAG_VALID   (1u << 3)
+#define MP_TUNE_FLAG_APPLIED (1u << 4)
+#define MP_TUNE_FLAG_BUSY    (1u << 5)
 
 /* ---- v1.9 启动控制（BOOT_CTRL）----
  * payload = op u8 | args...

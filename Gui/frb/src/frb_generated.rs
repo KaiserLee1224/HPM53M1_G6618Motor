@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -247403166;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -512959971;
 
 // Section: executor
 
@@ -1494,6 +1494,45 @@ fn wire__crate__api__stop_status_watch_impl(
         },
     )
 }
+fn wire__crate__api__tune_control_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "tune_control",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_op = <u8>::sse_decode(&mut deserializer);
+            let api_kind = <u8>::sse_decode(&mut deserializer);
+            let api_args = <Vec<f32>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::FrbError>(
+                    (move || async move {
+                        let output_ok =
+                            crate::api::tune_control(api_op, api_kind, api_args).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__usb_devices_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1995,6 +2034,48 @@ impl SseDecode for crate::api::StatusDto {
     }
 }
 
+impl SseDecode for crate::api::TuneStatusDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_kind = <u8>::sse_decode(deserializer);
+        let mut var_flags = <u8>::sse_decode(deserializer);
+        let mut var_failure = <u8>::sse_decode(deserializer);
+        let mut var_progress = <f32>::sse_decode(deserializer);
+        let mut var_elapsedMs = <u32>::sse_decode(deserializer);
+        let mut var_f0 = <f32>::sse_decode(deserializer);
+        let mut var_f1 = <f32>::sse_decode(deserializer);
+        let mut var_f2 = <f32>::sse_decode(deserializer);
+        let mut var_f3 = <f32>::sse_decode(deserializer);
+        let mut var_f4 = <f32>::sse_decode(deserializer);
+        let mut var_f5 = <f32>::sse_decode(deserializer);
+        let mut var_f6 = <f32>::sse_decode(deserializer);
+        let mut var_f7 = <f32>::sse_decode(deserializer);
+        let mut var_u0 = <u32>::sse_decode(deserializer);
+        let mut var_u1 = <u32>::sse_decode(deserializer);
+        let mut var_u2 = <u32>::sse_decode(deserializer);
+        let mut var_u3 = <u32>::sse_decode(deserializer);
+        return crate::api::TuneStatusDto {
+            kind: var_kind,
+            flags: var_flags,
+            failure: var_failure,
+            progress: var_progress,
+            elapsed_ms: var_elapsedMs,
+            f0: var_f0,
+            f1: var_f1,
+            f2: var_f2,
+            f3: var_f3,
+            f4: var_f4,
+            f5: var_f5,
+            f6: var_f6,
+            f7: var_f7,
+            u0: var_u0,
+            u1: var_u1,
+            u2: var_u2,
+            u3: var_u3,
+        };
+    }
+}
+
 impl SseDecode for u16 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2099,7 +2180,8 @@ fn pde_ffi_dispatcher_primary_impl(
         39 => wire__crate__api__stats_get_impl(port, ptr, rust_vec_len, data_len),
         40 => wire__crate__api__status_get_impl(port, ptr, rust_vec_len, data_len),
         41 => wire__crate__api__stop_status_watch_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__usb_devices_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__tune_control_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__usb_devices_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2354,6 +2436,37 @@ impl flutter_rust_bridge::IntoDart for crate::api::StatusDto {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::StatusDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::StatusDto> for crate::api::StatusDto {
     fn into_into_dart(self) -> crate::api::StatusDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::TuneStatusDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.kind.into_into_dart().into_dart(),
+            self.flags.into_into_dart().into_dart(),
+            self.failure.into_into_dart().into_dart(),
+            self.progress.into_into_dart().into_dart(),
+            self.elapsed_ms.into_into_dart().into_dart(),
+            self.f0.into_into_dart().into_dart(),
+            self.f1.into_into_dart().into_dart(),
+            self.f2.into_into_dart().into_dart(),
+            self.f3.into_into_dart().into_dart(),
+            self.f4.into_into_dart().into_dart(),
+            self.f5.into_into_dart().into_dart(),
+            self.f6.into_into_dart().into_dart(),
+            self.f7.into_into_dart().into_dart(),
+            self.u0.into_into_dart().into_dart(),
+            self.u1.into_into_dart().into_dart(),
+            self.u2.into_into_dart().into_dart(),
+            self.u3.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::TuneStatusDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::TuneStatusDto> for crate::api::TuneStatusDto {
+    fn into_into_dart(self) -> crate::api::TuneStatusDto {
         self
     }
 }
@@ -2707,6 +2820,29 @@ impl SseEncode for crate::api::StatusDto {
         <Option<f32>>::sse_encode(self.speed_rad_s, serializer);
         <Option<f32>>::sse_encode(self.torque_nm, serializer);
         <Option<f32>>::sse_encode(self.pos_rad, serializer);
+    }
+}
+
+impl SseEncode for crate::api::TuneStatusDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u8>::sse_encode(self.kind, serializer);
+        <u8>::sse_encode(self.flags, serializer);
+        <u8>::sse_encode(self.failure, serializer);
+        <f32>::sse_encode(self.progress, serializer);
+        <u32>::sse_encode(self.elapsed_ms, serializer);
+        <f32>::sse_encode(self.f0, serializer);
+        <f32>::sse_encode(self.f1, serializer);
+        <f32>::sse_encode(self.f2, serializer);
+        <f32>::sse_encode(self.f3, serializer);
+        <f32>::sse_encode(self.f4, serializer);
+        <f32>::sse_encode(self.f5, serializer);
+        <f32>::sse_encode(self.f6, serializer);
+        <f32>::sse_encode(self.f7, serializer);
+        <u32>::sse_encode(self.u0, serializer);
+        <u32>::sse_encode(self.u1, serializer);
+        <u32>::sse_encode(self.u2, serializer);
+        <u32>::sse_encode(self.u3, serializer);
     }
 }
 

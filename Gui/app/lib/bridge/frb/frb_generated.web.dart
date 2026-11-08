@@ -147,6 +147,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatusDto dco_decode_status_dto(dynamic raw);
 
   @protected
+  TuneStatusDto dco_decode_tune_status_dto(dynamic raw);
+
+  @protected
   int dco_decode_u_16(dynamic raw);
 
   @protected
@@ -291,6 +294,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatusDto sse_decode_status_dto(SseDeserializer deserializer);
+
+  @protected
+  TuneStatusDto sse_decode_tune_status_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_16(SseDeserializer deserializer);
@@ -471,6 +477,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_status_dto(StatusDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_tune_status_dto(TuneStatusDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_16(int self, SseSerializer serializer);

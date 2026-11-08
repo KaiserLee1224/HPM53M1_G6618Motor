@@ -70,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -247403166;
+  int get rustContentHash => -512959971;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -179,6 +179,12 @@ abstract class RustLibApi extends BaseApi {
   Future<StatusDto> crateApiStatusGet();
 
   Future<void> crateApiStopStatusWatch();
+
+  Future<TuneStatusDto> crateApiTuneControl({
+    required int op,
+    required int kind,
+    required List<double> args,
+  });
 
   Future<List<UsbDeviceDto>> crateApiUsbDevices();
 }
@@ -1373,6 +1379,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "stop_status_watch", argNames: []);
 
   @override
+  Future<TuneStatusDto> crateApiTuneControl({
+    required int op,
+    required int kind,
+    required List<double> args,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_8(op, serializer);
+          sse_encode_u_8(kind, serializer);
+          sse_encode_list_prim_f_32_loose(args, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 42,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_tune_status_dto,
+          decodeErrorData: sse_decode_frb_error,
+        ),
+        constMeta: kCrateApiTuneControlConstMeta,
+        argValues: [op, kind, args],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTuneControlConstMeta => const TaskConstMeta(
+    debugName: "tune_control",
+    argNames: ["op", "kind", "args"],
+  );
+
+  @override
   Future<List<UsbDeviceDto>> crateApiUsbDevices() {
     return handler.executeNormal(
       NormalTask(
@@ -1381,7 +1423,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 42,
+            funcId: 43,
             port: port_,
           );
         },
@@ -1765,6 +1807,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       speedRadS: dco_decode_opt_box_autoadd_f_32(arr[15]),
       torqueNm: dco_decode_opt_box_autoadd_f_32(arr[16]),
       posRad: dco_decode_opt_box_autoadd_f_32(arr[17]),
+    );
+  }
+
+  @protected
+  TuneStatusDto dco_decode_tune_status_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
+    return TuneStatusDto(
+      kind: dco_decode_u_8(arr[0]),
+      flags: dco_decode_u_8(arr[1]),
+      failure: dco_decode_u_8(arr[2]),
+      progress: dco_decode_f_32(arr[3]),
+      elapsedMs: dco_decode_u_32(arr[4]),
+      f0: dco_decode_f_32(arr[5]),
+      f1: dco_decode_f_32(arr[6]),
+      f2: dco_decode_f_32(arr[7]),
+      f3: dco_decode_f_32(arr[8]),
+      f4: dco_decode_f_32(arr[9]),
+      f5: dco_decode_f_32(arr[10]),
+      f6: dco_decode_f_32(arr[11]),
+      f7: dco_decode_f_32(arr[12]),
+      u0: dco_decode_u_32(arr[13]),
+      u1: dco_decode_u_32(arr[14]),
+      u2: dco_decode_u_32(arr[15]),
+      u3: dco_decode_u_32(arr[16]),
     );
   }
 
@@ -2279,6 +2348,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TuneStatusDto sse_decode_tune_status_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_u_8(deserializer);
+    var var_flags = sse_decode_u_8(deserializer);
+    var var_failure = sse_decode_u_8(deserializer);
+    var var_progress = sse_decode_f_32(deserializer);
+    var var_elapsedMs = sse_decode_u_32(deserializer);
+    var var_f0 = sse_decode_f_32(deserializer);
+    var var_f1 = sse_decode_f_32(deserializer);
+    var var_f2 = sse_decode_f_32(deserializer);
+    var var_f3 = sse_decode_f_32(deserializer);
+    var var_f4 = sse_decode_f_32(deserializer);
+    var var_f5 = sse_decode_f_32(deserializer);
+    var var_f6 = sse_decode_f_32(deserializer);
+    var var_f7 = sse_decode_f_32(deserializer);
+    var var_u0 = sse_decode_u_32(deserializer);
+    var var_u1 = sse_decode_u_32(deserializer);
+    var var_u2 = sse_decode_u_32(deserializer);
+    var var_u3 = sse_decode_u_32(deserializer);
+    return TuneStatusDto(
+      kind: var_kind,
+      flags: var_flags,
+      failure: var_failure,
+      progress: var_progress,
+      elapsedMs: var_elapsedMs,
+      f0: var_f0,
+      f1: var_f1,
+      f2: var_f2,
+      f3: var_f3,
+      f4: var_f4,
+      f5: var_f5,
+      f6: var_f6,
+      f7: var_f7,
+      u0: var_u0,
+      u1: var_u1,
+      u2: var_u2,
+      u3: var_u3,
+    );
+  }
+
+  @protected
   int sse_decode_u_16(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint16();
@@ -2744,6 +2854,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_f_32(self.speedRadS, serializer);
     sse_encode_opt_box_autoadd_f_32(self.torqueNm, serializer);
     sse_encode_opt_box_autoadd_f_32(self.posRad, serializer);
+  }
+
+  @protected
+  void sse_encode_tune_status_dto(
+    TuneStatusDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_8(self.kind, serializer);
+    sse_encode_u_8(self.flags, serializer);
+    sse_encode_u_8(self.failure, serializer);
+    sse_encode_f_32(self.progress, serializer);
+    sse_encode_u_32(self.elapsedMs, serializer);
+    sse_encode_f_32(self.f0, serializer);
+    sse_encode_f_32(self.f1, serializer);
+    sse_encode_f_32(self.f2, serializer);
+    sse_encode_f_32(self.f3, serializer);
+    sse_encode_f_32(self.f4, serializer);
+    sse_encode_f_32(self.f5, serializer);
+    sse_encode_f_32(self.f6, serializer);
+    sse_encode_f_32(self.f7, serializer);
+    sse_encode_u_32(self.u0, serializer);
+    sse_encode_u_32(self.u1, serializer);
+    sse_encode_u_32(self.u2, serializer);
+    sse_encode_u_32(self.u3, serializer);
   }
 
   @protected

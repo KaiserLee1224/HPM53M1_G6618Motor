@@ -24,6 +24,12 @@
 #include "app_adc.h"
 #include "app_analog_signal.h"
 #include "app_boot.h"
+#include "app_cogging_identify.h"
+#include "app_cogging_store.h"
+#include "app_current_identify.h"
+#include "app_friction_identify.h"
+#include "app_inertia_identify.h"
+#include "app_motor_identify.h"
 #include "app_debug_rtt.h"
 #include "app_encoder.h"
 #include "app_fault.h"
@@ -676,7 +682,8 @@ static uint8_t proto_motion_status(int rc) {
  *   SET_SPEED  → app_motion_speed(rpm × 2π/60)     [轴端 rad/s，同终端 motion speed]
  *   SET_TORQUE → app_motion_torque(Nm)
  *   SET_ANGLE  → app_motion_position(deg × π/180, 0, 0)
- *   SET_FREQ/SET_MOD/SET_OUTPUT_ZERO_* → UNSUPPORTED（本机无 V/F；零点写入需停机 job）
+ *   SET_FREQ/SET_MOD → UNSUPPORTED（本机无 V/F）；
+ *   SET_OUTPUT_ZERO_* → 停机窗口写软件零点并持久化 flash
  *
  * 联锁：设定值允许运行中改；FOC OFF 限制只作用于参数 apply=foc_off 与 flash 类操作。
  */
@@ -746,6 +753,26 @@ static uint16_t proto_ctrl(const uint8_t *payload, uint16_t len, uint8_t *out) {
         return proto_status_only(
             out, proto_motion_status(app_motion_position(value * 0.01745329252f, 0.0f, 0.0f)));
 
+    case MP_CTRL_SET_OUTPUT_ZERO_NOW:
+        if (app_foc_stop_pending() || (app_foc_get_state() != APP_FOC_STATE_OFF)) {
+            return proto_status_only(out, MP_STATUS_LOCKED);
+        }
+        return proto_status_only(
+            out, (app_encoder_set_zero(APP_ENCODER_OUTPUT) == 0) ? MP_STATUS_OK
+                                                                  : MP_STATUS_BUSY);
+
+    case MP_CTRL_SET_OUTPUT_ZERO_ABS:
+        if (!foc_finite(value)) {
+            return proto_status_only(out, MP_STATUS_RANGE_ERR);
+        }
+        if (app_foc_stop_pending() || (app_foc_get_state() != APP_FOC_STATE_OFF)) {
+            return proto_status_only(out, MP_STATUS_LOCKED);
+        }
+        return proto_status_only(
+            out, (app_encoder_set_zero_angle(APP_ENCODER_OUTPUT, value) == 0)
+                     ? MP_STATUS_OK
+                     : MP_STATUS_BUSY);
+
     case MP_CTRL_ENTER_DFU:
         /* 联锁：FOC OFF 且无停机挂起（桥必须已断开）。
          * 应答先出队，约 50ms 后写启动邮箱并软复位（见 service 的延迟段）。 */
@@ -759,6 +786,179 @@ static uint16_t proto_ctrl(const uint8_t *payload, uint16_t len, uint8_t *out) {
         /* SET_FREQ / SET_MOD / SET_OUTPUT_ZERO_NOW / SET_OUTPUT_ZERO_ABS */
         return proto_status_only(out, MP_STATUS_UNSUPPORTED);
     }
+}
+
+static float tune_arg_f32(const uint8_t *payload, uint16_t len, uint16_t offset) {
+    union { float f; uint32_t u; } bits;
+    if ((uint32_t) offset + 4U > len) return 0.0f;
+    bits.u = (uint32_t) payload[offset]
+             | ((uint32_t) payload[offset + 1U] << 8)
+             | ((uint32_t) payload[offset + 2U] << 16)
+             | ((uint32_t) payload[offset + 3U] << 24);
+    return bits.f;
+}
+
+static uint16_t tune_fill_status(uint8_t kind, uint8_t *out) {
+    uint8_t flags = 0U;
+    uint8_t failure = 0U;
+    float progress = 0.0f;
+    uint32_t elapsed = 0U;
+    float f[8] = {0};
+    uint32_t u[4] = {0};
+
+    if (kind == MP_TUNE_KIND_ENCODER) {
+        app_motor_identify_result_t r;
+        app_motor_identify_get_result(&r);
+        if (r.active) flags |= MP_TUNE_FLAG_ACTIVE;
+        if (r.done) flags |= MP_TUNE_FLAG_DONE | MP_TUNE_FLAG_VALID;
+        if (r.failed) flags |= MP_TUNE_FLAG_FAILED;
+        failure = (uint8_t) r.fail_reason;
+        progress = r.progress;
+        elapsed = r.elapsed_ms;
+        f[0] = r.offset_rad; f[1] = r.direction; f[2] = r.quality; f[3] = r.ratio_err;
+        f[4] = r.verify_max_deg; f[5] = r.i_peak_a; f[6] = r.probe_travel_rad;
+        f[7] = r.verify_mean_deg;
+    } else if (kind == MP_TUNE_KIND_CURRENT) {
+        app_current_identify_result_t r;
+        app_current_identify_get_result(&r);
+        if (r.active) flags |= MP_TUNE_FLAG_ACTIVE;
+        if (r.done) flags |= MP_TUNE_FLAG_DONE | MP_TUNE_FLAG_VALID;
+        if (r.failed) flags |= MP_TUNE_FLAG_FAILED;
+        failure = (uint8_t) r.reason;
+        progress = r.progress;
+        elapsed = r.elapsed_ms;
+        f[0] = r.rs_ohm; f[1] = r.ld_h; f[2] = r.kp; f[3] = r.ki;
+        f[4] = r.bandwidth_hz; f[5] = r.rs_residual_v; f[6] = r.ld_residual_a;
+    } else if (kind == MP_TUNE_KIND_INERTIA) {
+        app_inertia_identify_snapshot_t r;
+        app_inertia_identify_get_snapshot(&r);
+        if (r.busy) flags |= MP_TUNE_FLAG_ACTIVE | MP_TUNE_FLAG_BUSY;
+        if (r.state == APP_INERTIA_IDENTIFY_DONE) flags |= MP_TUNE_FLAG_DONE;
+        if (r.state == APP_INERTIA_IDENTIFY_FAILED) flags |= MP_TUNE_FLAG_FAILED;
+        if (r.result_valid) flags |= MP_TUNE_FLAG_VALID;
+        if (r.applied) flags |= MP_TUNE_FLAG_APPLIED;
+        failure = (uint8_t) r.failure;
+        progress = r.progress;
+        elapsed = r.elapsed_ms;
+        f[0] = r.result.j_total_kgm2; f[1] = r.result.j_load_kgm2;
+        f[2] = r.result.j_rotor_reflected_kgm2; f[3] = r.median_j_total_kgm2;
+        f[4] = r.mad_j_total_kgm2; f[5] = r.spread_ratio; f[6] = r.torque_nm;
+        f[7] = r.speed_peak_rad_s;
+        u[0] = r.valid_runs; u[1] = r.run_count; u[2] = r.point_count;
+    } else if (kind == MP_TUNE_KIND_COGGING) {
+        app_cogging_identify_snapshot_t r;
+        app_cogging_identify_get_snapshot(&r);
+        if (r.busy) flags |= MP_TUNE_FLAG_ACTIVE | MP_TUNE_FLAG_BUSY;
+        if (r.state == APP_COGGING_IDENTIFY_DONE) flags |= MP_TUNE_FLAG_DONE;
+        if (r.state == APP_COGGING_IDENTIFY_FAILED) flags |= MP_TUNE_FLAG_FAILED;
+        if (r.result_valid) flags |= MP_TUNE_FLAG_VALID;
+        failure = (uint8_t) r.failure;
+        progress = r.progress;
+        elapsed = r.elapsed_ms;
+        f[0] = r.rotor_stats.rms_nm; f[1] = r.rotor_stats.peak_to_peak_nm;
+        f[2] = r.output_stats.rms_nm; f[3] = r.output_stats.peak_to_peak_nm;
+        f[4] = r.speed_rad_s; f[5] = r.travel_rad; f[6] = r.speed_cmd_rad_s;
+        u[0] = r.samples; u[1] = r.point_count; u[2] = r.point_index;
+    } else if (kind == MP_TUNE_KIND_FRICTION) {
+        app_friction_identify_snapshot_t r;
+        app_friction_identify_get_snapshot(&r);
+        if (r.state == APP_FRICTION_IDENTIFY_SETTLING
+            || r.state == APP_FRICTION_IDENTIFY_SAMPLING) {
+            flags |= MP_TUNE_FLAG_ACTIVE | MP_TUNE_FLAG_BUSY;
+        }
+        if (r.state == APP_FRICTION_IDENTIFY_DONE) flags |= MP_TUNE_FLAG_DONE;
+        if (r.state == APP_FRICTION_IDENTIFY_FAILED) flags |= MP_TUNE_FLAG_FAILED;
+        if (r.result_valid) flags |= MP_TUNE_FLAG_VALID;
+        failure = (uint8_t) r.failure;
+        progress = r.progress;
+        elapsed = r.elapsed_ms;
+        f[0] = r.result.coulomb_nm; f[1] = r.result.viscous_nm_per_rad_s;
+        f[2] = r.residual_rms_nm; f[3] = r.asymmetry_nm;
+        u[0] = r.good_count; u[1] = r.bad_count; u[2] = r.hold_count;
+    } else {
+        return proto_status_only(out, MP_STATUS_BAD_PARAM);
+    }
+
+    memset(out, 0, 60U);
+    out[0] = MP_STATUS_OK;
+    out[1] = kind;
+    out[2] = flags;
+    out[3] = failure;
+    put_f32(&out[4], progress);
+    put_u32(&out[8], elapsed);
+    for (uint8_t i = 0U; i < 8U; i++) put_f32(&out[12U + 4U * i], f[i]);
+    for (uint8_t i = 0U; i < 4U; i++) put_u32(&out[44U + 4U * i], u[i]);
+    return 60U;
+}
+
+static uint16_t proto_tune_ctrl(const uint8_t *payload, uint16_t len, uint8_t *out) {
+    if (len < 2U) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+    const uint8_t op = payload[0];
+    const uint8_t kind = payload[1];
+    int rc = -1;
+
+    if (kind > MP_TUNE_KIND_FRICTION) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+    switch (op) {
+    case MP_TUNE_OP_STATUS: return tune_fill_status(kind, out);
+    case MP_TUNE_OP_START:
+        switch (kind) {
+        case MP_TUNE_KIND_ENCODER: rc = app_motor_identify_start(); break;
+        case MP_TUNE_KIND_CURRENT: rc = app_current_identify_start(); break;
+        case MP_TUNE_KIND_INERTIA:
+            rc = app_inertia_identify_start(tune_arg_f32(payload, len, 2U)); break;
+        case MP_TUNE_KIND_COGGING: {
+            float speed = tune_arg_f32(payload, len, 2U);
+            uint16_t revs = (uint16_t) tune_arg_f32(payload, len, 6U);
+            rc = app_cogging_identify_start(speed, revs);
+            break;
+        }
+        case MP_TUNE_KIND_FRICTION:
+            rc = app_friction_identify_start(tune_arg_f32(payload, len, 2U)); break;
+        default: break;
+        }
+        break;
+    case MP_TUNE_OP_ABORT:
+        switch (kind) {
+        case MP_TUNE_KIND_ENCODER: app_motor_identify_abort(); rc = 0; break;
+        case MP_TUNE_KIND_CURRENT: app_current_identify_abort(); rc = 0; break;
+        case MP_TUNE_KIND_INERTIA: app_inertia_identify_abort(); rc = 0; break;
+        case MP_TUNE_KIND_COGGING: app_cogging_identify_abort(); rc = 0; break;
+        case MP_TUNE_KIND_FRICTION: app_friction_identify_abort(); rc = 0; break;
+        default: break;
+        }
+        break;
+    case MP_TUNE_OP_APPLY:
+        switch (kind) {
+        case MP_TUNE_KIND_ENCODER: rc = app_motor_identify_apply(); break;
+        case MP_TUNE_KIND_CURRENT: rc = app_current_identify_apply(); break;
+        case MP_TUNE_KIND_INERTIA: rc = app_inertia_identify_apply(); break;
+        case MP_TUNE_KIND_COGGING: rc = app_cogging_identify_apply(); break;
+        case MP_TUNE_KIND_FRICTION: rc = app_friction_identify_apply(); break;
+        default: break;
+        }
+        break;
+    case MP_TUNE_OP_SAVE:
+        switch (kind) {
+        case MP_TUNE_KIND_ENCODER: rc = app_motor_identify_save(); break;
+        case MP_TUNE_KIND_CURRENT: rc = app_current_identify_save(); break;
+        case MP_TUNE_KIND_INERTIA: rc = app_inertia_identify_save(); break;
+        case MP_TUNE_KIND_COGGING: rc = app_cogging_store_save(); break;
+        case MP_TUNE_KIND_FRICTION: rc = app_friction_identify_save(); break;
+        default: break;
+        }
+        break;
+    case MP_TUNE_OP_CLEAR:
+        if (kind == MP_TUNE_KIND_CURRENT) rc = app_current_identify_clear();
+        else if (kind == MP_TUNE_KIND_COGGING) rc = app_cogging_store_clear();
+        else return proto_status_only(out, MP_STATUS_UNSUPPORTED);
+        break;
+    default: return proto_status_only(out, MP_STATUS_BAD_CMD);
+    }
+    if (rc != 0) {
+        return proto_status_only(out, (rc == -3 || rc == -2) ? MP_STATUS_LOCKED
+                                                             : MP_STATUS_BUSY);
+    }
+    return tune_fill_status(kind, out);
 }
 
 /* ============================================================================
@@ -988,6 +1188,9 @@ static uint16_t proto_dispatch(uint8_t cmd, const uint8_t *payload, uint16_t len
 
     case MP_CMD_BOOT_CTRL:
         return proto_boot_ctrl(payload, len, out);
+
+    case MP_CMD_TUNE_CTRL:
+        return proto_tune_ctrl(payload, len, out);
 
     default:
         return proto_status_only(out, MP_STATUS_BAD_CMD);

@@ -187,6 +187,14 @@ int app_encoder_read_reg(app_encoder_id_t id, uint8_t addr, uint8_t* val);
 int app_encoder_set_zero(app_encoder_id_t id);
 
 /**
+ * @brief 把当前机械角设置为指定显示角度并保存软件零点。
+ * @param id 编码器通道（出轴零点使用 APP_ENCODER_OUTPUT）
+ * @param deg 目标显示角度 [deg]（自动按 0..360 环绕）
+ * @return 0 成功，-1 失败
+ */
+int app_encoder_set_zero_angle(app_encoder_id_t id, float deg);
+
+/**
  * @brief 清除软件零点（偏移归零并写回 flash）。
  * @return 0 成功，-1 失败
  */

@@ -159,11 +159,16 @@ class HostTunePage extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               SizedBox(
+                height: 360,
+                child: _AutoTunePanel(state: state, onLog: onLog),
+              ),
+              const SizedBox(height: 6),
+              SizedBox(
                 height: 220,
                 child: HostPanel(
-                  index: 'B5',
-                  title: '阶跃响应',
-                  latin: 'STEP RESPONSE',
+                  index: 'B7',
+                  title: '阶跃响应（预览）',
+                  latin: 'STEP RESPONSE PREVIEW',
                   trailing: HostChip(label: 'SIMULATED', color: p.valueOrange),
                   footer: const HostPanelFoot(
                     left: 'AMPLITUDE 1.0 · RISE 18 ms · SETTLING 86 ms',
@@ -218,6 +223,420 @@ class _TuneCard extends StatelessWidget {
               if (i != fields.length - 1) const SizedBox(height: 5),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AutoTunePanel extends StatefulWidget {
+  const _AutoTunePanel({required this.state, required this.onLog});
+  final AppState state;
+  final void Function(String kind, String message) onLog;
+  @override
+  State<_AutoTunePanel> createState() => _AutoTunePanelState();
+}
+
+class _AutoTunePanelState extends State<_AutoTunePanel> {
+  static const List<(int, String)> _types = <(int, String)>[
+    (0, '电角度'),
+    (1, '电流环'),
+    (2, '负载惯量'),
+    (3, '齿槽表'),
+    (4, '摩擦'),
+  ];
+  int _kind = 0;
+  TuneStatusDto? _status;
+  Timer? _poll;
+  bool _busy = false;
+  final _maxCurrent = TextEditingController(text: '2.0');
+  final _speed = TextEditingController(text: '2.0');
+  final _revs = TextEditingController(text: '4');
+  final _tolerance = TextEditingController(text: '0.35');
+
+  @override
+  void initState() {
+    super.initState();
+    Future<void>.microtask(_refresh);
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _maxCurrent.dispose();
+    _speed.dispose();
+    _revs.dispose();
+    _tolerance.dispose();
+    super.dispose();
+  }
+
+  bool get _valid => (_status?.flags ?? 0) & 0x08 != 0;
+  String get _name => _types.firstWhere((e) => e.$1 == _kind).$2;
+
+  String get _stateText {
+    final s = _status;
+    if (s == null) return 'NO DATA';
+    if (s.flags & 0x20 != 0) return 'RUNNING';
+    if (s.flags & 0x04 != 0) return 'FAILED';
+    if (s.flags & 0x02 != 0) return 'DONE';
+    return 'IDLE';
+  }
+
+  Color _stateColor(GuiPalette p) {
+    final s = _status;
+    if (s == null) return p.fgMute;
+    if (s.flags & 0x04 != 0) return p.stFault;
+    if (s.flags & 0x20 != 0) return p.stWarn;
+    if (s.flags & 0x02 != 0) return p.stNormal;
+    return p.fgDim;
+  }
+
+  Future<void> _refresh() async {
+    if (!widget.state.connected) {
+      if (mounted) setState(() => _status = null);
+      return;
+    }
+    final s = await widget.state.tuneControl(0, _kind);
+    if (!mounted || s == null) return;
+    setState(() => _status = s);
+    if (s.flags & 0x01 != 0) {
+      _poll?.cancel();
+      _poll = Timer.periodic(
+        const Duration(milliseconds: 300),
+        (_) => _refresh(),
+      );
+    } else {
+      _poll?.cancel();
+      _poll = null;
+    }
+  }
+
+  List<double> get _startArgs => switch (_kind) {
+    2 => <double>[double.tryParse(_maxCurrent.text) ?? 2.0],
+    3 => <double>[
+      double.tryParse(_speed.text) ?? 2.0,
+      double.tryParse(_revs.text) ?? 4.0,
+    ],
+    4 => <double>[double.tryParse(_tolerance.text) ?? 0.35],
+    _ => const <double>[],
+  };
+
+  Future<void> _run(int op, [List<double> args = const <double>[]]) async {
+    if (!widget.state.connected) {
+      showGuiToast(context, '请先连接设备', tone: ToastTone.warn);
+      return;
+    }
+    setState(() => _busy = true);
+    final s = await widget.state.tuneControl(op, _kind, args: args);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (s != null) _status = s;
+    });
+    if (s == null) {
+      showGuiToast(
+        context,
+        '自整定请求失败：${widget.state.lastError}',
+        tone: ToastTone.error,
+      );
+      return;
+    }
+    if (op == 1 && s.flags & 0x01 != 0) {
+      widget.onLog('TUNE', '$_name 自整定开始');
+      showGuiToast(context, '$_name 自整定已启动', tone: ToastTone.info);
+      _refresh();
+    } else if (op == 2) {
+      _poll?.cancel();
+      _poll = null;
+      widget.onLog('TUNE', '$_name 自整定已中止');
+    }
+  }
+
+  Future<void> _enableFoc() async {
+    final ok = await widget.state.ctrlStart();
+    if (!mounted) return;
+    showGuiToast(
+      context,
+      ok ? 'FOC 已使能' : 'FOC 使能失败：${widget.state.lastError}',
+      tone: ok ? ToastTone.success : ToastTone.error,
+    );
+  }
+
+  Future<void> _stopFoc() async {
+    final ok = await widget.state.ctrlStop();
+    if (!mounted) return;
+    showGuiToast(
+      context,
+      ok ? 'FOC 已停止' : 'FOC 停止失败：${widget.state.lastError}',
+      tone: ok ? ToastTone.info : ToastTone.error,
+    );
+  }
+
+  List<(String, String)> _results() {
+    final s = _status;
+    if (s == null) return const <(String, String)>[('状态', '无数据')];
+    String f(double v, [int digits = 3]) => v.toStringAsFixed(digits);
+    return switch (_kind) {
+      0 => <(String, String)>[
+        ('电角度偏移', '${f(s.f0, 4)} rad'),
+        ('方向', f(s.f1, 0)),
+        ('质量', f(s.f2)),
+        ('极对/传动误差', '${f(s.f3 * 100, 2)} %'),
+        ('验证峰值', '${f(s.f4, 2)} °'),
+        ('峰值电流', '${f(s.f5, 2)} A'),
+      ],
+      1 => <(String, String)>[
+        ('Rs', '${f(s.f0, 5)} Ω'),
+        ('Ld', '${f(s.f1, 6)} H'),
+        ('Kp', f(s.f2, 4)),
+        ('Ki', f(s.f3, 4)),
+        ('带宽', '${f(s.f4, 1)} Hz'),
+        ('Rs 残差', '${f(s.f5, 4)} V'),
+      ],
+      2 => <(String, String)>[
+        ('总惯量', '${f(s.f0, 6)} kg·m²'),
+        ('负载惯量', '${f(s.f1, 6)} kg·m²'),
+        ('转子反射', '${f(s.f2, 6)} kg·m²'),
+        ('中位值', f(s.f3, 6)),
+        ('MAD', f(s.f4, 6)),
+        ('有效/总采样', '${s.u0}/${s.u1}'),
+      ],
+      3 => <(String, String)>[
+        ('转子 RMS', '${f(s.f0, 4)} N·m'),
+        ('转子峰峰值', '${f(s.f1, 4)} N·m'),
+        ('出轴 RMS', '${f(s.f2, 4)} N·m'),
+        ('出轴峰峰值', '${f(s.f3, 4)} N·m'),
+        ('采样数', '${s.u0}'),
+        ('点位', '${s.u2 + 1}/${s.u1}'),
+      ],
+      _ => <(String, String)>[
+        ('库仑摩擦', '${f(s.f0, 4)} N·m'),
+        ('粘性摩擦', '${f(s.f1, 6)} N·m/(rad/s)'),
+        ('残差 RMS', '${f(s.f2, 4)} N·m'),
+        ('正反不对称', '${f(s.f3, 4)} N·m'),
+        ('有效/坏样本', '${s.u0}/${s.u1}'),
+      ],
+    };
+  }
+
+  Widget _param(String label, TextEditingController controller) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(label, style: t.label.copyWith(fontSize: 9, color: p.fgMute)),
+        const SizedBox(width: 5),
+        SizedBox(
+          width: 70,
+          height: 24,
+          child: TextField(
+            controller: controller,
+            keyboardType: const TextInputType.numberWithOptions(
+              signed: true,
+              decimal: true,
+            ),
+            style: t.dense.copyWith(fontSize: 10, color: p.fgStrong),
+            decoration: const InputDecoration(
+              isDense: true,
+              contentPadding: EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    final s = _status;
+    return HostPanel(
+      index: 'B6',
+      title: '自整定',
+      latin: 'AUTO TUNING',
+      trailing: HostChip(
+        label: _stateText,
+        color: _stateColor(p),
+        filled: true,
+      ),
+      footer: const HostPanelFoot(
+        left: 'FOC READY · AXIS FREE · 结果先 APPLY 再 SAVE',
+        right: 'STATUS READBACK · 300 ms',
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: <Widget>[
+                for (final (id, name) in _types)
+                  _TunePick(
+                    label: name,
+                    active: _kind == id,
+                    onTap: _busy
+                        ? null
+                        : () {
+                            _poll?.cancel();
+                            _poll = null;
+                            setState(() {
+                              _kind = id;
+                              _status = null;
+                            });
+                            _refresh();
+                          },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: LinearProgressIndicator(
+                    value: (s?.progress ?? 0).clamp(0.0, 1.0),
+                    minHeight: 5,
+                    backgroundColor: p.lineDim,
+                    color: _stateColor(p),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  s == null
+                      ? 'WAIT'
+                      : '${(s.progress * 100).toStringAsFixed(0)}% · ${(s.elapsedMs / 1000).toStringAsFixed(1)}s',
+                  style: t.dense.copyWith(fontSize: 10, color: p.fgDim),
+                ),
+                if (s != null && s.failure != 0) ...<Widget>[
+                  const SizedBox(width: 8),
+                  Text(
+                    'FAIL ${s.failure}',
+                    style: t.dense.copyWith(fontSize: 10, color: p.stFault),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 5),
+            Wrap(
+              spacing: 5,
+              runSpacing: 5,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                GuiButton(
+                  label: '开始',
+                  variant: GuiButtonVariant.primary,
+                  onPressed: _busy ? null : () => _run(1, _startArgs),
+                ),
+                GuiButton(label: '中止', onPressed: _busy ? null : () => _run(2)),
+                GuiButton(
+                  label: 'FOC 使能',
+                  onPressed: _busy ? null : _enableFoc,
+                ),
+                GuiButton(label: '停止', onPressed: _busy ? null : _stopFoc),
+                GuiButton(
+                  label: '应用',
+                  onPressed: _busy || !_valid ? null : () => _run(3),
+                ),
+                GuiButton(
+                  label: '保存',
+                  onPressed: _busy || !_valid ? null : () => _run(4),
+                ),
+                if (_kind == 1 || _kind == 3)
+                  GuiButton(
+                    label: '清除',
+                    onPressed: _busy ? null : () => _run(5),
+                  ),
+                GuiButton(label: '刷新', onPressed: _busy ? null : _refresh),
+              ],
+            ),
+            if (_kind >= 2) ...<Widget>[
+              const SizedBox(height: 5),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: <Widget>[
+                  if (_kind == 2) _param('最大电流 A', _maxCurrent),
+                  if (_kind == 3) ...<Widget>[
+                    _param('速度 rad/s', _speed),
+                    _param('每向圈数', _revs),
+                  ],
+                  if (_kind == 4) _param('容差', _tolerance),
+                ],
+              ),
+            ],
+            const SizedBox(height: 5),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: <Widget>[
+                    for (final (k, v) in _results())
+                      SizedBox(
+                        width: 190,
+                        child: Row(
+                          children: <Widget>[
+                            Text(
+                              k,
+                              style: t.label.copyWith(
+                                fontSize: 10,
+                                color: p.fgMute,
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              v,
+                              style: t.dense.copyWith(
+                                fontSize: 10,
+                                color: p.fgStrong,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TunePick extends StatelessWidget {
+  const _TunePick({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final t = GuiTypeScale.of(context);
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? p.accent.withValues(alpha: 0.16) : p.bgBase,
+          border: Border.all(color: active ? p.accent : p.lineDim),
+        ),
+        child: Text(
+          label,
+          style: t.body.copyWith(
+            fontSize: 10,
+            color: active ? p.fgStrong : p.fgDim,
+          ),
         ),
       ),
     );
