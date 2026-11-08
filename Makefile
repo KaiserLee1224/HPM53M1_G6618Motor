@@ -139,7 +139,7 @@ configure:
 		echo "Use: make BOARD=<board_name>"; \
 		exit 1; \
 	fi
-	cmake -S $(APP_DIR) -B $(BUILD_DIR) $(CMAKE_ARGS)
+	cmake --fresh -S $(APP_DIR) -B $(BUILD_DIR) $(CMAKE_ARGS)
 
 build-core: configure
 	@echo ""
@@ -224,7 +224,7 @@ flash-info:
 # 槽构建：$(1)=slot id，$(2)=build dir，$(3)=槽名（active/backup）
 define build_slot
 	@echo "[SLOT $(3)] configure + build (APP_SLOT_ID=$(1))"
-	cmake -S $(APP_DIR) -B $(2) $(CMAKE_ARGS) -DAPP_SLOT_ID=$(1)
+	cmake --fresh -S $(APP_DIR) -B $(2) $(CMAKE_ARGS) -DAPP_SLOT_ID=$(1)
 	cmake --build $(2) -j
 	cp $(2)/output/demo.elf $(OUTPUT_DIR)/slot_$(3).elf
 	$(PYTHON) $(GEN_IMAGE_HEADER) --input $(2)/output/demo.bin \
@@ -235,7 +235,7 @@ endef
 bootloader:
 	@mkdir -p $(OUTPUT_DIR) $(OTA_OUTPUT_DIR)
 	@echo "[BOOTLOADER] configure + build"
-	cmake -S $(ROOT_DIR)/bootloader -B $(BOOTLOADER_BUILD_DIR) $(CMAKE_ARGS)
+	cmake --fresh -S $(ROOT_DIR)/bootloader -B $(BOOTLOADER_BUILD_DIR) $(CMAKE_ARGS)
 	cmake --build $(BOOTLOADER_BUILD_DIR) -j
 	cp $(BOOTLOADER_BUILD_DIR)/output/demo.bin $(OUTPUT_DIR)/bootloader.bin
 	cp $(BOOTLOADER_BUILD_DIR)/output/demo.elf $(OUTPUT_DIR)/bootloader.elf
