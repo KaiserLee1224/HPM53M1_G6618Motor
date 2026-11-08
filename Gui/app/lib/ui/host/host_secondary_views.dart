@@ -1161,6 +1161,16 @@ class _HostDfuPageState extends State<HostDfuPage> {
       );
       return;
     }
+    final target = _dfuTargetSlot;
+    if (target != null && info.slot != target) {
+      final want = target == 0 ? 'slot_active.bin' : 'slot_backup.bin';
+      showGuiToast(
+        context,
+        '镜像槽位 ${info.slot == 0 ? 'A' : 'B'} 与 DFU 目标 ${target == 0 ? 'A' : 'B'} 不匹配，请选择 $want',
+        tone: ToastTone.error,
+      );
+      return;
+    }
     setState(() {
       _busy = true;
       _dfuProgress = 0;

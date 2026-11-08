@@ -47,6 +47,78 @@ impl DfuStatus {
     }
 }
 
+fn dfu_label(info: &nusb::DeviceInfo) -> String {
+    let mut label = info
+        .interfaces()
+        .find_map(|i| i.interface_string().map(str::to_string))
+        .unwrap_or_default();
+    if label.is_empty() {
+        if let Ok(dev) = info.open().wait() {
+            if let Ok(s) = dev
+                .get_string_descriptor(
+                    NonZeroU8::new(4).unwrap(),
+                    0x0409,
+                    Duration::from_millis(600),
+                )
+                .wait()
+            {
+                label = s;
+            }
+        }
+    }
+    if label.is_empty() {
+        label = info
+            .product_string()
+            .unwrap_or("G6618 DFU Bootloader")
+            .to_string();
+    }
+    label
+}
+
+fn slot_from_label(label: &str) -> Option<u8> {
+    if label.contains("(B)") || label.contains("BACKUP") {
+        Some(1)
+    } else if label.contains("(A)") || label.contains("ACTIVE") {
+        Some(0)
+    } else {
+        None
+    }
+}
+
+fn slot_name(slot: u8) -> &'static str {
+    match slot {
+        0 => "A",
+        1 => "B",
+        _ => "?",
+    }
+}
+
+fn image_slot(image: &[u8]) -> Result<u8, String> {
+    if image.len() < 64 {
+        return Err(format!("image too small: {} < 64", image.len()));
+    }
+    let u16_at = |o: usize| u16::from_le_bytes(image[o..o + 2].try_into().unwrap());
+    let u32_at = |o: usize| u32::from_le_bytes(image[o..o + 4].try_into().unwrap());
+    if u32_at(0) != 0x0A4D_5048 || u32_at(4) != 0x4749_4D47 {
+        return Err("bad image signature/magic".to_string());
+    }
+    if u16_at(8) != 1 {
+        return Err(format!("unsupported image header version {}", u16_at(8)));
+    }
+    let slot = u16_at(10) as u8;
+    if slot > 1 {
+        return Err(format!("bad image slot {slot}"));
+    }
+    let expected_base = if slot == 0 { 0x8002_0000u32 } else { 0x8008_F000u32 };
+    if u32_at(24) != expected_base {
+        return Err(format!("image load address 0x{:08X} != slot base", u32_at(24)));
+    }
+    if u32_at(16) as usize + 64 != image.len() {
+        return Err("image payload length does not match file size".to_string());
+    }
+    Ok(slot)
+}
+
 pub fn list_dfu_devices() -> Result<Vec<DfuDeviceDto>, String> {
     let mut out = Vec::new();
     for info in nusb::list_devices()
@@ -54,41 +126,11 @@ pub fn list_dfu_devices() -> Result<Vec<DfuDeviceDto>, String> {
         .map_err(|e| format!("DFU enumerate: {e}"))?
     {
         if info.vendor_id() == VID && info.product_id() == PID {
-            let mut label = info
-                .interfaces()
-                .find_map(|i| i.interface_string().map(str::to_string))
-                .unwrap_or_default();
-            if label.is_empty() {
-                if let Ok(dev) = info.open().wait() {
-                    if let Ok(s) = dev
-                        .get_string_descriptor(
-                            NonZeroU8::new(4).unwrap(),
-                            0x0409,
-                            Duration::from_millis(600),
-                        )
-                        .wait()
-                    {
-                        label = s;
-                    }
-                }
-            }
-            if label.is_empty() {
-                label = info
-                    .product_string()
-                    .unwrap_or("G6618 DFU Bootloader")
-                    .to_string();
-            }
-            let target_slot = if label.contains("(B)") || label.contains("BACKUP") {
-                Some(1)
-            } else if label.contains("(A)") || label.contains("ACTIVE") {
-                Some(0)
-            } else {
-                None
-            };
+            let label = dfu_label(&info);
             out.push(DfuDeviceDto {
                 serial: info.serial_number().unwrap_or("").to_string(),
-                product: label,
-                target_slot,
+                product: label.clone(),
+                target_slot: slot_from_label(&label),
             });
         }
     }
@@ -204,6 +246,21 @@ where
                 && serial.is_none_or(|want| d.serial_number() == Some(want))
         })
         .ok_or_else(|| "G6618 DFU device 34B7:6619 not found".to_string())?;
+    let label = dfu_label(&info);
+    let target = slot_from_label(&label).ok_or_else(|| {
+        format!(
+            "cannot determine DFU target slot from '{label}'; enter DFU again and refresh"
+        )
+    })?;
+    let image_slot = image_slot(&image)?;
+    if image_slot != target {
+        let want = if target == 0 { "slot_active.bin" } else { "slot_backup.bin" };
+        return Err(format!(
+            "image slot {} does not match DFU target {}; select {want}",
+            slot_name(image_slot),
+            slot_name(target)
+        ));
+    }
     let device = info.open().wait().map_err(|e| format!("DFU open: {e}"))?;
     let iface = device
         .claim_interface(IFACE)
