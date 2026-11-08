@@ -339,6 +339,9 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
   static final Set<String> _captured = <String>{};
   static int _nextId = 1;
   int? _selectedId;
+  bool _runActive = false;
+  bool _autoStopped = false;
+  bool _applied = false;
   final _maxCurrent = TextEditingController(text: '2.0');
   final _speed = TextEditingController(text: '2.0');
   final _revs = TextEditingController(text: '4');
@@ -424,6 +427,11 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
       _records.add(rec);
       _selectedId ??= rec.id;
     });
+    if (_runActive && !_autoStopped) {
+      _autoStopped = true;
+      _runActive = false;
+      unawaited(_stopFoc(quiet: true));
+    }
     widget.onLog(
       'TUNE',
       '$_name 结果 #${rec.id} 已缓存，推荐度 ${rec.score.toStringAsFixed(1)}',
@@ -481,14 +489,23 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
       );
       return;
     }
+    if (op == 1) {
+      _runActive = true;
+      _autoStopped = false;
+    }
     _captureIfDone(s);
     if (op == 1 && s.flags & 0x01 != 0) {
+      _runActive = true;
+      _autoStopped = false;
+      _applied = false;
       widget.onLog('TUNE', '$_name 自整定开始');
       showGuiToast(context, '$_name 自整定已启动', tone: ToastTone.info);
       _refresh();
     } else if (op == 2) {
       _poll?.cancel();
       _poll = null;
+      _runActive = false;
+      unawaited(_stopFoc(quiet: true));
       widget.onLog('TUNE', '$_name 自整定已中止');
     }
   }
@@ -497,13 +514,24 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
     final rec = _selectedRecord;
     if (rec == null) return;
     if (rec.kind == 3) {
-      showGuiToast(
-        context,
-        '齿槽/传动表历史结果暂不支持跨运行应用，请在该次整定后立即 APPLY',
-        tone: ToastTone.warn,
-      );
+      final latest = _currentRecords
+          .where((r) => r.kind == 3)
+          .fold<_TuneRecord?>(
+            null,
+            (best, r) => best == null || r.id > best.id ? r : best,
+          );
+      if (latest?.id != rec.id) {
+        showGuiToast(
+          context,
+          '齿槽/传动表只能应用最近一次当前结果，旧历史表不可回放',
+          tone: ToastTone.warn,
+        );
+        return;
+      }
+      await _applyCurrent();
       return;
     }
+    await _ensureFocOff();
     setState(() => _busy = true);
     final s = await widget.state.tuneControl(6, rec.kind, args: rec.applyArgs);
     if (!mounted) return;
@@ -518,6 +546,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
         tone: ToastTone.error,
       );
     } else {
+      _applied = true;
       widget.onLog('TUNE', '已应用历史结果 #${rec.id}');
       showGuiToast(context, '已应用历史结果 #${rec.id}', tone: ToastTone.success);
     }
@@ -532,6 +561,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
   }
 
   Future<void> _enableFoc() async {
+    _autoStopped = false;
     final ok = await widget.state.ctrlStart();
     if (!mounted) return;
     showGuiToast(
@@ -541,14 +571,70 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
     );
   }
 
-  Future<void> _stopFoc() async {
+  Future<void> _stopFoc({bool quiet = false}) async {
+    _runActive = false;
     final ok = await widget.state.ctrlStop();
-    if (!mounted) return;
+    if (!mounted || quiet) return;
     showGuiToast(
       context,
       ok ? 'FOC 已停止' : 'FOC 停止失败：${widget.state.lastError}',
       tone: ok ? ToastTone.info : ToastTone.error,
     );
+  }
+
+  Future<void> _ensureFocOff() async {
+    await widget.state.ctrlStop();
+    // FOC stop is asynchronous on the MCU; give the stop window time to land
+    // before APPLY/SAVE touches the parameter store.
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    _runActive = false;
+  }
+
+  Future<void> _applyCurrent() async {
+    if (_busy || !_valid) return;
+    await _ensureFocOff();
+    if (!mounted) return;
+    setState(() => _busy = true);
+    final s = await widget.state.tuneControl(3, _kind);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (s != null) _status = s;
+    });
+    if (s == null) {
+      showGuiToast(
+        context,
+        '应用失败：${widget.state.lastError}',
+        tone: ToastTone.error,
+      );
+    } else {
+      _applied = true;
+      widget.onLog('TUNE', '$_name 当前结果已应用（RAM）');
+      showGuiToast(context, '已应用当前结果，下一步可保存', tone: ToastTone.success);
+    }
+  }
+
+  Future<void> _saveCurrent() async {
+    if (_busy || !_valid || !_applied) return;
+    await _ensureFocOff();
+    if (!mounted) return;
+    setState(() => _busy = true);
+    final s = await widget.state.tuneControl(4, _kind);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (s != null) _status = s;
+    });
+    if (s == null) {
+      showGuiToast(
+        context,
+        '保存失败：${widget.state.lastError}',
+        tone: ToastTone.error,
+      );
+    } else {
+      widget.onLog('TUNE', '$_name 结果已保存 flash');
+      showGuiToast(context, '整定结果已保存', tone: ToastTone.success);
+    }
   }
 
   List<(String, String)> _results() => _rowsFor(_status);
@@ -751,6 +837,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
                               _kind = id;
                               _status = null;
                               _selectedId = null;
+                              _applied = false;
                             });
                             _refresh();
                           },
@@ -791,24 +878,29 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
                 GuiButton(
+                  label: 'FOC 使能',
+                  onPressed: _busy ? null : _enableFoc,
+                ),
+                GuiButton(
                   label: '开始',
                   variant: GuiButtonVariant.primary,
                   onPressed: _busy ? null : () => _run(1, _startArgs),
                 ),
-                GuiButton(label: '中止', onPressed: _busy ? null : () => _run(2)),
                 GuiButton(
-                  label: 'FOC 使能',
-                  onPressed: _busy ? null : _enableFoc,
+                  label: '停止',
+                  onPressed: _busy ? null : () => _stopFoc(),
                 ),
-                GuiButton(label: '停止', onPressed: _busy ? null : _stopFoc),
                 GuiButton(
                   label: '应用',
-                  onPressed: _busy || !_valid ? null : () => _run(3),
+                  onPressed: _busy || !_valid ? null : _applyCurrent,
                 ),
                 GuiButton(
                   label: '保存',
-                  onPressed: _busy || !_valid ? null : () => _run(4),
+                  onPressed: _busy || !_valid || !_applied
+                      ? null
+                      : _saveCurrent,
                 ),
+                GuiButton(label: '中止', onPressed: _busy ? null : () => _run(2)),
                 if (_kind == 1 || _kind == 3)
                   GuiButton(
                     label: '清除',
