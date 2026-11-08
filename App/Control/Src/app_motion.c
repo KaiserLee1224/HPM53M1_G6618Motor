@@ -501,29 +501,35 @@ int app_motion_apply(void) {
     intf_sys_irq_restore(st);
     return 0;
 }
-int app_motion_zero(void) {
+int app_motion_zero_at(float target_rad) {
     uint32_t st = intf_sys_irq_save();
-    if (app_foc_get_state() != APP_FOC_STATE_OFF || !s_motion.calibrated || !motion_feedback_fresh()
+    if (!foc_finite(target_rad) || app_foc_get_state() != APP_FOC_STATE_OFF
+        || !s_motion.calibrated || !motion_feedback_fresh()
         || s_calibrated_direction != app_motor_params_current()->encoder.direction
         || s_motion.calibrating) {
         intf_sys_irq_restore(st);
         return -1;
     }
-    s_zero_rad = s_previous_angle;
+    target_rad = foc_wrap_2pi(target_rad);
+    s_zero_rad = foc_wrap_2pi(s_previous_angle - target_rad);
     s_motion.zero_valid = true;
     s_traj_primed = false;
     s_pos_filter = (algo_motion_pos_filter_t){0};
-    s_motion.shaft_rad = 0;
-    /* 机械零点同时是行程零点：连续角归零并重置 unwrap 基准 */
-    s_shaft_continuous_rad = 0;
-    s_continuous_prev_raw = 0;
+    s_motion.shaft_rad = target_rad;
+    /* 机械零点同时是行程零点：连续角从目标坐标重建 unwrap 基准 */
+    s_shaft_continuous_rad = target_rad;
+    s_continuous_prev_raw = target_rad;
     s_continuous_valid = true;
-    s_motion.shaft_continuous_rad = 0;
-    g_motion_shaft_angle_rad = 0;
-    g_motion_shaft_angle_deg = 0;
+    s_motion.shaft_continuous_rad = target_rad;
+    g_motion_shaft_angle_rad = target_rad;
+    g_motion_shaft_angle_deg = target_rad * (360.0f / FOC_TWO_PI_F);
     g_motion_shaft_angle_valid = 1;
     intf_sys_irq_restore(st);
     return 0;
+}
+
+int app_motion_zero(void) {
+    return app_motion_zero_at(0.0f);
 }
 int app_motion_save(void) {
     motion_record_t record;

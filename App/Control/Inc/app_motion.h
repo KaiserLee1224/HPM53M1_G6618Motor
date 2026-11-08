@@ -127,6 +127,8 @@ int app_motion_calibrate(void);
 int app_motion_apply(void);
 /** @brief OFF当前机械坐标置零 */
 int app_motion_zero(void);
+/** @brief OFF把当前出轴角设为指定机械坐标 [rad]（同步编码器显示零点） */
+int app_motion_zero_at(float target_rad);
 /** @brief OFF持久化相位/零点 */
 int app_motion_save(void);
 /** @brief 释放motion输出（零力矩请求并退出驱动）；不改变FOC状态/桥 */

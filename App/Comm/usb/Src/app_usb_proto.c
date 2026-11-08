@@ -757,9 +757,14 @@ static uint16_t proto_ctrl(const uint8_t *payload, uint16_t len, uint8_t *out) {
         if (app_foc_stop_pending() || (app_foc_get_state() != APP_FOC_STATE_OFF)) {
             return proto_status_only(out, MP_STATUS_LOCKED);
         }
-        return proto_status_only(
-            out, (app_encoder_set_zero(APP_ENCODER_OUTPUT) == 0) ? MP_STATUS_OK
-                                                                  : MP_STATUS_BUSY);
+        /* Capture the motion coordinate before flash writes: the motion loop
+         * freshness window is much shorter than a parameter-sector erase. */
+        if (app_motion_zero_at(0.0f) != 0
+            || app_encoder_set_zero(APP_ENCODER_OUTPUT) != 0
+            || app_motion_save() != 0) {
+            return proto_status_only(out, MP_STATUS_BUSY);
+        }
+        return proto_status_only(out, MP_STATUS_OK);
 
     case MP_CTRL_SET_OUTPUT_ZERO_ABS:
         if (!foc_finite(value)) {
@@ -768,10 +773,12 @@ static uint16_t proto_ctrl(const uint8_t *payload, uint16_t len, uint8_t *out) {
         if (app_foc_stop_pending() || (app_foc_get_state() != APP_FOC_STATE_OFF)) {
             return proto_status_only(out, MP_STATUS_LOCKED);
         }
-        return proto_status_only(
-            out, (app_encoder_set_zero_angle(APP_ENCODER_OUTPUT, value) == 0)
-                     ? MP_STATUS_OK
-                     : MP_STATUS_BUSY);
+        if (app_motion_zero_at(value * 0.01745329252f) != 0
+            || app_encoder_set_zero_angle(APP_ENCODER_OUTPUT, value) != 0
+            || app_motion_save() != 0) {
+            return proto_status_only(out, MP_STATUS_BUSY);
+        }
+        return proto_status_only(out, MP_STATUS_OK);
 
     case MP_CTRL_ENTER_DFU:
         /* 联锁：FOC OFF 且无停机挂起（桥必须已断开）。
