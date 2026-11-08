@@ -82,6 +82,9 @@ void app_friction_identify_get_snapshot(app_friction_identify_snapshot_t* out);
  * @return 0 = 成功；-1 = 结果无效/FOC 未 OFF
  */
 int app_friction_identify_apply(void);
+
+/** @brief 应用上位机选定的历史摩擦结果 */
+int app_friction_identify_apply_values(float coulomb_nm, float viscous_nm_per_rad_s);
 /** @brief 持久化当前参数（须 FOC OFF；通常 apply 后调用）；0成功 */
 int app_friction_identify_save(void);
 

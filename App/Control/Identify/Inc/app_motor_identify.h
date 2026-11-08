@@ -111,6 +111,9 @@ void app_motor_identify_run_once(void);
  */
 int app_motor_identify_apply(void);
 
+/** @brief 应用上位机选定的历史电角度结果 */
+int app_motor_identify_apply_values(float offset_rad, float direction);
+
 /** save 返回值：存在尚未 apply 的成功校准结果（防止把旧值误当新结果落盘） */
 #define APP_IDENTIFY_SAVE_PENDING (-2)
 

@@ -865,7 +865,7 @@ v1.5 起 `caps = PARAM_WRITE | CONTROL | STREAM = 0x00000007`。
 
 请求载荷：`op u8 | kind u8 | args...`。
 
-- `op`：`0=STATUS`、`1=START`、`2=ABORT`、`3=APPLY`、`4=SAVE`、`5=CLEAR`
+- `op`：`0=STATUS`、`1=START`、`2=ABORT`、`3=APPLY`、`4=SAVE`、`5=CLEAR`、`6=APPLY_SELECTED`
 - `kind`：`0=电角度`、`1=电流环 Rs/Ld/PI`、`2=负载惯量`、`3=齿槽/传动表`、`4=摩擦`
 
 启动参数：kind 0/1 无；kind 2 `max_current_a f32`；kind 3 `speed_rad_s f32 | revs f32`；
@@ -875,6 +875,7 @@ kind 4 `tolerance f32`。
 `kind u8 | flags u8 | failure u8 | progress f32 | elapsed_ms u32 | f[8] f32 | u[4] u32`。
 `flags`：bit0 active、bit1 done、bit2 failed、bit3 valid、bit4 applied、bit5 busy。
 各 kind 的 `f[]/u[]` 含义由上位机按类型解释；结果先 APPLY 再 SAVE。
+`APPLY_SELECTED` 的 args 为上位机缓存记录的 `f0..f7`，用于应用历史结果（齿槽表仍要求当次运行后 APPLY）。
 
 ### 12.5 caps
 

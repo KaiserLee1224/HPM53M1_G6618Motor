@@ -96,6 +96,10 @@ bool app_current_identify_applied_retained(void);
 /** @brief OFF时应用最近结果；0成功，-1非OFF，-2无结果，-3活动，-4硬件参数变更，
  *         -5动态step未通过（拒绝应用） */
 int app_current_identify_apply(void);
+
+/** @brief 应用上位机选定的历史 Rs/Ld/PI 结果 */
+int app_current_identify_apply_values(float rs_ohm, float ld_h, float kp, float ki,
+                                      float bandwidth_hz);
 /** @brief OFF时保存已应用结果 */
 int app_current_identify_save(void);
 /** @brief 读取 flash FCUR 记录供显示，不修改运行参数；0有记录、1无记录、-1不可读 */

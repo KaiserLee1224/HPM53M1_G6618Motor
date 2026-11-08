@@ -635,6 +635,22 @@ int app_motor_identify_apply(void) {
     return 0;
 }
 
+int app_motor_identify_apply_values(float offset_rad, float direction) {
+    if ((s_identify_state != APP_IDENTIFY_STATE_IDLE) || !foc_finite(offset_rad)
+        || ((direction != 1.0f) && (direction != -1.0f))) return -1;
+    if (app_foc_apply_encoder_offset(offset_rad, direction) != 0) return -1;
+    app_motor_params_t* motor = app_motor_params_mutable();
+    motor->encoder.electrical_offset_rad = offset_rad;
+    motor->encoder.direction = direction;
+    motor->encoder.electrical_offset_valid = 1U;
+    s_identify_result.offset_rad = offset_rad;
+    s_identify_result.direction = direction;
+    s_identify_result.done = true;
+    s_identify_result.failed = false;
+    s_identify_result_applied = true;
+    return 0;
+}
+
 int app_motor_identify_save(void) {
     const app_motor_params_t* motor = app_motor_params_current();
     app_identify_record_t record;

@@ -952,6 +952,29 @@ static uint16_t proto_tune_ctrl(const uint8_t *payload, uint16_t len, uint8_t *o
         else if (kind == MP_TUNE_KIND_COGGING) rc = app_cogging_store_clear();
         else return proto_status_only(out, MP_STATUS_UNSUPPORTED);
         break;
+    case MP_TUNE_OP_APPLY_SELECTED:
+        switch (kind) {
+        case MP_TUNE_KIND_ENCODER:
+            rc = app_motor_identify_apply_values(tune_arg_f32(payload, len, 2U),
+                                                 tune_arg_f32(payload, len, 6U));
+            break;
+        case MP_TUNE_KIND_CURRENT:
+            rc = app_current_identify_apply_values(
+                tune_arg_f32(payload, len, 2U), tune_arg_f32(payload, len, 6U),
+                tune_arg_f32(payload, len, 10U), tune_arg_f32(payload, len, 14U),
+                tune_arg_f32(payload, len, 18U));
+            break;
+        case MP_TUNE_KIND_INERTIA:
+            rc = app_inertia_identify_apply_value(tune_arg_f32(payload, len, 6U));
+            break;
+        case MP_TUNE_KIND_FRICTION:
+            rc = app_friction_identify_apply_values(tune_arg_f32(payload, len, 2U),
+                                                    tune_arg_f32(payload, len, 6U));
+            break;
+        default:
+            return proto_status_only(out, MP_STATUS_UNSUPPORTED);
+        }
+        break;
     default: return proto_status_only(out, MP_STATUS_BAD_CMD);
     }
     if (rc != 0) {

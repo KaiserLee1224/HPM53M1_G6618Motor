@@ -788,6 +788,31 @@ int app_current_identify_apply(void) {
     s_applied_retained = retained;
     return 0;
 }
+int app_current_identify_apply_values(float rs_ohm, float ld_h, float kp, float ki,
+                                      float bandwidth_hz) {
+    if (s_current_identify_result.active || (app_foc_get_state() != APP_FOC_STATE_OFF)
+        || !foc_finite(rs_ohm) || !foc_finite(ld_h) || !foc_finite(kp) || !foc_finite(ki)
+        || !foc_finite(bandwidth_hz) || (rs_ohm <= 0.0f) || (ld_h <= 0.0f)
+        || (bandwidth_hz <= 0.0f)) return -1;
+    app_motor_params_t* motor = app_motor_params_mutable();
+    app_software_params_t* software = app_software_params_mutable();
+    motor->rs_ohm = rs_ohm;
+    motor->ls_h = ld_h;
+    software->control.current_loop.kp = kp;
+    software->control.current_loop.ki = ki;
+    software->control.current_loop.bandwidth_rad_s = bandwidth_hz * 6.283185307f;
+    app_foc_current_init();
+    memset(&s_applied_result, 0, sizeof(s_applied_result));
+    s_applied_result.rs_ohm = rs_ohm;
+    s_applied_result.ld_h = ld_h;
+    s_applied_result.kp = kp;
+    s_applied_result.ki = ki;
+    s_applied_result.bandwidth_hz = bandwidth_hz;
+    s_current_identify_applied = true;
+    s_applied_retained = false;
+    return 0;
+}
+
 int app_current_identify_save(void) {
     if ((app_foc_get_state() != APP_FOC_STATE_OFF) || app_foc_stop_pending()
         || !s_current_identify_applied)

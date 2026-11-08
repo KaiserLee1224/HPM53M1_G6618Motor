@@ -8,6 +8,8 @@
  */
 #include "app_friction_identify.h"
 
+#include <math.h>
+
 #include "app_cogging.h"
 #include "app_foc.h"
 #include "app_motion.h"
@@ -245,6 +247,20 @@ int app_friction_identify_apply(void) {
         software->control.speed_loop.kp, software->control.speed_loop.ki,
         s_identify.result.coulomb_nm, s_identify.result.viscous_nm_per_rad_s);
     return rc == 0 ? 0 : -2; /* -2 = motion 正在驱动 */
+}
+
+int app_friction_identify_apply_values(float coulomb_nm, float viscous_nm_per_rad_s) {
+    if (!isfinite(coulomb_nm) || !isfinite(viscous_nm_per_rad_s)) return -1;
+    const app_software_params_t* software = app_software_params_current();
+    int rc = app_motion_gains(software->control.speed_loop.kp,
+                              software->control.speed_loop.ki, coulomb_nm,
+                              viscous_nm_per_rad_s);
+    if (rc != 0) return -2;
+    s_identify.result.coulomb_nm = coulomb_nm;
+    s_identify.result.viscous_nm_per_rad_s = viscous_nm_per_rad_s;
+    s_identify.state = APP_FRICTION_IDENTIFY_DONE;
+    s_identify.result_valid = true;
+    return 0;
 }
 
 int app_friction_identify_save(void) {

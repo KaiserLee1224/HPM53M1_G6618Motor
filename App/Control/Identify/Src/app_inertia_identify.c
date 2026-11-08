@@ -555,6 +555,17 @@ int app_inertia_identify_apply(void) {
     return 0;
 }
 
+int app_inertia_identify_apply_value(float j_load_kgm2) {
+    if (!foc_finite(j_load_kgm2) || (j_load_kgm2 < 0.0f)
+        || (app_foc_get_state() != APP_FOC_STATE_OFF)) return -1;
+    app_motor_params_mutable()->load_inertia_kgm2 = j_load_kgm2;
+    s_identify.result.j_load_kgm2 = j_load_kgm2;
+    s_identify.state = APP_INERTIA_IDENTIFY_DONE;
+    s_identify.result_valid = true;
+    s_identify.applied = true;
+    return 0;
+}
+
 int app_inertia_identify_save(void) {
     if (!s_identify.applied || (app_foc_get_state() != APP_FOC_STATE_OFF)) {
         return -1;

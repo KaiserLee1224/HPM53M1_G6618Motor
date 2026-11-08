@@ -109,6 +109,9 @@ void app_inertia_identify_get_snapshot(app_inertia_identify_snapshot_t* out);
  * @return 0 = 成功；-1 = 无有效结果；-2 = FOC 非 OFF
  */
 int app_inertia_identify_apply(void);
+
+/** @brief 应用上位机选定的历史负载惯量结果 */
+int app_inertia_identify_apply_value(float j_load_kgm2);
 /** @brief 持久化当前 motor 参数（须已 apply 且 FOC OFF） */
 int app_inertia_identify_save(void);
 

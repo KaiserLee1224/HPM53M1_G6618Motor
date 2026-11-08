@@ -161,6 +161,7 @@ typedef struct {
 #define MP_TUNE_OP_APPLY  (0x03u)
 #define MP_TUNE_OP_SAVE   (0x04u)
 #define MP_TUNE_OP_CLEAR  (0x05u)
+#define MP_TUNE_OP_APPLY_SELECTED (0x06u)
 
 #define MP_TUNE_KIND_ENCODER (0u)
 #define MP_TUNE_KIND_CURRENT (1u)

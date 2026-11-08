@@ -229,6 +229,67 @@ class _TuneCard extends StatelessWidget {
   }
 }
 
+class _TuneRecord {
+  _TuneRecord({
+    required this.id,
+    required this.kind,
+    required this.flags,
+    required this.failure,
+    required this.f0,
+    required this.f1,
+    required this.f2,
+    required this.f3,
+    required this.f4,
+    required this.f5,
+    required this.f6,
+    required this.f7,
+    required this.u0,
+    required this.u1,
+    required this.u2,
+    required this.u3,
+    required this.at,
+  });
+
+  final int id;
+  final int kind;
+  final int flags;
+  final int failure;
+  final double f0;
+  final double f1;
+  final double f2;
+  final double f3;
+  final double f4;
+  final double f5;
+  final double f6;
+  final double f7;
+  final int u0;
+  final int u1;
+  final int u2;
+  final int u3;
+  final DateTime at;
+
+  bool get valid => flags & 0x08 != 0;
+  bool get failed => flags & 0x04 != 0;
+
+  List<double> get applyArgs => <double>[f0, f1, f2, f3, f4, f5, f6, f7];
+
+  double get score {
+    if (!valid) return -1000;
+    return switch (kind) {
+      0 => f2 * 100 - f4.abs() * 3 - f3.abs() * 100,
+      1 => 100 - f5.abs() * 100 - f6.abs() * 1000,
+      2 =>
+        100 -
+            f5.abs() * 100 -
+            (f3.abs() > 1e-12 ? f4.abs() / f3.abs() * 100 : 0),
+      3 => -(f0.abs() + f2.abs()) * 100,
+      _ => 100 - f2.abs() * 100 - f3.abs() * 100,
+    };
+  }
+
+  String get recommendation => !valid ? '失败/无效' : (score >= 50 ? '推荐' : '可用');
+}
+
 class _AutoTunePanel extends StatefulWidget {
   const _AutoTunePanel({required this.state, required this.onLog});
   final AppState state;
@@ -249,6 +310,11 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
   TuneStatusDto? _status;
   Timer? _poll;
   bool _busy = false;
+  // Session-local repository: survives tab switches, cleared on app exit.
+  static final List<_TuneRecord> _records = <_TuneRecord>[];
+  static final Set<String> _captured = <String>{};
+  static int _nextId = 1;
+  int? _selectedId;
   final _maxCurrent = TextEditingController(text: '2.0');
   final _speed = TextEditingController(text: '2.0');
   final _revs = TextEditingController(text: '4');
@@ -291,6 +357,53 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
     return p.fgDim;
   }
 
+  List<_TuneRecord> get _currentRecords {
+    final rows = _records.where((r) => r.kind == _kind).toList()
+      ..sort((a, b) => b.score.compareTo(a.score));
+    return rows;
+  }
+
+  _TuneRecord? get _selectedRecord {
+    for (final r in _currentRecords) {
+      if (r.id == _selectedId) return r;
+    }
+    return _currentRecords.isEmpty ? null : _currentRecords.first;
+  }
+
+  void _captureIfDone(TuneStatusDto s) {
+    if ((s.flags & 0x06) == 0) return;
+    final key = '$_kind:${s.elapsedMs}:${s.f0}:${s.f1}:${s.f2}:${s.f3}';
+    if (_captured.contains(key)) return;
+    _captured.add(key);
+    final rec = _TuneRecord(
+      id: _nextId++,
+      kind: _kind,
+      flags: s.flags,
+      failure: s.failure,
+      f0: s.f0,
+      f1: s.f1,
+      f2: s.f2,
+      f3: s.f3,
+      f4: s.f4,
+      f5: s.f5,
+      f6: s.f6,
+      f7: s.f7,
+      u0: s.u0,
+      u1: s.u1,
+      u2: s.u2,
+      u3: s.u3,
+      at: DateTime.now(),
+    );
+    setState(() {
+      _records.add(rec);
+      _selectedId ??= rec.id;
+    });
+    widget.onLog(
+      'TUNE',
+      '$_name 结果 #${rec.id} 已缓存，推荐度 ${rec.score.toStringAsFixed(1)}',
+    );
+  }
+
   Future<void> _refresh() async {
     if (!widget.state.connected) {
       if (mounted) setState(() => _status = null);
@@ -299,6 +412,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
     final s = await widget.state.tuneControl(0, _kind);
     if (!mounted || s == null) return;
     setState(() => _status = s);
+    _captureIfDone(s);
     if (s.flags & 0x01 != 0) {
       _poll?.cancel();
       _poll = Timer.periodic(
@@ -341,6 +455,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
       );
       return;
     }
+    _captureIfDone(s);
     if (op == 1 && s.flags & 0x01 != 0) {
       widget.onLog('TUNE', '$_name 自整定开始');
       showGuiToast(context, '$_name 自整定已启动', tone: ToastTone.info);
@@ -350,6 +465,60 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
       _poll = null;
       widget.onLog('TUNE', '$_name 自整定已中止');
     }
+  }
+
+  String _recordSummary(_TuneRecord? r) {
+    if (r == null) return '';
+    return switch (r.kind) {
+      0 =>
+        '偏移 ${r.f0.toStringAsFixed(4)} rad · 方向 ${r.f1.toStringAsFixed(0)} · 质量 ${r.f2.toStringAsFixed(3)}',
+      1 =>
+        'Rs ${r.f0.toStringAsFixed(5)} Ω · Ld ${r.f1.toStringAsFixed(6)} H · Kp ${r.f2.toStringAsFixed(3)} · Ki ${r.f3.toStringAsFixed(3)}',
+      2 =>
+        'Jload ${r.f1.toStringAsFixed(6)} kg·m² · 中位 ${r.f3.toStringAsFixed(6)} · MAD ${r.f4.toStringAsFixed(6)}',
+      3 =>
+        '转子RMS ${r.f0.toStringAsFixed(4)} N·m · 出轴RMS ${r.f2.toStringAsFixed(4)} N·m',
+      _ =>
+        'Tc ${r.f0.toStringAsFixed(4)} N·m · Kv ${r.f1.toStringAsFixed(6)} N·m/(rad/s) · 残差 ${r.f2.toStringAsFixed(4)}',
+    };
+  }
+
+  Future<void> _applySelected() async {
+    final rec = _selectedRecord;
+    if (rec == null) return;
+    if (rec.kind == 3) {
+      showGuiToast(
+        context,
+        '齿槽/传动表历史结果暂不支持跨运行应用，请在该次整定后立即 APPLY',
+        tone: ToastTone.warn,
+      );
+      return;
+    }
+    setState(() => _busy = true);
+    final s = await widget.state.tuneControl(6, rec.kind, args: rec.applyArgs);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (s != null) _status = s;
+    });
+    if (s == null) {
+      showGuiToast(
+        context,
+        '应用历史结果失败：${widget.state.lastError}',
+        tone: ToastTone.error,
+      );
+    } else {
+      widget.onLog('TUNE', '已应用历史结果 #${rec.id}');
+      showGuiToast(context, '已应用历史结果 #${rec.id}', tone: ToastTone.success);
+    }
+  }
+
+  void _clearRecords() {
+    setState(() {
+      _records.clear();
+      _captured.clear();
+      _selectedId = null;
+    });
   }
 
   Future<void> _enableFoc() async {
@@ -486,6 +655,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
                             setState(() {
                               _kind = id;
                               _status = null;
+                              _selectedId = null;
                             });
                             _refresh();
                           },
@@ -565,6 +735,76 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
                   ],
                   if (_kind == 4) _param('容差', _tolerance),
                 ],
+              ),
+            ],
+            if (_currentRecords.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 5),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  Text(
+                    '历史结果 ${_currentRecords.length}',
+                    style: t.label.copyWith(fontSize: 9, color: p.fgMute),
+                  ),
+                  SizedBox(
+                    width: 220,
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<int>(
+                        isExpanded: true,
+                        value: _selectedRecord?.id,
+                        dropdownColor: p.bgPanel,
+                        style: t.dense.copyWith(
+                          fontSize: 10,
+                          color: p.fgStrong,
+                        ),
+                        items: <DropdownMenuItem<int>>[
+                          for (final r in _currentRecords)
+                            DropdownMenuItem<int>(
+                              value: r.id,
+                              child: Text(
+                                '#${r.id}  ${r.recommendation}  score ${r.score.toStringAsFixed(1)}  ${r.at.hour.toString().padLeft(2, '0')}:${r.at.minute.toString().padLeft(2, '0')}:${r.at.second.toString().padLeft(2, '0')}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: _busy
+                            ? null
+                            : (v) => setState(() => _selectedId = v),
+                      ),
+                    ),
+                  ),
+                  GuiButton(
+                    label: '应用选中',
+                    variant: GuiButtonVariant.primary,
+                    onPressed: _busy || _selectedRecord == null
+                        ? null
+                        : _applySelected,
+                  ),
+                  GuiButton(
+                    label: '清空记录',
+                    onPressed: _busy ? null : _clearRecords,
+                  ),
+                  if (_kind == 3)
+                    Text(
+                      '齿槽历史表需当次 APPLY',
+                      style: t.label.copyWith(
+                        fontSize: 9,
+                        color: p.valueOrange,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            if (_selectedRecord != null) ...<Widget>[
+              const SizedBox(height: 3),
+              Text(
+                '已选 #${_selectedRecord!.id} · ${_recordSummary(_selectedRecord)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.dense.copyWith(fontSize: 9, color: p.valueCyan),
               ),
             ],
             const SizedBox(height: 5),
