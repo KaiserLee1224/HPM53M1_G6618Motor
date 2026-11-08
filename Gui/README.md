@@ -38,6 +38,7 @@ G6618Motor 上位机软件（产品名 **Gui**）：面向电机控制板的参�
   speed、torque、pos_rad；旧固件没有流时自动回退 `STATUS_GET`。
   因此驱动温度（NTC1）和真实波形不再依赖新固件 `STATUS_EXT`。
 - 快速控制改为「设定」只在上位机暂存目标；「测试运行」负责 FOC 使能、模式切换和下发。
+- 版本回退允许：升级包预检只校验槽位、镜像头和 CRC，不比较版本号；滚动目标始终按当前活动槽和本次烧入事件选择，烧入低版本后同样可通过 active/pending 机制启动。
   位置模式支持单圈绝对 0–360°、多圈绝对、多圈相对、力位混控（速度/转矩前馈）。
 - 出轴表盘使用 motion `pos_rad` 换算后的出轴角度，不再直接使用原始输出编码器角。
 - 实时波形支持 CH1 出轴 / CH2 力矩 / CH3 电流任意组合显示，含时间网格、
@@ -91,6 +92,22 @@ Gui/
   这是**机器本地配置**，不写入仓库（`Gui/.cargo/` 已在 `.gitignore` 中忽略）。
 
 - **有 MSVC 的机器**：直接 `rustup default stable`（msvc）即可构建，无需上述覆盖与链接器配置。
+
+## 容器内编译单一固件包
+
+```bash
+cd /workspace/projects/HPM53M1_G6618Motor
+export HPM_SDK_BASE=/workspace/sdk/hpm_sdk
+make PYTHON=python3 ota-package
+```
+
+最终用户升级文件：
+
+```text
+build/output/g6618_firmware.ota
+```
+
+`slot_active.bin` / `slot_backup.bin` 仅是该包内部的构建中间件。
 
 ## 构建与测试
 
