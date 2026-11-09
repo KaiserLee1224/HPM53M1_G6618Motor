@@ -140,8 +140,9 @@ typedef struct {
 /* BOOT_INFO req: 空
  * resp: status | running_slot u8 | active_slot u8 | pending_slot u8 | attempts u8
  *              | confirmed u8 | target_slot u8 | target_valid u8 | image_version u32
+ *              | active_ver u32 | active_valid u8 | backup_ver u32 | backup_valid u8
  *   slot: 0=ACTIVE, 1=BACKUP, 0xFF=无（非槽构建/无记录）；target = active ^ 1（DFU 目标槽）
- *   target_valid = 目标槽镜像头合法（可被覆盖） */
+ *   target_valid = 目标槽镜像头合法（可被覆盖）；共 22 字节 */
 /* PARAM_RESET req: count u8 | [name_len u8 | name]×count（count=0 或空 payload = 全部恢复）
  * resp: status；名单含未知名 → BAD_PARAM；运行中或故障锁存 → LOCKED（flash 类联锁同 COMMIT）；
  *       落盘失败 → BUSY。恢复后值立即生效且持久化（RAM 与落盘语义等同「恢复+写入」）。 */

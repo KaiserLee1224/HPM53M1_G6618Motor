@@ -811,7 +811,7 @@ v1.5 起 `caps = PARAM_WRITE | CONTROL | STREAM = 0x00000007`。
 
 **请求载荷**：空。
 
-**响应载荷**（21 字节）：
+**响应载荷**（22 字节）：
 
 | 序号 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -824,10 +824,10 @@ v1.5 起 `caps = PARAM_WRITE | CONTROL | STREAM = 0x00000007`。
 | 6 | `target_slot` | u8 | 下一次 DFU 的目标槽（= `running_slot ^ 1`；进入 DFU 前应用会先确认运行槽） |
 | 7 | `target_valid` | u8 | 目标槽镜像头合法（0/1，仅头+槽号，不含 payload CRC） |
 | 8..11 | `image_version` | u32 | 运行槽镜像头 `image_version`；无效/非槽构建为 0 |
-| 12..15 | `slot_a_version` | u32 | A 槽镜像版本（无效为 0） |
-| 16 | `slot_a_valid` | u8 | A 槽镜像头有效 |
-| 17..20 | `slot_b_version` | u32 | B 槽镜像版本（无效为 0） |
-| 21 | `slot_b_valid` | u8 | B 槽镜像头有效 |
+| 12..15 | `slot_active_version` | u32 | ACTIVE 槽镜像版本（无效为 0） |
+| 16 | `slot_active_valid` | u8 | ACTIVE 槽镜像头有效 |
+| 17..20 | `slot_backup_version` | u32 | BACKUP 槽镜像版本（无效为 0） |
+| 21 | `slot_backup_valid` | u8 | BACKUP 槽镜像头有效 |
 
 **语义**：
 

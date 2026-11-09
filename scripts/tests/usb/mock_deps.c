@@ -12,8 +12,14 @@
 #include "mock_deps.h"
 
 #include "app_boot.h"
+#include "app_cogging_identify.h"
+#include "app_cogging_store.h"
+#include "app_current_identify.h"
 #include "app_debug_rtt.h"
 #include "app_fault.h"
+#include "app_friction_identify.h"
+#include "app_inertia_identify.h"
+#include "app_motor_identify.h"
 #include "app_usb.h"
 #include "intf_clock.h"
 
@@ -204,3 +210,187 @@ int app_debug_printf(const char *fmt, ...) {
     (void) fmt;
     return 0;
 }
+
+/* ---- 自整定（TUNE 控制，v1.10） ---- */
+
+void app_motor_identify_get_result(app_motor_identify_result_t *out) {
+    if (out != NULL) {
+        memset(out, 0, sizeof(*out));
+    }
+}
+
+int app_motor_identify_start(void) { return 0; }
+
+void app_motor_identify_abort(void) {}
+
+int app_motor_identify_apply(void) { return 0; }
+
+int app_motor_identify_apply_values(float offset_rad, float direction) {
+    (void) offset_rad;
+    (void) direction;
+    return 0;
+}
+
+int app_motor_identify_save(void) { return 0; }
+
+void app_current_identify_get_result(app_current_identify_result_t *out) {
+    if (out != NULL) {
+        memset(out, 0, sizeof(*out));
+    }
+}
+
+int app_current_identify_start(void) { return 0; }
+
+void app_current_identify_abort(void) {}
+
+int app_current_identify_apply(void) { return 0; }
+
+int app_current_identify_apply_values(float rs_ohm, float ld_h, float kp, float ki,
+                                      float bandwidth_hz) {
+    (void) rs_ohm;
+    (void) ld_h;
+    (void) kp;
+    (void) ki;
+    (void) bandwidth_hz;
+    return 0;
+}
+
+int app_current_identify_save(void) { return 0; }
+
+int app_current_identify_clear(void) { return 0; }
+
+void app_inertia_identify_get_snapshot(app_inertia_identify_snapshot_t *out) {
+    if (out != NULL) {
+        memset(out, 0, sizeof(*out));
+    }
+}
+
+int app_inertia_identify_start(float max_current_a) {
+    (void) max_current_a;
+    return 0;
+}
+
+void app_inertia_identify_abort(void) {}
+
+int app_inertia_identify_apply(void) { return 0; }
+
+int app_inertia_identify_apply_value(float j_load_kgm2) {
+    (void) j_load_kgm2;
+    return 0;
+}
+
+int app_inertia_identify_save(void) { return 0; }
+
+void app_cogging_identify_get_snapshot(app_cogging_identify_snapshot_t *out) {
+    if (out != NULL) {
+        memset(out, 0, sizeof(*out));
+    }
+}
+
+int app_cogging_identify_start(float speed_rad_s, uint16_t revs) {
+    (void) speed_rad_s;
+    (void) revs;
+    return 0;
+}
+
+void app_cogging_identify_abort(void) {}
+
+int app_cogging_identify_apply(void) { return 0; }
+
+void app_friction_identify_get_snapshot(app_friction_identify_snapshot_t *out) {
+    if (out != NULL) {
+        memset(out, 0, sizeof(*out));
+    }
+}
+
+int app_friction_identify_start(float tolerance) {
+    (void) tolerance;
+    return 0;
+}
+
+void app_friction_identify_abort(void) {}
+
+int app_friction_identify_apply(void) { return 0; }
+
+int app_friction_identify_apply_values(float coulomb_nm, float viscous_nm_per_rad_s) {
+    (void) coulomb_nm;
+    (void) viscous_nm_per_rad_s;
+    return 0;
+}
+
+int app_friction_identify_save(void) { return 0; }
+
+int app_cogging_store_save(void) { return 0; }
+
+int app_cogging_store_clear(void) { return 0; }
+
+/* ---- 运行期参数重载 / 零点 / 多圈位置（v1.9/v1.10 协议） ---- */
+
+int app_foc_current_reload_model(void) { return 0; }
+
+int app_motion_gains(float kp, float ki, float coulomb_nm, float viscous_nm_per_rad_s) {
+    (void) kp;
+    (void) ki;
+    (void) coulomb_nm;
+    (void) viscous_nm_per_rad_s;
+    return 0;
+}
+
+int app_motion_position_gains(float pos_gain, float filter_bandwidth_rad_s) {
+    (void) pos_gain;
+    (void) filter_bandwidth_rad_s;
+    return 0;
+}
+
+int app_motion_zero_at(float target_rad) {
+    (void) target_rad;
+    return 0;
+}
+
+int app_motion_save(void) { return 0; }
+
+int app_encoder_set_zero(app_encoder_id_t id) {
+    (void) id;
+    return 0;
+}
+
+int app_encoder_set_zero_angle(app_encoder_id_t id, float deg) {
+    (void) id;
+    (void) deg;
+    return 0;
+}
+
+int app_motion_position_multi(float position_rad, float vel_ff_rad_s, float torque_ff_nm) {
+    (void) position_rad;
+    (void) vel_ff_rad_s;
+    (void) torque_ff_nm;
+    return g_mock.motion_rc;
+}
+
+int app_motion_position_rel(float delta_rad, float vel_ff_rad_s, float torque_ff_nm) {
+    (void) delta_rad;
+    (void) vel_ff_rad_s;
+    (void) torque_ff_nm;
+    return g_mock.motion_rc;
+}
+
+int app_motion_position_limited(float position_rad, float vel_limit_rad_s, float torque_ff_nm,
+                                float iq_limit_a) {
+    (void) position_rad;
+    (void) vel_limit_rad_s;
+    (void) torque_ff_nm;
+    (void) iq_limit_a;
+    return g_mock.motion_rc;
+}
+
+int app_boot_set_active(uint8_t slot) {
+    (void) slot;
+    return 0;
+}
+
+void app_boot_request_dfu_target(uint8_t target_slot) {
+    (void) target_slot;
+    __builtin_trap();
+}
+
+void boot_system_reset(void) { __builtin_trap(); }

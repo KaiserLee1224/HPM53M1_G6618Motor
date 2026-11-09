@@ -21,6 +21,7 @@ INCLUDES=(
     "-I$ROOT/App/Comm/usb/Inc"
     "-I$ROOT/App/Platform/Inc"
     "-I$ROOT/App/Control/Inc"
+    "-I$ROOT/App/Control/Identify/Inc"
     "-I$ROOT/App/Algorithm/FOC/Inc"
     "-I$ROOT/App/Algorithm/Inc"
     "-I$ROOT/App/Debug/Inc"

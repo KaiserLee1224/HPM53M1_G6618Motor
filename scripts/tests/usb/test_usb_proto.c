@@ -228,14 +228,14 @@ static void test_info_golden(void) {
     CHECK(g_mock.tx_count == 1);
 
     resp = last_payload(MP_CMD_PROTO_INFO, 0U, &len);
-    CHECK(len == 15U); /* status 1 + major 1 + minor 1 + caps 4 + name_len 1 + name 7 */
+    CHECK(len == 13U); /* status 1 + major 1 + minor 1 + caps 4 + name_len 1 + name 5 */
     CHECK(resp[0] == MP_STATUS_OK);
     CHECK(resp[1] == 1U);
     CHECK(resp[2] == 0U);
     CHECK(u32_at(resp, 3)
           == (uint32_t) (MP_CAP_PARAM_WRITE | MP_CAP_CONTROL | MP_CAP_STREAM | MP_CAP_DFU));
-    CHECK(resp[7] == 7U);
-    CHECK(memcmp(&resp[8], "HPM53M1", 7U) == 0);
+    CHECK(resp[7] == 5U);
+    CHECK(memcmp(&resp[8], "G6618", 5U) == 0);
 }
 
 /** 坏 CRC 被丢弃；随后合法帧仍能同步。 */
@@ -596,8 +596,8 @@ static void test_ctrl_unsupported(void) {
     uint8_t req[8];
     uint16_t rlen;
     static const uint8_t unsupported[] = {
-        MP_CTRL_SET_FREQ, MP_CTRL_SET_MOD, MP_CTRL_SET_OUTPUT_ZERO_NOW,
-        MP_CTRL_SET_OUTPUT_ZERO_ABS,
+        MP_CTRL_SET_FREQ,
+        MP_CTRL_SET_MOD,
     };
 
     reset_all();
@@ -606,6 +606,14 @@ static void test_ctrl_unsupported(void) {
                        ctrl_req(unsupported[i], 0.0f, req), &resp, &rlen)
               == MP_STATUS_UNSUPPORTED);
     }
+
+    /* v1.10：零点命令已实现，FOC OFF 下应返回 OK（mock 的 motion/encoder 写入成功） */
+    CHECK(transact(MP_CMD_CTRL_CMD, 47U, req,
+                   ctrl_req(MP_CTRL_SET_OUTPUT_ZERO_NOW, 0.0f, req), &resp, &rlen)
+          == MP_STATUS_OK);
+    CHECK(transact(MP_CMD_CTRL_CMD, 48U, req,
+                   ctrl_req(MP_CTRL_SET_OUTPUT_ZERO_ABS, 0.0f, req), &resp, &rlen)
+          == MP_STATUS_OK);
 }
 
 /* ============================================================================
@@ -624,7 +632,7 @@ static void test_boot_info(void) {
     run_service();
 
     resp = last_payload(MP_CMD_BOOT_INFO, 60U, &len);
-    CHECK(len == 12U);
+    CHECK(len == 22U);
     CHECK(resp[0] == MP_STATUS_OK);
     CHECK(resp[1] == 0U); /* running ACTIVE */
     CHECK(resp[2] == 0U); /* active A */
@@ -634,6 +642,10 @@ static void test_boot_info(void) {
     CHECK(resp[6] == 1U); /* DFU target = B */
     CHECK(resp[7] == 0U);
     CHECK(u32_at(resp, 8) == 7U);
+    CHECK(u32_at(resp, 12) == 0U); /* ACTIVE 槽版本 */
+    CHECK(resp[16] == 0U);         /* ACTIVE 槽头有效 */
+    CHECK(u32_at(resp, 17) == 0U); /* BACKUP 槽版本 */
+    CHECK(resp[21] == 0U);         /* BACKUP 槽头有效 */
 
     /* 非槽构建/读失败 → BUSY */
     g_mock.boot_status_ok = false;
