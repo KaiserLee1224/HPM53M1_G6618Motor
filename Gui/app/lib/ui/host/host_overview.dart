@@ -347,14 +347,17 @@ class _OutputZeroControlState extends State<_OutputZeroControl> {
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: <Widget>[
             Text('出轴零点', style: t.label.copyWith(fontSize: 9, color: p.fgMute)),
-            const SizedBox(width: 4),
+            const SizedBox(width: 5),
             SizedBox(
-              width: 58,
-              height: 22,
+              width: 72,
+              height: 24,
               child: TextField(
                 controller: _angle,
+                textAlign: TextAlign.center,
+                textAlignVertical: TextAlignVertical.center,
                 keyboardType: const TextInputType.numberWithOptions(
                   signed: true,
                   decimal: true,
@@ -364,26 +367,30 @@ class _OutputZeroControlState extends State<_OutputZeroControl> {
                   isDense: true,
                   contentPadding: EdgeInsets.symmetric(
                     horizontal: 4,
-                    vertical: 3,
+                    vertical: 5,
                   ),
                 ),
               ),
             ),
+            const SizedBox(width: 2),
             Text('°', style: t.label.copyWith(fontSize: 9, color: p.fgDim)),
-            const Spacer(),
-            _ZeroAction(
-              label: '当前归零',
-              onTap: _busy ? null : () => _run(current: true),
-            ),
           ],
         ),
-        const SizedBox(height: 3),
+        const SizedBox(height: 4),
         Row(
           children: <Widget>[
-            const Spacer(),
-            _ZeroAction(
-              label: '设为该角',
-              onTap: _busy ? null : () => _run(current: false),
+            Expanded(
+              child: _ZeroAction(
+                label: '当前归零',
+                onTap: _busy ? null : () => _run(current: true),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: _ZeroAction(
+                label: '设为该角',
+                onTap: _busy ? null : () => _run(current: false),
+              ),
             ),
           ],
         ),

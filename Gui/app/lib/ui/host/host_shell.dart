@@ -199,10 +199,14 @@ class _HostShellState extends State<HostShell> {
       return;
     }
     await widget.state.disconnect();
+    _usbSerial = null;
+    _connectError = '';
     _log('LINK', '链路已断开');
     if (mounted) {
       showGuiToast(context, '设备已断开', tone: ToastTone.info);
     }
+    // Rebuild the fresh USB list for the next manual connection.
+    await _refreshUsb();
   }
 
   @override

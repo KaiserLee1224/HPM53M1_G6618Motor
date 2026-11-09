@@ -82,6 +82,14 @@ void main() {
     addTearDown(state.dispose);
     state.onConnect = (addr) async => (1, 0, 0x03, 'G6618 Motor Controller');
     await state.connect('127.0.0.1:9000');
+    state.ctrlMode = 3;
+    state.usbDevices = <UsbDeviceDto>[
+      const UsbDeviceDto(
+        serial: 'probe',
+        product: 'G6618',
+        manufacturer: 'AHG',
+      ),
+    ];
 
     await state.disconnect();
 
@@ -90,6 +98,10 @@ void main() {
     expect(state.sessionUptime, isNull);
     expect(state.attempts, 0);
     expect(state.statusTimer, isNull);
+    expect(state.ctrlMode, 0);
+    expect(state.usbDevices, isEmpty);
+    expect(state.values, isEmpty);
+    expect(state.metas, isEmpty);
   });
 
   test('手动断开前先发送 ctrlStop，使电机回到待机态', () async {

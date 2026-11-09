@@ -1147,6 +1147,7 @@ class AppState extends ChangeNotifier {
       sessionUptime = null;
       attempts = 0;
       rttMs = null;
+      ctrlMode = 0;
       status = null;
       overviewStatus = null;
       overviewRpmRotor = null;
@@ -1154,12 +1155,20 @@ class AppState extends ChangeNotifier {
       _lastOverviewAt = null;
       latchedFlags = 0;
       bootInfo = null;
+      metas = [];
+      values.clear();
       staged.clear();
+      serialPorts.clear();
+      usbDevices = [];
+      loadingParams = false;
+      loadingSerialPorts = false;
+      loadingUsbDevices = false;
       chartHistory.clear();
       _lastSeq = null;
       droppedBatches = 0;
       _resetSpeeds();
       _freshAt.clear();
+      _clearError();
       notifyListeners();
     }
   }

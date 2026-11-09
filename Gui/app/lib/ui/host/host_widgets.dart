@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../../theme/gui_palette.dart';
 import '../../theme/gui_type.dart';
@@ -528,43 +529,65 @@ class HostEncoderGauge extends StatefulWidget {
   State<HostEncoderGauge> createState() => _HostEncoderGaugeState();
 }
 
-class _HostEncoderGaugeState extends State<HostEncoderGauge> {
-  double? _visual;
-  DateTime _last = DateTime.now();
+class _HostEncoderGaugeState extends State<HostEncoderGauge>
+    with SingleTickerProviderStateMixin {
+  late final Ticker _ticker;
+  double _visual = 0;
+  Duration? _lastTick;
 
   @override
   void initState() {
     super.initState();
     _visual = widget.angleDeg;
+    _ticker = createTicker(_onTick)..start();
   }
 
   @override
-  void didUpdateWidget(covariant HostEncoderGauge oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final now = DateTime.now();
-    final dt = now.difference(_last).inMicroseconds / 1000000.0;
-    _last = now;
-    final delta = dt.clamp(0.001, 0.12);
+  void dispose() {
+    _ticker.dispose();
+    super.dispose();
+  }
+
+  double _shortestDelta(double deg) {
+    var d = (deg + 540.0) % 360.0;
+    if (d < 0) d += 360.0;
+    return d - 180.0;
+  }
+
+  void _onTick(Duration elapsed) {
+    final previous = _lastTick;
+    _lastTick = elapsed;
+    if (previous == null) return;
+    final dt = (elapsed - previous).inMicroseconds / 1000000.0;
+    if (dt <= 0) return;
     final speed = widget.rpm;
-    var visual = _visual ?? widget.angleDeg;
+    var visual = _visual;
     if (speed.abs() > 0.02) {
+      // The needle is intentionally capped visually for very high rotor RPM;
+      // the numeric readout still shows the true encoder/axis value.
       final visualRpm = speed.sign * math.min(speed.abs(), 120.0);
-      visual += visualRpm * 6.0 * delta;
+      visual += visualRpm * 6.0 * dt.clamp(0.001, 0.05);
+      // Correct accumulated phase error without snapping at 10 Hz telemetry.
+      if (speed.abs() <= 120.0) {
+        visual +=
+            _shortestDelta(widget.angleDeg - visual) *
+            (1.0 - math.exp(-dt / 0.18));
+      }
     } else {
-      final target =
-          widget.angleDeg +
-          360.0 * ((visual - widget.angleDeg) / 360.0).roundToDouble();
-      visual += (target - visual) * 0.18;
+      visual +=
+          _shortestDelta(widget.angleDeg - visual) *
+          (1.0 - math.exp(-dt / 0.075));
     }
-    _visual = visual;
+    visual = ((visual % 360.0) + 360.0) % 360.0;
+    if (mounted) setState(() => _visual = visual);
   }
 
   @override
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
-    final angle = widget.angleDeg % 360.0;
-    final visual = _visual ?? angle;
+    final angle = ((widget.angleDeg % 360.0) + 360.0) % 360.0;
+    final visual = _visual;
     return Column(
       children: <Widget>[
         Row(
@@ -761,14 +784,14 @@ class EncoderGaugePainter extends CustomPainter {
     canvas.drawArc(
       Rect.fromCircle(center: center, radius: radius - 3),
       -math.pi / 2,
-      2 * math.pi * (angle.clamp(0.0, 360.0) / 360.0),
+      2 * math.pi * (visualAngle.clamp(0.0, 360.0) / 360.0),
       false,
       arc,
     );
     for (var i = 0; i < 60; i++) {
       final a = -math.pi / 2 + i * math.pi / 30;
       final major = i % 5 == 0;
-      final lit = i / 60.0 <= angle / 360.0;
+      final lit = i / 60.0 <= visualAngle / 360.0;
       final r1 = radius - (major ? 9 : 5);
       final r2 = radius - 1;
       final tick = Paint()

@@ -39,6 +39,8 @@ pub struct UsbTransport {
     read_rx: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
     pending: VecDeque<u8>,
     stop: Arc<AtomicBool>,
+    in_join: Option<std::thread::JoinHandle<()>>,
+    out_join: Option<std::thread::JoinHandle<()>>,
 }
 
 impl UsbTransport {
@@ -69,7 +71,7 @@ impl UsbTransport {
         // the thread responsive to shutdown when no telemetry is flowing.
         let in_interface = interface.clone();
         let read_stop = Arc::clone(&stop);
-        std::thread::Builder::new()
+        let in_join = std::thread::Builder::new()
             .name("g6618-usb-in".into())
             .spawn(move || {
                 let Ok(mut ep) = in_interface.endpoint::<Bulk, In>(EP_IN) else {
@@ -96,7 +98,7 @@ impl UsbTransport {
 
         // OUT writer thread: request frames are serialized here.
         let out_interface = interface.clone();
-        std::thread::Builder::new()
+        let out_join = std::thread::Builder::new()
             .name("g6618-usb-out".into())
             .spawn(move || {
                 let Ok(mut ep) = out_interface.endpoint::<Bulk, Out>(EP_OUT) else {
@@ -123,6 +125,8 @@ impl UsbTransport {
             read_rx,
             pending: VecDeque::new(),
             stop,
+            in_join: Some(in_join),
+            out_join: Some(out_join),
         })
     }
 }
@@ -182,7 +186,17 @@ pub fn list_usb_devices() -> Result<Vec<UsbDeviceSummary>, String> {
 
 impl Drop for UsbTransport {
     fn drop(&mut self) {
+        // The interface clones live on the two OS threads. Joining them here
+        // is what makes a manual disconnect immediately reconnectable: returning
+        // from Drop with a detached reader still holding WinUSB causes the next
+        // open to fail with claim-interface error 5 until the GUI restarts.
         self.stop.store(true, Ordering::Relaxed);
         let _ = self.write_tx.send(WriteCmd::Close);
+        if let Some(handle) = self.out_join.take() {
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.in_join.take() {
+            let _ = handle.join();
+        }
     }
 }
