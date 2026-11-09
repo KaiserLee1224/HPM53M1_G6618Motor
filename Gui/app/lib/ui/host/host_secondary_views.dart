@@ -528,7 +528,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
         );
         return;
       }
-      await _applyCurrent();
+      await _applyAndSaveCogging();
       return;
     }
     await _ensureFocOff();
@@ -586,7 +586,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
     await widget.state.ctrlStop();
     // FOC stop is asynchronous on the MCU; give the stop window time to land
     // before APPLY/SAVE touches the parameter store.
-    await Future<void>.delayed(const Duration(milliseconds: 120));
+    await Future<void>.delayed(const Duration(milliseconds: 250));
     _runActive = false;
   }
 
@@ -612,6 +612,45 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
       widget.onLog('TUNE', '$_name 当前结果已应用（RAM）');
       showGuiToast(context, '已应用当前结果，下一步可保存', tone: ToastTone.success);
     }
+  }
+
+  Future<void> _applyAndSaveCogging() async {
+    if (_busy) return;
+    await _ensureFocOff();
+    if (!mounted) return;
+    setState(() => _busy = true);
+    final applied = await widget.state.tuneControl(3, _kind);
+    if (!mounted) return;
+    if (applied == null) {
+      setState(() => _busy = false);
+      showGuiToast(
+        context,
+        '齿槽表应用失败：${widget.state.lastError}',
+        tone: ToastTone.error,
+      );
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    if (!mounted) return;
+    final saved = await widget.state.tuneControl(4, _kind);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (saved != null) _status = saved;
+    });
+    if (saved == null) {
+      _applied = true;
+      showGuiToast(
+        context,
+        '齿槽表已应用，但保存失败：${widget.state.lastError}',
+        tone: ToastTone.error,
+      );
+      widget.onLog('TUNE', '齿槽表已应用（RAM），保存失败');
+      return;
+    }
+    _applied = true;
+    widget.onLog('TUNE', '齿槽表已应用并保存 flash');
+    showGuiToast(context, '齿槽表已应用并保存', tone: ToastTone.success);
   }
 
   Future<void> _saveCurrent() async {
@@ -750,6 +789,29 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
                     color: r.valid ? p.stNormal : p.stFault,
                   ),
                 ),
+                if (r.kind == 3) ...<Widget>[
+                  const SizedBox(width: 6),
+                  Text(
+                    r.id ==
+                            _currentRecords
+                                .where((x) => x.kind == 3)
+                                .map((x) => x.id)
+                                .fold<int>(0, (a, b) => a > b ? a : b)
+                        ? '可应用'
+                        : '仅对比',
+                    style: t.label.copyWith(
+                      fontSize: 8,
+                      color:
+                          r.id ==
+                              _currentRecords
+                                  .where((x) => x.kind == 3)
+                                  .map((x) => x.id)
+                                  .fold<int>(0, (a, b) => a > b ? a : b)
+                          ? p.valueGreen
+                          : p.fgMute,
+                    ),
+                  ),
+                ],
                 const Spacer(),
                 Text(
                   'score ${r.score.toStringAsFixed(1)} · $time',
@@ -986,7 +1048,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
                         const Spacer(),
                         if (_kind == 3)
                           Text(
-                            '齿槽表需当次 APPLY',
+                            '应用选中 = 应用并保存当前齿槽表',
                             style: t.label.copyWith(
                               fontSize: 9,
                               color: p.valueOrange,
