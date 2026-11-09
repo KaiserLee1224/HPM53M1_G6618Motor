@@ -84,17 +84,31 @@ pub struct SimDevice {
 }
 
 impl SimDevice {
-    /// 从目录读取 `motor.yaml` / `hardware.yaml` / `software.yaml` 构建参数表。
+    /// 从统一 `G6618_cfg.yaml` 构建参数表；兼容旧三文件目录。
     pub fn from_config_dir(dir: &Path) -> Result<Self, SimError> {
         let mut raw: BTreeMap<String, (ParamMeta, ParamValue)> = BTreeMap::new();
         let mut index: u16 = 0;
-        for domain in ["motor", "hardware", "software"] {
-            let path = dir.join(format!("{domain}.yaml"));
-            let text = std::fs::read_to_string(&path)
-                .map_err(|e| SimError::Yaml(format!("read {}: {e}", path.display())))?;
+        let unified = dir.join("G6618_cfg.yaml");
+        if unified.is_file() {
+            let text = std::fs::read_to_string(&unified)
+                .map_err(|e| SimError::Yaml(format!("read {}: {e}", unified.display())))?;
             let doc: serde_yaml::Value = serde_yaml::from_str(&text)
-                .map_err(|e| SimError::Yaml(format!("parse {}: {e}", path.display())))?;
-            yaml::flatten_yaml(domain, &doc, "", &mut raw, &mut index);
+                .map_err(|e| SimError::Yaml(format!("parse {}: {e}", unified.display())))?;
+            for domain in ["motor", "hardware", "software"] {
+                let node = doc.get(domain).ok_or_else(|| {
+                    SimError::Yaml(format!("{}: missing top-level {domain}", unified.display()))
+                })?;
+                yaml::flatten_yaml(domain, node, "", &mut raw, &mut index);
+            }
+        } else {
+            for domain in ["motor", "hardware", "software"] {
+                let path = dir.join(format!("{domain}.yaml"));
+                let text = std::fs::read_to_string(&path)
+                    .map_err(|e| SimError::Yaml(format!("read {}: {e}", path.display())))?;
+                let doc: serde_yaml::Value = serde_yaml::from_str(&text)
+                    .map_err(|e| SimError::Yaml(format!("parse {}: {e}", path.display())))?;
+                yaml::flatten_yaml(domain, &doc, "", &mut raw, &mut index);
+            }
         }
         // 出厂默认快照：在把 raw 消费进 params 前克隆一份值。
         let defaults: BTreeMap<String, ParamValue> =

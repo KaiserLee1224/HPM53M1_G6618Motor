@@ -17,6 +17,7 @@ import '../../widgets/trend_chart.dart';
 import '../param_zone.dart';
 import '../toast_overlay.dart';
 import 'host_widgets.dart';
+import 'yaml_import.dart';
 
 class HostTunePage extends StatelessWidget {
   const HostTunePage({super.key, required this.state, required this.onLog});
@@ -1386,13 +1387,24 @@ class HostParamsPage extends StatelessWidget {
       index: 'D1',
       title: '参数表',
       latin: 'PARAMETER TABLE',
-      trailing: HostChip(
-        label: '${state.metas.length} ITEMS',
-        color: GuiPalette.of(context).accent,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          HostChip(
+            label: '${state.metas.length} ITEMS',
+            color: GuiPalette.of(context).accent,
+          ),
+          const SizedBox(width: 6),
+          GuiButton(
+            label: '导入 YAML',
+            icon: Icons.upload_file,
+            onPressed: () => importUnifiedYaml(context, state),
+          ),
+        ],
       ),
       footer: const HostPanelFoot(
         left: 'METADATA DRIVEN · READ / WRITE / COMMIT',
-        right: 'SDO CHECKSUM',
+        right: 'YAML IMPORT · DIFF CONFIRM',
       ),
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),

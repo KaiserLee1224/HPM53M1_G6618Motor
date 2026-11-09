@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""参数管线生成器：config/*.yaml（三域）→ 生成物（均不含时间戳，可复现构建）
+"""参数管线生成器：config/G6618_cfg.yaml（motor/hardware/software 三域）→ 生成物（均不含时间戳，可复现构建）
 
 用法：
-    python3 scripts/gen_params.py --config-dir config --out-dir build/generated [--check]
+    python3 scripts/gen_params.py --config config/G6618_cfg.yaml --out-dir build/generated [--check]
 
 产物：
     params_generated.{h,c}       工厂默认参数常量（类型化结构体）
     params_meta_generated.{h,c}  参数元数据表（Shell param 命令与补全用；offset/type/domain/apply/unit）
     params_report.txt            人读参数报告
 
-- 表达式：引号字符串按计算式求值（构建期）；引用支持 同文件叶子名 / 节.字段 / 跨文件 域.路径
+- 表达式：引号字符串按计算式求值（构建期）；引用支持 同域叶子名 / 节.字段 / 跨域 域.路径
 - 校验：模式（必填/未知键/类型/范围）+ 跨域一致性；任一失败 → 非零退出 + 文件:行:键:原因
 - apply：启动期消费项在 APPLY_REBOOT、FOC 停机期消费项在 APPLY_FOC_OFF 集合声明
   （缺省 live）；unit 从 YAML 行注释 [..] 尽力提取
@@ -30,7 +30,9 @@ except ImportError as e:  # 环境错误：缺 PyYAML
     sys.exit(1)
 
 DOMAINS = ("motor", "hardware", "software")
+CONFIG_FILE = "G6618_cfg.yaml"
 FILES = {d: f"{d}.yaml" for d in DOMAINS}
+SOURCE_FILES: dict[str, str] = {}
 
 # 字段模式表：(yaml 路径, C 字段路径, C 类型, 最小值, 最大值)；None = 不限
 # C 类型：u8/u16/u32/f32
@@ -327,11 +329,27 @@ def err(where: str, msg: str) -> ParamError:
     return ParamError(f"{where}: {msg}")
 
 
+def _source_label(domain: str) -> str:
+    source = SOURCE_FILES.get(domain)
+    if source:
+        return Path(source).name
+    return FILES[domain]
+
+
+def _display_path(domain: str, path: str) -> str:
+    source = SOURCE_FILES.get(domain)
+    if source and Path(source).name == CONFIG_FILE:
+        return f"{domain}.{path}"
+    return path
+
+
 def where_of(domain: str, path: str, marks) -> str:
     mark = marks.get(path)
+    label = _source_label(domain)
+    shown = _display_path(domain, path)
     if mark is not None:
-        return f"{FILES[domain]}:{mark[0]}:{path}"
-    return f"{FILES[domain]}:{path}"
+        return f"{label}:{mark[0]}:{shown}"
+    return f"{label}:{shown}"
 
 
 class _MarkedDict(dict):
@@ -394,7 +412,9 @@ def flatten(node, filename, prefix=(), out=None, marks=None):
 
 
 def load_domain(config_dir: Path, domain: str) -> tuple:
-    p = config_dir / FILES[domain]
+    """Load one domain from the unified config, or legacy domain files."""
+    unified = config_dir / CONFIG_FILE
+    p = unified if unified.is_file() else config_dir / FILES[domain]
     if not p.is_file():
         raise err(str(p), "文件不存在")
     try:
@@ -408,6 +428,15 @@ def load_domain(config_dir: Path, domain: str) -> tuple:
         raise err(str(p), str(e))
     if data is None:
         raise err(str(p), "文件为空")
+    if p == unified:
+        if not isinstance(data, dict):
+            raise err(str(p), "根节点必须是映射")
+        if domain not in data:
+            raise err(str(p), f"缺少顶层域 {domain!r}")
+        data = data[domain]
+        if not isinstance(data, dict):
+            raise err(str(p), f"顶层域 {domain!r} 必须是映射")
+    SOURCE_FILES[domain] = str(p)
     return flatten(data, str(p))
 
 
@@ -458,7 +487,7 @@ def validate_domain(domain: str, flat: dict, marks) -> None:
             raise err(where_of(domain, path, marks), "未知键（检查拼写；模式表中无此字段）")
     for path in list(spec) + list(docs):
         if path not in flat:
-            raise err(f"{FILES[domain]}:{path}", "缺少必填键")
+            raise err(where_of(domain, path, marks), "缺少必填键")
     for path, val in flat.items():
         where = where_of(domain, path, marks)
         if path in docs:
@@ -710,7 +739,7 @@ def fmt_value(sym: Symbol) -> str:
 def gen_header() -> str:
     return """/*
  * 自动生成 — 请勿手改！
- * 来源：config/motor.yaml / config/hardware.yaml / config/software.yaml
+ * 来源：config/G6618_cfg.yaml（motor / hardware / software 三域）
  * 生成器：scripts/gen_params.py（构建期执行；不含时间戳，可复现）
  */
 #ifndef PARAMS_GENERATED_H
@@ -749,7 +778,10 @@ def extract_units(config_dir: Path, all_marks) -> dict:
         if not marks:
             continue
         try:
-            lines = (config_dir / FILES[d]).read_text(encoding="utf-8").splitlines()
+            source = SOURCE_FILES.get(d)
+            if not source:
+                continue
+            lines = Path(source).read_text(encoding="utf-8").splitlines()
         except OSError:
             continue
         for path, mark in marks.items():
@@ -772,7 +804,7 @@ def c_string(s: str) -> str:
 def gen_meta_header() -> str:
     return """/*
  * 自动生成 — 请勿手改！
- * 来源：config/motor.yaml / config/hardware.yaml / config/software.yaml
+ * 来源：config/G6618_cfg.yaml（motor / hardware / software 三域）
  * 生成器：scripts/gen_params.py（构建期执行；不含时间戳，可复现）
  * 用途：Shell param 命令与参数名补全的运行时元数据表
  */
@@ -896,13 +928,21 @@ def write_if_changed(path: Path, text: str) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="参数管线生成器（YAML → C）")
-    ap.add_argument("--config-dir", required=True, type=Path)
+    ap.add_argument("--config-dir", type=Path, help="配置目录（旧三文件或统一配置）")
+    ap.add_argument("--config", type=Path, help="统一 G6618_cfg.yaml 路径")
     ap.add_argument("--out-dir", type=Path, default=None, help="输出目录（非 --check 模式必需）")
     ap.add_argument("--check", action="store_true", help="仅校验，不写文件")
     args = ap.parse_args(argv)
+    if args.config is not None:
+        config_dir = args.config.parent
+    elif args.config_dir is not None:
+        config_dir = args.config_dir
+    else:
+        print("[params] 错误：需要 --config 或 --config-dir", file=sys.stderr)
+        return 1
 
     try:
-        loaded = {d: load_domain(args.config_dir, d) for d in DOMAINS}
+        loaded = {d: load_domain(config_dir, d) for d in DOMAINS}
         flats = {d: loaded[d][0] for d in DOMAINS}
         all_marks = {d: loaded[d][1] for d in DOMAINS}
         for d in DOMAINS:
@@ -925,7 +965,7 @@ def main(argv=None) -> int:
         return 1
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    units = extract_units(args.config_dir, all_marks)
+    units = extract_units(config_dir, all_marks)
     write_if_changed(args.out_dir / "params_generated.h", gen_header())
     write_if_changed(args.out_dir / "params_generated.c", gen_source(symbols))
     write_if_changed(args.out_dir / "params_report.txt", gen_report(symbols, flats))

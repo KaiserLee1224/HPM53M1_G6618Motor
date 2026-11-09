@@ -78,16 +78,14 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set(PARAMS_GEN_DIR ${CMAKE_BINARY_DIR}/generated)
 execute_process(
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_params.py
-            --config-dir ${CMAKE_CURRENT_SOURCE_DIR}/config --out-dir ${PARAMS_GEN_DIR}
+            --config ${CMAKE_CURRENT_SOURCE_DIR}/config/G6618_cfg.yaml --out-dir ${PARAMS_GEN_DIR}
     RESULT_VARIABLE _params_rc
     ERROR_VARIABLE _params_err)
 if(NOT _params_rc EQUAL 0)
     message(FATAL_ERROR "参数生成失败（退出码 ${_params_rc}）：\n${_params_err}")
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/config/motor.yaml
-    ${CMAKE_CURRENT_SOURCE_DIR}/config/hardware.yaml
-    ${CMAKE_CURRENT_SOURCE_DIR}/config/software.yaml
+    ${CMAKE_CURRENT_SOURCE_DIR}/config/G6618_cfg.yaml
     ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_params.py)
 sdk_app_inc(${PARAMS_GEN_DIR})
 sdk_app_src(${PARAMS_GEN_DIR}/params_generated.c)
