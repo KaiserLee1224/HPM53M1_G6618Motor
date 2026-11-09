@@ -585,6 +585,25 @@ static uint16_t proto_param_write(const uint8_t *payload, uint16_t len, uint8_t 
 }
 
 /**
+ * @brief 把已写入 RAM 的环路参数重新装入运行期 cache。
+ *
+ * PARAM_WRITE 只改参数单例；电流环 PI、速度环 PI、位置环 P 和输入滤波
+ * 分别在各自模块里有运行期副本。COMMIT 成功后在这里统一重载，避免
+ * “写入成功但下一次控制仍使用旧增益”。
+ */
+static void proto_apply_live_control_params(void) {
+    const app_software_params_t* software = app_software_params_current();
+
+    (void)app_foc_current_reload_model();
+    (void)app_motion_gains(software->control.speed_loop.kp,
+                           software->control.speed_loop.ki,
+                           software->control.speed_loop.friction_coulomb_nm,
+                           software->control.speed_loop.friction_viscous_nm_per_rad_s);
+    (void)app_motion_position_gains(software->control.position_loop.pos_gain,
+                                    software->control.position_loop.input_filter_bandwidth);
+}
+
+/**
  * @brief PARAM_COMMIT：镜像终端 param save（FOC OFF + 非停机中；hardware 不持久化）
  */
 static uint16_t proto_param_commit(uint8_t *out) {
@@ -594,6 +613,7 @@ static uint16_t proto_param_commit(uint8_t *out) {
     if ((app_motor_params_store() != 0) || (app_software_params_store() != 0)) {
         return proto_status_only(out, MP_STATUS_BUSY);
     }
+    proto_apply_live_control_params();
     return proto_status_only(out, MP_STATUS_OK);
 }
 

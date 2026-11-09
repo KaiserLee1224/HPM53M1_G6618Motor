@@ -81,11 +81,11 @@ class HostTunePage extends StatelessWidget {
     if (overlay != null) {
       showGuiToastIn(
         overlay,
-        ok ? '参数已写入并持久化' : '写入失败：${faultText(state)}',
+        ok ? '参数已写入、立即应用并持久化' : '写入失败：${faultText(state)}',
         tone: ok ? ToastTone.success : ToastTone.error,
       );
     }
-    if (ok) onLog('OK', '调谐参数已写入');
+    if (ok) onLog('OK', '调谐参数已写入并应用');
   }
 
   @override
