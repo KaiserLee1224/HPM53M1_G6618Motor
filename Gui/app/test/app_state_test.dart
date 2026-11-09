@@ -92,6 +92,20 @@ void main() {
     expect(state.statusTimer, isNull);
   });
 
+  test('手动断开前先发送 ctrlStop，使电机回到待机态', () async {
+    final ops = <String>[];
+    final state = AppState.test(
+      connected: true,
+      onCtrl: (op) async => ops.add(op),
+    );
+    addTearDown(state.dispose);
+
+    await state.disconnect();
+
+    expect(ops, contains('stop'));
+    expect(state.connected, isFalse);
+  });
+
   test('链路丢失后立即回落 OFFLINE 并清空陈旧会话与 bootInfo', () async {
     final state = AppState.test();
     addTearDown(state.dispose);

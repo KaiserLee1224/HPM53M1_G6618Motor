@@ -1120,6 +1120,16 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
+    // Best-effort safety stop before tearing down the transport. The MCU must
+    // not keep executing a previous control command after the host link is gone.
+    if (connected) {
+      try {
+        await ctrlStop();
+      } catch (_) {
+        // The transport may already be gone; never block disconnect cleanup.
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+    }
     _stopPolling();
     _stopWatch();
     _stopUiTimer();
