@@ -190,6 +190,7 @@ Gui/app/build/windows/x64/runner/Release/g6618_gui.exe
 ### 界面功能
 
 - **连接管理**：TCP 链路今期可用；`USB bulk` / `UART` 为 M2 禁用项（列表可见但不可选）。
+- **图标定制**：Windows exe/窗口图标替换 `windows/runner/resources/app_icon.ico`；应用内品牌图形/文字、Windows 文件属性修改见 [ICON_CUSTOMIZATION.md](ICON_CUSTOMIZATION.md)。
 - **参数页 YAML 导入**：支持选择统一 `G6618_cfg.yaml`，在应用前展示逐项 `当前值 → 导入值` 差异，确认后一键覆盖写入并提交；表达式按构建期同源规则在主机侧求值。
 - **参数面板**：由设备元数据驱动自动生成（按域分组 + 搜索过滤）；每项带 `live` / `reboot`
   生效徽标；写入仅标记 dirty，须 `COMMIT` 落盘（联锁：故障锁存或运行中拒绝提交）。

@@ -2037,11 +2037,23 @@ class _FirmwareDiff extends StatelessWidget {
 
 String _defaultFirmwarePath() {
   final envRoot = Platform.environment['G6618_PROJECT_ROOT'];
+  final exeDir = File(Platform.resolvedExecutable).parent;
   final roots = <Directory>[
+    exeDir,
     Directory.current,
-    File(Platform.resolvedExecutable).parent,
     if (envRoot != null && envRoot.isNotEmpty) Directory(envRoot),
   ];
+
+  // Portable distribution layout: <exe dir>/firmware/g6618_firmware.ota.
+  for (final root in roots) {
+    final packaged = File(
+      '${root.path}${Platform.pathSeparator}firmware'
+      '${Platform.pathSeparator}g6618_firmware.ota',
+    );
+    if (packaged.existsSync()) return packaged.path;
+  }
+
+  // Development layout: walk up until build/output/g6618_firmware.ota.
   for (final start in roots) {
     var dir = start;
     for (var depth = 0; depth < 10; depth++) {
@@ -2056,7 +2068,8 @@ String _defaultFirmwarePath() {
       dir = parent;
     }
   }
-  return 'build/output/g6618_firmware.ota';
+  return '${exeDir.path}${Platform.pathSeparator}firmware'
+      '${Platform.pathSeparator}g6618_firmware.ota';
 }
 
 class HostDfuPage extends StatefulWidget {
@@ -2594,7 +2607,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
                             color: p.fgStrong,
                           ),
                           decoration: const InputDecoration(
-                            hintText: 'build/output/g6618_firmware.ota',
+                            hintText: 'firmware/g6618_firmware.ota',
                           ),
                           onChanged: (_) => _inspectFirmware(),
                         ),
