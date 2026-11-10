@@ -1,0 +1,96 @@
+param(
+    [switch]$SkipBuild
+)
+$ErrorActionPreference = 'Stop'
+$gui = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$repo = (Resolve-Path (Join-Path $gui '..')).Path
+$app = Join-Path $gui 'app'
+$release = Join-Path $app 'build\windows\x64\runner\Release'
+$dist = Join-Path $gui 'dist'
+
+if (-not $SkipBuild) {
+    Push-Location $app
+    try {
+        & flutter build windows --release
+        if ($LASTEXITCODE -ne 0) { throw 'flutter build windows failed' }
+    } finally {
+        Pop-Location
+    }
+}
+
+if (-not (Test-Path (Join-Path $release 'g6618_gui.exe'))) {
+    throw "Release build not found: $release"
+}
+
+$pubspec = Get-Content (Join-Path $app 'pubspec.yaml') -Raw
+$version = '1.0.0'
+if ($pubspec -match '(?m)^version:\s*([^+\s]+)') { $version = $Matches[1] }
+$packageName = "G6618_Host_Portable_v$version"
+$out = Join-Path $dist $packageName
+if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+New-Item -ItemType Directory -Path $out | Out-Null
+
+# Flutter Windows release bundle: exe, DLLs and data/.
+Copy-Item (Join-Path $release '*') $out -Recurse -Force
+
+# Bundle the MSVC runtime DLLs required by the Flutter/CMake executable.
+$runtimeNames = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+foreach ($name in $runtimeNames) {
+    $source = Join-Path $env:SystemRoot "System32\$name"
+    if (Test-Path $source) {
+        Copy-Item $source (Join-Path $out $name) -Force
+    } else {
+        Write-Warning "MSVC runtime not found: $source"
+    }
+}
+
+# Ship the editable unified configuration and the matching OTA image.
+$configOut = Join-Path $out 'config'
+New-Item -ItemType Directory -Path $configOut | Out-Null
+Copy-Item (Join-Path $repo 'config\G6618_cfg.yaml') $configOut -Force
+$firmwareOut = Join-Path $out 'firmware'
+New-Item -ItemType Directory -Path $firmwareOut | Out-Null
+$ota = Join-Path $repo 'build\output\g6618_firmware.ota'
+if (Test-Path $ota) {
+    Copy-Item $ota $firmwareOut -Force
+}
+
+$readme = @'
+G6618 Host Portable
+===================
+
+Start
+-----
+Extract this folder anywhere writable and run g6618_gui.exe.
+No installer, no administrator rights, no registry writes.
+
+Connection
+----------
+USB is the default. Device is 34B7:6618, USB Bulk interface 0.
+If Windows does not enumerate it, install the WinUSB driver with Zadig.
+TCP is the second option, default 127.0.0.1:9000.
+
+Unified configuration
+---------------------
+config/G6618_cfg.yaml contains motor / hardware / software domains.
+Open "Parameters" and click "Import YAML"; review the diff and confirm.
+
+Firmware
+--------
+firmware/g6618_firmware.ota is the matching single OTA image.
+Stop FOC before flashing.
+
+Portable layout
+---------------
+Keep g6618_gui.exe, the DLLs, data/, and config/ in their relative positions.
+'@
+Set-Content -Path (Join-Path $out 'README.txt') -Value $readme -Encoding UTF8
+Set-Content -Path (Join-Path $out 'VERSION.txt') -Value "G6618 Host Portable v$version`r`nFirmware OTA: $([IO.Path]::GetFileName($ota))" -Encoding UTF8
+
+$zip = Join-Path $dist "$packageName.zip"
+if (Test-Path $zip) { Remove-Item $zip -Force }
+Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -CompressionLevel Optimal
+$hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+Set-Content -Path (Join-Path $dist "$packageName.zip.sha256") -Value "$hash  $packageName.zip" -Encoding ASCII
+Write-Host "Portable package: $zip"
+Write-Host "SHA256: $hash"

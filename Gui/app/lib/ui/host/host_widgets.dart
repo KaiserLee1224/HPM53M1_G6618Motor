@@ -579,6 +579,7 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
           (1.0 - math.exp(-dt / 0.075));
     }
     visual = ((visual % 360.0) + 360.0) % 360.0;
+    if (_shortestDelta(visual - _visual).abs() < 0.004) return;
     if (mounted) setState(() => _visual = visual);
   }
 

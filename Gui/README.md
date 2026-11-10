@@ -144,7 +144,7 @@ cargo run -p gui-sim -- --port 9000 --config ../config
 ```
 
 - `--port`：监听端口，默认 `9000`；
-- `--config`：参数 YAML 目录，默认 `../config`（即仓库根 `config/`，与真机参数同源）。
+- `--config`：参数目录，默认 `../config`（读取统一 `G6618_cfg.yaml`，与真机参数同源）。
 
 > `PARAM_COMMIT` 会把全部参数写入**进程当前工作目录**下的 `sim_params.json`
 > （从 `Gui/` 运行时即 `Gui/sim_params.json`）。
