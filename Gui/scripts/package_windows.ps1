@@ -67,7 +67,10 @@ No installer, no administrator rights, no registry writes.
 Connection
 ----------
 USB is the default. Device is 34B7:6618, USB Bulk interface 0.
-If Windows does not enumerate it, install the WinUSB driver with Zadig.
+The application firmware and DFU bootloader use MS OS 2.0 / WCID; Windows 10
+1709+ and Windows 11 bind WinUSB automatically, so no Zadig installation is
+normally required. If an older firmware is flashed and Device Manager shows an
+unknown device, use Zadig once to bind WinUSB, then reflash this package.
 TCP is the second option, default 127.0.0.1:9000.
 
 Unified configuration
