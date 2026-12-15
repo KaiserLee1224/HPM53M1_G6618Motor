@@ -1605,7 +1605,7 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
       brightBlue: p.accent,
       brightMagenta: p.valueMagenta,
       brightCyan: p.accent,
-      brightWhite: Colors.white,
+      brightWhite: p.isLight ? p.fgStrong : Colors.white,
       searchHitBackground: p.valueOrange.withValues(alpha: 0.25),
       searchHitBackgroundCurrent: p.valueOrange.withValues(alpha: 0.45),
       searchHitForeground: p.bgBase,
@@ -1747,7 +1747,7 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
             Expanded(
               child: Container(
                 decoration: BoxDecoration(
-                  color: const Color(0xFF071012),
+                  color: p.bgBase,
                   border: Border.all(color: p.lineDim),
                 ),
                 clipBehavior: Clip.hardEdge,
@@ -2391,24 +2391,8 @@ class _HostDfuPageState extends State<HostDfuPage> {
                   Container(
                     padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: <Color>[
-                          p.valueMagenta.withValues(alpha: 0.075),
-                          p.bgBase.withValues(alpha: 0.08),
-                        ],
-                      ),
-                      border: Border.all(
-                        color: p.valueMagenta.withValues(alpha: 0.62),
-                      ),
-                      boxShadow: <BoxShadow>[
-                        BoxShadow(
-                          color: p.valueMagenta.withValues(alpha: 0.08),
-                          blurRadius: 14,
-                          spreadRadius: 1,
-                        ),
-                      ],
+                      color: p.bgRaise,
+                      border: Border.all(color: p.line),
                     ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,

@@ -15,6 +15,8 @@ import 'host_widgets.dart';
 import 'host_secondary_views.dart';
 
 class HostShell extends StatefulWidget {
+  static const String productName = 'Alice Dynamic';
+
   const HostShell({
     super.key,
     required this.state,
@@ -304,13 +306,7 @@ class _HostShellState extends State<HostShell> {
         children: <Widget>[
           Container(
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: <Color>[
-                  p.bgPanel.withValues(alpha: 0.98),
-                  p.bgRaise.withValues(alpha: 0.55),
-                  p.bgPanel.withValues(alpha: 0.98),
-                ],
-              ),
+              color: p.bgPanel,
               border: Border(bottom: BorderSide(color: p.line)),
             ),
             child: Row(
@@ -345,10 +341,11 @@ class _HostShellState extends State<HostShell> {
                                 child: Row(
                                   children: <Widget>[
                                     Text(
-                                      'HAJIMI Dynamic',
+                                      HostShell.productName,
                                       style: t.data.copyWith(
-                                        fontSize: 24,
-                                        height: 0.8,
+                                        fontSize: 26,
+                                        fontWeight: FontWeight.bold,
+                                        height: 0.95,
                                         color: p.fgStrong,
                                       ),
                                     ),
@@ -369,7 +366,7 @@ class _HostShellState extends State<HostShell> {
                                       child: Text(
                                         'MOTION CONTROL',
                                         style: t.label.copyWith(
-                                          fontSize: 5,
+                                          fontSize: 10,
                                           color: p.accent,
                                           letterSpacing: 0.8,
                                         ),
@@ -384,7 +381,8 @@ class _HostShellState extends State<HostShell> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: t.label.copyWith(
-                                  fontSize: 6,
+                                  fontSize: 10,
+                                  letterSpacing: 0.18,
                                   color: p.fgDim,
                                 ),
                               ),
@@ -437,51 +435,62 @@ class _HostShellState extends State<HostShell> {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
     final active = _index == index;
+    final ink = active ? (p.isLight ? p.bgPanel : p.stNormal) : p.fgStrong;
+    const icons = [
+      Icons.settings_input_component,
+      Icons.tune,
+      Icons.show_chart,
+      Icons.list_alt,
+      Icons.terminal,
+      Icons.memory,
+    ];
     return GestureDetector(
       onTap: () => setState(() => _index = index),
       child: Container(
         margin: const EdgeInsets.fromLTRB(1, 5, 1, 4),
         decoration: BoxDecoration(
-          color: active ? p.accent.withValues(alpha: 0.18) : Colors.transparent,
+          color: active ? (p.isLight ? p.fgStrong : p.bgActive) : p.bgPanel,
           border: Border(
-            top: BorderSide(
-              color: active ? p.accent : Colors.transparent,
-              width: 2,
-            ),
-            left: BorderSide(color: p.lineDim.withValues(alpha: 0.55)),
-            right: BorderSide(color: p.lineDim.withValues(alpha: 0.55)),
+            top: BorderSide(color: active ? ink : p.line, width: 2),
+            left: BorderSide(color: active && !p.isLight ? ink : p.line),
+            right: BorderSide(color: active && !p.isLight ? ink : p.line),
           ),
         ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            Text(
-              number,
-              style: t.label.copyWith(
-                fontSize: 6,
-                color: active ? p.accent : p.fgMute,
-                letterSpacing: 0.8,
+        child: CustomPaint(
+          painter: _TabMark(p, active),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    icons[index],
+                    size: 16,
+                    color: active
+                        ? ink
+                        : p.isLight
+                        ? p.line
+                        : p.accent,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    zh,
+                    style: t.hostHeading.copyWith(fontSize: 14, color: ink),
+                  ),
+                ],
               ),
-            ),
-            Text(
-              zh,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: t.body.copyWith(
-                fontSize: 11,
-                color: active ? p.fgStrong : p.fgDim,
+              const SizedBox(height: 2),
+              Text(
+                '$number  $en',
+                style: t.label.copyWith(
+                  fontSize: 11,
+                  height: 1,
+                  color: active ? ink : p.fgMute,
+                ),
               ),
-            ),
-            Text(
-              en,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: t.label.copyWith(
-                fontSize: 5,
-                color: active ? p.accent : p.fgMute,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -500,9 +509,13 @@ class _HostShellState extends State<HostShell> {
         height: 30,
         decoration: BoxDecoration(
           border: Border.all(color: color?.withValues(alpha: 0.65) ?? p.line),
-          color: p.bgBase.withValues(alpha: 0.25),
+          color: color != null && p.isLight ? color : p.bgPanel,
         ),
-        child: Icon(icon, size: 16, color: color ?? p.fgDim),
+        child: Icon(
+          icon,
+          size: 18,
+          color: color != null && p.isLight ? p.bgPanel : color ?? p.fgStrong,
+        ),
       ),
     );
   }
@@ -555,7 +568,7 @@ class _HostShellState extends State<HostShell> {
     return Container(
       height: 34,
       decoration: BoxDecoration(
-        color: p.bgBase.withValues(alpha: 0.22),
+        color: p.bgRaise,
         border: Border(bottom: BorderSide(color: p.lineDim)),
       ),
       child: SingleChildScrollView(
@@ -586,34 +599,36 @@ class _HostShellState extends State<HostShell> {
       padding: const EdgeInsets.symmetric(horizontal: 7),
       child: Row(
         children: <Widget>[
-          Icon(icon, size: 12, color: color),
+          Icon(icon, size: 15, color: color),
           const SizedBox(width: 5),
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: t.label.copyWith(fontSize: 8, color: p.fgMute),
-            ),
-          ),
-          const SizedBox(width: 5),
-          Flexible(
-            flex: 2,
-            child: Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: t.dense.copyWith(fontSize: 10, color: color),
-            ),
-          ),
-          const SizedBox(width: 4),
-          Flexible(
-            flex: 2,
-            child: Text(
-              sub,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: t.label.copyWith(fontSize: 11, color: p.fgMute),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    value,
+                    style: t.dense.copyWith(fontSize: 12, color: color),
+                  ),
+                  const SizedBox(width: 4),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 80),
+                    child: Text(
+                      sub,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.label.copyWith(fontSize: 10, color: p.fgMute),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -628,7 +643,7 @@ class _HostShellState extends State<HostShell> {
     return Container(
       width: 176,
       decoration: BoxDecoration(
-        color: p.bgPanel.withValues(alpha: 0.55),
+        color: p.bgPanel,
         border: Border(right: BorderSide(color: p.line)),
       ),
       child: Column(
@@ -642,14 +657,16 @@ class _HostShellState extends State<HostShell> {
             ),
             child: Row(
               children: <Widget>[
-                Text(
-                  '系统 / 设备',
-                  style: t.body.copyWith(fontSize: 11, color: p.fgDim),
-                ),
-                const Spacer(),
-                Text(
-                  'SYSTEM',
-                  style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+                Text('系统 / 设备', style: t.hostHeading.copyWith(fontSize: 14)),
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      'SYSTEM',
+                      style: t.label.copyWith(fontSize: 11, color: p.fgMute),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -709,13 +726,14 @@ class _HostShellState extends State<HostShell> {
                                     ? '扫描 USB…'
                                     : '选择 USB 设备',
                                 style: t.dense.copyWith(
-                                  fontSize: 8,
+                                  fontFamilyFallback: GuiTypeScale.zhFallback,
+                                  fontSize: 12,
                                   color: p.fgMute,
                                 ),
                               ),
                               dropdownColor: p.bgPanel,
                               style: t.dense.copyWith(
-                                fontSize: 8,
+                                fontSize: 11,
                                 color: p.fgStrong,
                               ),
                               items: <DropdownMenuItem<String>>[
@@ -792,7 +810,7 @@ class _HostShellState extends State<HostShell> {
                 _connectError,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: t.label.copyWith(fontSize: 7, color: p.stFault),
+                style: t.label.copyWith(fontSize: 11, color: p.stFault),
               ),
             ),
           Padding(
@@ -837,7 +855,7 @@ class _HostShellState extends State<HostShell> {
                     Text(
                       s.connected ? 'TCP' : 'OFF',
                       style: t.label.copyWith(
-                        fontSize: 8,
+                        fontSize: 11,
                         color: s.connected ? p.stNormal : p.stWarn,
                       ),
                     ),
@@ -863,13 +881,13 @@ class _HostShellState extends State<HostShell> {
                   children: <Widget>[
                     Text(
                       'NODE 01',
-                      style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+                      style: t.label.copyWith(fontSize: 11, color: p.fgMute),
                     ),
                     const Spacer(),
                     Text(
                       s.connected ? 'STABLE' : '—',
                       style: t.label.copyWith(
-                        fontSize: 7,
+                        fontSize: 11,
                         color: s.connected ? p.stNormal : p.fgMute,
                       ),
                     ),
@@ -900,34 +918,53 @@ class _HostShellState extends State<HostShell> {
                     children: <Widget>[
                       Text(
                         'PHASE VECTOR',
-                        style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+                        style: t.label.copyWith(fontSize: 11, color: p.fgMute),
                       ),
-                      const Spacer(),
-                      Text(
-                        'U · V · W',
-                        style: t.label.copyWith(fontSize: 5, color: p.fgDim),
+                      Expanded(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            'U · V · W',
+                            style: t.label.copyWith(
+                              fontSize: 11,
+                              color: p.fgDim,
+                            ),
+                          ),
+                        ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 6),
                   Expanded(
-                    child: CustomPaint(painter: _PhaseMiniPainter(palette: p)),
+                    child: SizedBox.expand(
+                      child: RepaintBoundary(
+                        child: CustomPaint(
+                          painter: _PhaseMiniPainter(palette: p),
+                        ),
+                      ),
+                    ),
                   ),
                   Row(
                     children: <Widget>[
                       Text(
                         'U 124.6°',
                         style: t.label.copyWith(
-                          fontSize: 5,
+                          fontSize: 11,
                           color: p.valueCyan,
                         ),
                       ),
-                      const Spacer(),
-                      Text(
-                        'V 244.6°',
-                        style: t.label.copyWith(
-                          fontSize: 5,
-                          color: p.valueGreen,
+                      Expanded(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            'V 244.6°',
+                            style: t.label.copyWith(
+                              fontSize: 11,
+                              color: p.valueGreen,
+                            ),
+                          ),
                         ),
                       ),
                     ],
@@ -942,12 +979,20 @@ class _HostShellState extends State<HostShell> {
               children: <Widget>[
                 Text(
                   'VISUAL PROOF 0.1',
-                  style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                  style: t.label.copyWith(fontSize: 9, color: p.fgMute),
                 ),
-                const Spacer(),
-                Text(
-                  'NO HW',
-                  style: t.label.copyWith(fontSize: 5, color: p.valueOrange),
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      'NO HW',
+                      style: t.label.copyWith(
+                        fontSize: 11,
+                        color: p.valueOrange,
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -963,14 +1008,14 @@ class _HostShellState extends State<HostShell> {
       padding: const EdgeInsets.symmetric(vertical: 2.5),
       child: Row(
         children: <Widget>[
-          Text(key, style: t.label.copyWith(fontSize: 8, color: p.fgMute)),
+          Text(key, style: t.label.copyWith(fontSize: 11, color: p.fgMute)),
           const Spacer(),
           Flexible(
             child: Text(
               value,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: t.dense.copyWith(fontSize: 10, color: color ?? p.fg),
+              style: t.dense.copyWith(fontSize: 12, color: color ?? p.fg),
             ),
           ),
         ],
@@ -991,26 +1036,29 @@ class _HostShellState extends State<HostShell> {
       child: Row(
         children: <Widget>[
           Text(
-            'HAJIMI',
+            HostShell.productName,
             style: t.dense.copyWith(fontSize: 9, color: p.fgStrong),
           ),
           const SizedBox(width: 8),
           Text(
             'MOTION CONTROL / HOST TOOL',
-            style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+            style: t.label.copyWith(fontSize: 11, color: p.fgMute),
           ),
           const Spacer(),
           Text(
             'USB CDC · DFU 1.1 · ENCODER KTH7823 ×2 · FOC SVPWM',
-            style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+            style: t.label.copyWith(fontSize: 11, color: p.fgMute),
           ),
           const Spacer(),
-          Text('REV 0.1', style: t.label.copyWith(fontSize: 6, color: p.fgDim)),
+          Text(
+            'REV 0.1',
+            style: t.label.copyWith(fontSize: 11, color: p.fgDim),
+          ),
           const SizedBox(width: 8),
           Text(
             widget.state.connected ? 'LIVE' : 'STANDBY',
             style: t.label.copyWith(
-              fontSize: 6,
+              fontSize: 11,
               color: widget.state.connected ? p.stNormal : p.valueOrange,
             ),
           ),
@@ -1027,8 +1075,39 @@ class _PhaseMiniPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final c = Offset(size.width / 2, size.height / 2);
-    final r = math.min(size.width, size.height) * 0.38;
+    if (size.isEmpty) return;
+    // Preserve the full set of tick marks even on the minimum-height window.
+    final hasPlate = size.height >= 166;
+    final plateScale = math.min(size.width / 159, size.height / 245);
+    final phaseHeight = size.height - (hasPlate ? 94 * plateScale : 0);
+    final c = Offset(size.width / 2, phaseHeight / 2);
+    final r = math.min(size.width, phaseHeight) * 0.38;
+    if (hasPlate) {
+      canvas.save();
+      canvas.translate(
+        (size.width - 159 * plateScale) / 2,
+        phaseHeight + 3 * plateScale,
+      );
+      canvas.scale(plateScale);
+      _motorPlate(canvas);
+      canvas.restore();
+    }
+    canvas.drawCircle(
+      c,
+      r + 6,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..color = palette.line,
+    );
+    for (var i = 0; i < 36; i++) {
+      final theta = i * math.pi / 18;
+      final axis = Offset(math.cos(theta), math.sin(theta));
+      canvas.drawLine(
+        c + axis * (r - 2),
+        c + axis * (r + (i % 3 == 0 ? 6 : 2)),
+        Paint()..color = palette.line,
+      );
+    }
     canvas.drawCircle(
       c,
       r,
@@ -1057,6 +1136,119 @@ class _PhaseMiniPainter extends CustomPainter {
     canvas.drawCircle(c, 3, Paint()..color = palette.fgDim);
   }
 
+  // Decorative motor engraving, below the existing phase diagram. No hit area.
+  void _motorPlate(Canvas canvas) {
+    final p = palette;
+    final ink = p.isLight ? p.fgStrong : p.accent;
+    final paper = p.bgPanel;
+    final line = Paint()
+      ..color = ink
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1;
+    final fill = Paint()..color = paper;
+    canvas.save();
+    canvas.clipRect(const Rect.fromLTWH(0, 0, 159, 88));
+    if (p.isLight) {
+      canvas.drawCircle(const Offset(95, 43), 42, Paint()..color = p.accent);
+      canvas.drawPath(
+        Path()
+          ..moveTo(0, 76)
+          ..lineTo(159, 3)
+          ..lineTo(0, 87)
+          ..close(),
+        Paint()..color = ink,
+      );
+    } else {
+      for (var x = 5.0; x < 159; x += 10) {
+        for (var y = 4.0; y < 88; y += 10) {
+          canvas.drawCircle(Offset(x, y), 0.7, Paint()..color = p.line);
+        }
+      }
+    }
+    canvas.translate(78, 46);
+    canvas.rotate(-0.28);
+    void drum(double x, double length, double radius) {
+      final face = Rect.fromCenter(
+        center: Offset(x, 0),
+        width: radius * 1.18,
+        height: radius * 2,
+      );
+      canvas.drawOval(face.shift(Offset(length, 0)), fill);
+      canvas.drawOval(face.shift(Offset(length, 0)), line);
+      canvas.drawRect(Rect.fromLTRB(x, -radius, length + x, radius), fill);
+      for (final sign in [-1, 1]) {
+        canvas.drawLine(
+          Offset(x, radius * sign),
+          Offset(x + length, radius * sign),
+          line,
+        );
+      }
+      canvas.drawOval(face, fill);
+      canvas.drawOval(face, line);
+    }
+
+    drum(31, 17, 23);
+    drum(8, 28, 26);
+    for (var j = 0; j < 8; j++) {
+      final y = 7.0 + j * 2;
+      canvas.drawLine(Offset(24, y), Offset(49 - j * 1.2, y), line);
+    }
+    for (var i = 0; i < 7; i++) {
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(9 - i * 3.0, 0), width: 29, height: 45),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = p.isLight ? p.accent : p.stFault,
+      );
+    }
+    drum(-26, 17, 28);
+    drum(-32, 6, 31);
+    drum(-39, 7, 17);
+    drum(-63, 25, 7);
+    for (var i = 0; i < 8; i++) {
+      final a = i * math.pi / 4;
+      canvas.drawCircle(
+        Offset(-32 + 14 * math.cos(a), 25 * math.sin(a)),
+        1.4,
+        Paint()..color = ink,
+      );
+    }
+    canvas.restore();
+  }
+
   @override
   bool shouldRepaint(covariant _PhaseMiniPainter old) => old.palette != palette;
+}
+
+class _TabMark extends CustomPainter {
+  const _TabMark(this.palette, this.active);
+  final GuiPalette palette;
+  final bool active;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (active && palette.isLight) {
+      canvas.drawPath(
+        Path()
+          ..lineTo(16, 0)
+          ..lineTo(0, 27)
+          ..close(),
+        Paint()..color = palette.accent,
+      );
+    }
+    canvas.drawLine(
+      Offset(0, size.height - 1),
+      Offset(size.width, size.height - 1),
+      Paint()
+        ..strokeWidth = active ? 2 : 1
+        ..color = active
+            ? (palette.isLight ? palette.accent : palette.stNormal)
+            : palette.line,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_TabMark old) =>
+      old.active != active || old.palette != palette;
 }

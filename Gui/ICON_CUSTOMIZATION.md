@@ -39,7 +39,7 @@ Windows 可能缓存旧任务栏图标。若仍显示旧图标，可重命名 `g
 Gui/app/lib/ui/host/host_widgets.dart
 ```
 
-搜索：
+两处共用 `HostShell.productName`。Windows 启动窗口标题见 `Gui/app/windows/runner/main.cpp`。正式名称：
 
 ```dart
 class BrandEmblem extends StatelessWidget
@@ -70,7 +70,7 @@ Gui/app/lib/ui/host/host_shell.dart
 搜索：
 
 ```text
-HAJIMI Dynamic
+Alice Dynamic
 ```
 
 ## 4. Windows 文件属性文字

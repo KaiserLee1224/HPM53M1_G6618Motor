@@ -16,16 +16,16 @@ ThemeData buildGuiTheme({GuiPalette palette = const GuiPalette()}) {
   final scheme =
       ColorScheme.fromSeed(
         seedColor: palette.accent,
-        brightness: Brightness.dark,
+        brightness: palette.isLight ? Brightness.light : Brightness.dark,
       ).copyWith(
         surface: palette.bgBase,
         onSurface: palette.fg,
         primary: palette.accent,
-        onPrimary: palette.bgVoid,
+        onPrimary: palette.isLight ? palette.bgPanel : palette.bgVoid,
         secondary: palette.accent2,
-        onSecondary: palette.bgVoid,
+        onSecondary: palette.isLight ? palette.bgPanel : palette.bgVoid,
         error: palette.stFault,
-        onError: palette.bgVoid,
+        onError: palette.isLight ? palette.bgPanel : palette.bgVoid,
         outline: palette.line,
         surfaceContainerHighest: palette.bgRaise,
       );
@@ -108,7 +108,9 @@ ThemeData buildGuiTheme({GuiPalette palette = const GuiPalette()}) {
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       border: _guiOutline(palette.accent),
-      enabledBorder: _guiOutline(palette.accent),
+      enabledBorder: _guiOutline(
+        palette.isLight ? palette.line : palette.accent,
+      ),
       focusedBorder: _guiOutline(palette.lineHi, width: 1.5),
       errorBorder: _guiOutline(palette.stFault),
       focusedErrorBorder: _guiOutline(palette.stFault, width: 1.5),

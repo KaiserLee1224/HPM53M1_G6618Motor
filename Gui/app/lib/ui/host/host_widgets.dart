@@ -37,29 +37,13 @@ class HostPanel extends StatelessWidget {
     final body = Expanded(child: child);
     return Container(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[p.bgRaise.withValues(alpha: 0.82), p.bgPanel],
-        ),
+        color: p.bgPanel,
         border: Border(
-          top: BorderSide(color: a.withValues(alpha: 0.78), width: 1.4),
-          left: BorderSide(color: p.line.withValues(alpha: 0.9)),
-          right: BorderSide(color: p.line.withValues(alpha: 0.9)),
-          bottom: BorderSide(color: p.line.withValues(alpha: 0.9)),
+          top: BorderSide(color: p.isLight ? p.line : a, width: 1.4),
+          left: BorderSide(color: p.line),
+          right: BorderSide(color: p.line),
+          bottom: BorderSide(color: p.line),
         ),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: p.bgVoid.withValues(alpha: 0.28),
-            blurRadius: 14,
-            offset: const Offset(0, 5),
-          ),
-          BoxShadow(
-            color: a.withValues(alpha: 0.035),
-            blurRadius: 18,
-            spreadRadius: 1,
-          ),
-        ],
       ),
       child: Column(
         mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
@@ -67,15 +51,11 @@ class HostPanel extends StatelessWidget {
         children: <Widget>[
           Container(
             height: 36,
+            foregroundDecoration: _HeaderRule(p, index == 'A1'),
             padding: const EdgeInsets.fromLTRB(8, 0, 10, 0),
             decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: p.lineDim)),
-              gradient: LinearGradient(
-                colors: <Color>[
-                  a.withValues(alpha: 0.14),
-                  p.bgPanel.withValues(alpha: 0.70),
-                ],
-              ),
+              color: p.isLight ? p.bgPanel : p.bgRaise,
+              border: Border(bottom: BorderSide(color: p.line)),
             ),
             child: Row(
               children: <Widget>[
@@ -84,20 +64,20 @@ class HostPanel extends StatelessWidget {
                   height: 22,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: a.withValues(alpha: 0.18),
-                    border: Border.all(color: a.withValues(alpha: 0.7)),
+                    color: p.isLight ? p.fgStrong : p.bgBase,
+                    border: Border.all(color: p.isLight ? p.fgStrong : a),
                   ),
                   child: Text(
                     index,
                     style: t.dense.copyWith(
-                      fontSize: 10,
-                      color: a,
+                      fontSize: 13,
+                      color: p.isLight ? p.bgPanel : a,
                       letterSpacing: 0.4,
                     ),
                   ),
                 ),
                 const SizedBox(width: 9),
-                Text(title, style: t.sectionTitle.copyWith(fontSize: 13)),
+                Text(title, style: t.hostHeading.copyWith(fontSize: 15)),
                 const SizedBox(width: 9),
                 if (trailing != null) ...<Widget>[
                   trailing!,
@@ -109,7 +89,7 @@ class HostPanel extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: t.label.copyWith(
-                      fontSize: 9,
+                      fontSize: 12,
                       color: p.fgDim,
                       letterSpacing: 1.2,
                     ),
@@ -135,6 +115,53 @@ class HostPanel extends StatelessWidget {
   }
 }
 
+/// Painted over the margin only: no extra padding or pointer targets.
+class _HeaderRule extends Decoration {
+  const _HeaderRule(this.palette, this.lead);
+  final GuiPalette palette;
+  final bool lead;
+
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) =>
+      _RulePainter(palette, lead);
+}
+
+class _RulePainter extends BoxPainter {
+  _RulePainter(this.palette, this.lead);
+  final GuiPalette palette;
+  final bool lead;
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final width = configuration.size!.width;
+    canvas.save();
+    canvas.translate(offset.dx, offset.dy);
+    final paint = Paint()..color = palette.accent;
+    if (palette.isLight) {
+      canvas.drawPath(
+        Path()
+          ..moveTo(34, 29)
+          ..lineTo(40, 7)
+          ..lineTo(35, 7)
+          ..lineTo(29, 29)
+          ..close(),
+        paint,
+      );
+    } else if (lead) {
+      for (var x = 4.0; x < width - 12; x += 12) {
+        for (final y in [3.0, 32.0]) {
+          canvas.drawLine(
+            Offset(x, y),
+            Offset(x + 8, y),
+            paint..strokeWidth = 1.3,
+          );
+        }
+      }
+    }
+    canvas.restore();
+  }
+}
+
 class HostPanelFoot extends StatelessWidget {
   const HostPanelFoot({super.key, required this.left, this.right});
 
@@ -147,21 +174,21 @@ class HostPanelFoot extends StatelessWidget {
     final t = GuiTypeScale.of(context);
     return Row(
       children: <Widget>[
-        Flexible(
+        Expanded(
           child: Text(
             left.toUpperCase(),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: t.label.copyWith(fontSize: 9, color: p.fgMute),
+            style: t.label.copyWith(fontSize: 11, color: p.fgMute),
           ),
         ),
-        const Spacer(),
+        const SizedBox(width: 6),
         if (right != null)
           Text(
             right!,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: t.label.copyWith(fontSize: 9, color: p.fgDim),
+            style: t.label.copyWith(fontSize: 12, color: p.fgDim),
           ),
       ],
     );
@@ -236,7 +263,7 @@ class HostMeterBar extends StatelessWidget {
           for (var i = 0; i < segments; i++) ...<Widget>[
             Expanded(
               child: Container(
-                color: i < lit ? color : p.line.withValues(alpha: 0.48),
+                color: i < lit ? color : p.lineDim.withValues(alpha: 0.68),
               ),
             ),
             if (i != segments - 1) const SizedBox(width: 2),
@@ -273,14 +300,7 @@ class HostMetricCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
       decoration: BoxDecoration(
         border: Border.all(color: p.line.withValues(alpha: 0.85)),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[
-            p.bgRaise.withValues(alpha: 0.68),
-            p.bgBase.withValues(alpha: 0.20),
-          ],
-        ),
+        color: p.isLight ? p.bgPanel : p.bgBase,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -294,14 +314,19 @@ class HostMetricCard extends StatelessWidget {
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: t.label.copyWith(fontSize: 10, color: p.fgDim),
+                  style: t.label.copyWith(fontSize: 12, color: p.fgDim),
                 ),
               ),
-              Text(
-                latin.toUpperCase(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    latin.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.label.copyWith(fontSize: 10, color: p.fgMute),
+                  ),
+                ),
               ),
             ],
           ),
@@ -315,15 +340,17 @@ class HostMetricCard extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: t.data.copyWith(
-                    fontSize: 26,
+                    fontSize: 28,
                     height: 0.82,
                     color: color,
-                    shadows: <Shadow>[
-                      Shadow(
-                        color: color.withValues(alpha: 0.26),
-                        blurRadius: 9,
-                      ),
-                    ],
+                    shadows: p.isLight
+                        ? null
+                        : <Shadow>[
+                            Shadow(
+                              color: color.withValues(alpha: 0.26),
+                              blurRadius: 9,
+                            ),
+                          ],
                   ),
                 ),
               ),
@@ -332,7 +359,7 @@ class HostMetricCard extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 2),
                 child: Text(
                   unit,
-                  style: t.label.copyWith(fontSize: 7, color: p.fgDim),
+                  style: t.label.copyWith(fontSize: 11, color: p.fgDim),
                 ),
               ),
             ],
@@ -396,14 +423,7 @@ class HostDualTempCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
       decoration: BoxDecoration(
         border: Border.all(color: p.line.withValues(alpha: 0.85)),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[
-            p.bgRaise.withValues(alpha: 0.68),
-            p.bgBase.withValues(alpha: 0.20),
-          ],
-        ),
+        color: p.isLight ? p.bgPanel : p.bgBase,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -412,11 +432,11 @@ class HostDualTempCard extends StatelessWidget {
             children: <Widget>[
               Container(width: 2, height: 13, color: p.valueOrange),
               const SizedBox(width: 5),
-              Text('温度', style: t.label.copyWith(fontSize: 10, color: p.fgDim)),
+              Text('温度', style: t.label.copyWith(fontSize: 12, color: p.fgDim)),
               const Spacer(),
               Text(
                 'NTC ×2',
-                style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+                style: t.label.copyWith(fontSize: 10, color: p.fgMute),
               ),
             ],
           ),
@@ -470,7 +490,7 @@ class HostLogList extends StatelessWidget {
               width: 54,
               child: Text(
                 e.time,
-                style: t.dense.copyWith(fontSize: 8, color: p.fgMute),
+                style: t.dense.copyWith(fontSize: 11, color: p.fgMute),
               ),
             ),
             SizedBox(
@@ -478,7 +498,7 @@ class HostLogList extends StatelessWidget {
               child: Text(
                 e.kind,
                 style: t.label.copyWith(
-                  fontSize: 6,
+                  fontSize: 11,
                   color: color,
                   letterSpacing: 0.7,
                 ),
@@ -489,7 +509,7 @@ class HostLogList extends StatelessWidget {
                 e.message,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: t.body.copyWith(fontSize: 9, color: p.fgDim),
+                style: t.body.copyWith(fontSize: 12, color: p.fgDim),
               ),
             ),
           ],
@@ -595,7 +615,7 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
           children: <Widget>[
             Text(
               widget.latin.toUpperCase(),
-              style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+              style: t.label.copyWith(fontSize: 10, color: p.fgMute),
             ),
             const SizedBox(width: 5),
             Text(
@@ -605,7 +625,7 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
             const Spacer(),
             Text(
               widget.rangeLabel,
-              style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+              style: t.label.copyWith(fontSize: 10, color: p.fgMute),
             ),
           ],
         ),
@@ -632,13 +652,11 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
                         ),
                       ),
                       Container(
-                        width: side * 0.47,
+                        width: side * 0.51,
                         padding: const EdgeInsets.fromLTRB(4, 3, 4, 2),
                         decoration: BoxDecoration(
-                          color: p.bgPanel.withValues(alpha: 0.76),
-                          border: Border.all(
-                            color: p.line.withValues(alpha: 0.55),
-                          ),
+                          color: p.bgPanel,
+                          border: Border.all(color: widget.color),
                         ),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -649,7 +667,7 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
                                 angle.toStringAsFixed(1),
                                 maxLines: 1,
                                 style: t.data.copyWith(
-                                  fontSize: side * 0.10,
+                                  fontSize: side * 0.137,
                                   height: 0.82,
                                   color: p.fgStrong,
                                 ),
@@ -658,7 +676,7 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
                             Text(
                               '°',
                               style: t.label.copyWith(
-                                fontSize: 7,
+                                fontSize: 10,
                                 color: widget.color,
                               ),
                             ),
@@ -670,7 +688,7 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
                                 ),
                                 maxLines: 1,
                                 style: t.data.copyWith(
-                                  fontSize: side * 0.070,
+                                  fontSize: side * 0.094,
                                   height: 0.9,
                                   color: widget.color,
                                 ),
@@ -679,7 +697,7 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
                             Text(
                               'RPM',
                               style: t.label.copyWith(
-                                fontSize: 5,
+                                fontSize: 10,
                                 color: p.fgDim,
                               ),
                             ),
@@ -687,31 +705,51 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
                         ),
                       ),
                       Positioned(
-                        top: side * 0.035,
+                        top: 0,
                         child: Text(
                           '0°',
-                          style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+                          style: t.label.copyWith(
+                            fontSize: 10,
+                            letterSpacing: 0,
+                            height: 1,
+                            color: p.fgMute,
+                          ),
                         ),
                       ),
                       Positioned(
-                        bottom: side * 0.025,
+                        bottom: 0,
                         child: Text(
                           '180°',
-                          style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+                          style: t.label.copyWith(
+                            fontSize: 10,
+                            letterSpacing: 0,
+                            height: 1,
+                            color: p.fgMute,
+                          ),
                         ),
                       ),
                       Positioned(
-                        right: side * 0.025,
+                        right: 0,
                         child: Text(
                           '90°',
-                          style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+                          style: t.label.copyWith(
+                            fontSize: 10,
+                            letterSpacing: 0,
+                            height: 1,
+                            color: p.fgMute,
+                          ),
                         ),
                       ),
                       Positioned(
-                        left: side * 0.025,
+                        left: 0,
                         child: Text(
                           '270°',
-                          style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+                          style: t.label.copyWith(
+                            fontSize: 10,
+                            letterSpacing: 0,
+                            height: 1,
+                            color: p.fgMute,
+                          ),
                         ),
                       ),
                     ],
@@ -729,13 +767,13 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
                 widget.direction,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: t.label.copyWith(fontSize: 7, color: p.fgDim),
+                style: t.label.copyWith(fontSize: 11, color: p.fgDim),
               ),
             ),
             if (widget.scaleLabel != null)
               Text(
                 widget.scaleLabel!,
-                style: t.label.copyWith(fontSize: 6, color: widget.color),
+                style: t.label.copyWith(fontSize: 10, color: widget.color),
               ),
           ],
         ),
@@ -760,7 +798,27 @@ class EncoderGaugePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = math.min(size.width, size.height) / 2 - 9;
+    final radius = math.min(size.width, size.height) / 2 - 16;
+    if (radius < 16) return;
+    final ink = palette.isLight ? palette.fgStrong : color;
+    final pointer = palette.isLight ? palette.accent : color;
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..color = ink;
+    canvas.drawCircle(center, radius - 14, ring..strokeWidth = 0.75);
+    if (!palette.isLight) {
+      canvas.drawCircle(center, radius + 2, ring..strokeWidth = 1.4);
+    }
+    for (var step = 0; step < 12; step++) {
+      final a = step * math.pi / 6;
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius - 17),
+        a + 0.018,
+        math.pi / 6 - 0.036,
+        false,
+        ring..strokeWidth = step % 3 == 0 ? 2 : 0.65,
+      );
+    }
     canvas.drawCircle(
       center,
       radius,
@@ -781,7 +839,7 @@ class EncoderGaugePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.2
       ..strokeCap = StrokeCap.butt
-      ..color = color.withValues(alpha: 0.88);
+      ..color = pointer;
     canvas.drawArc(
       Rect.fromCircle(center: center, radius: radius - 3),
       -math.pi / 2,
@@ -797,9 +855,7 @@ class EncoderGaugePainter extends CustomPainter {
       final r2 = radius - 1;
       final tick = Paint()
         ..strokeWidth = major ? 1.5 : 0.8
-        ..color = lit
-            ? color.withValues(alpha: 0.85)
-            : palette.fgMute.withValues(alpha: major ? 0.55 : 0.28);
+        ..color = lit ? pointer : ink.withValues(alpha: major ? 1 : 0.6);
       canvas.drawLine(
         center + Offset(math.cos(a) * r1, math.sin(a) * r1),
         center + Offset(math.cos(a) * r2, math.sin(a) * r2),
@@ -812,8 +868,16 @@ class EncoderGaugePainter extends CustomPainter {
     final needle = Paint()
       ..strokeWidth = 1.9
       ..strokeCap = StrokeCap.square
-      ..color = color;
-    canvas.drawLine(Offset(0, -3), Offset(0, -radius * 0.73), needle);
+      ..color = pointer;
+    canvas.drawLine(Offset(0, -3), Offset(0, -radius * 0.86), needle);
+    canvas.drawPath(
+      Path()
+        ..moveTo(0, -radius)
+        ..lineTo(-4, -radius + 10)
+        ..lineTo(4, -radius + 10)
+        ..close(),
+      needle,
+    );
     canvas.drawCircle(const Offset(0, 0), 3.2, needle);
     canvas.restore();
   }
@@ -967,7 +1031,7 @@ class BrandEmblemPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final s = size.width / 64.0;
     canvas.scale(s, s);
-    final ink = palette.bgVoid;
+    final ink = palette.isLight ? palette.bgPanel : palette.bgVoid;
     final paper = palette.fgStrong;
     final red = palette.accent;
     final gray = palette.fgDim.withValues(alpha: 0.48);

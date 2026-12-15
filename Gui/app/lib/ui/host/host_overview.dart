@@ -442,7 +442,7 @@ class _RatioBridge extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          Text('RATIO', style: t.label.copyWith(fontSize: 6, color: p.fgMute)),
+          Text('RATIO', style: t.label.copyWith(fontSize: 11, color: p.fgMute)),
           const SizedBox(height: 3),
           Text(
             '50:1',
@@ -451,7 +451,7 @@ class _RatioBridge extends StatelessWidget {
           const SizedBox(height: 5),
           Icon(Icons.arrow_forward, size: 18, color: p.accent),
           const SizedBox(height: 4),
-          Text('50×', style: t.label.copyWith(fontSize: 7, color: p.fgDim)),
+          Text('50×', style: t.label.copyWith(fontSize: 11, color: p.fgDim)),
         ],
       ),
     );
@@ -488,11 +488,11 @@ class _StatusWord extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              Text('状态字', style: t.body.copyWith(fontSize: 10, color: p.fgDim)),
+              Text('状态字', style: t.body.copyWith(fontSize: 12, color: p.fgDim)),
               const Spacer(),
               Text(
                 '0x00A5',
-                style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+                style: t.label.copyWith(fontSize: 11, color: p.fgMute),
               ),
             ],
           ),
@@ -504,7 +504,7 @@ class _StatusWord extends StatelessWidget {
               for (final (label, on) in bits)
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
+                    horizontal: 2,
                     vertical: 2,
                   ),
                   decoration: BoxDecoration(
@@ -520,7 +520,9 @@ class _StatusWord extends StatelessWidget {
                   child: Text(
                     label,
                     style: t.label.copyWith(
-                      fontSize: 6,
+                      fontSize: 9,
+                      height: 1,
+                      letterSpacing: 0,
                       color: on ? p.stNormal : p.fgMute,
                     ),
                   ),
@@ -558,12 +560,17 @@ class _SessionData extends StatelessWidget {
             children: <Widget>[
               Text(
                 '运行数据',
-                style: t.body.copyWith(fontSize: 10, color: p.fgDim),
+                style: t.body.copyWith(fontSize: 12, color: p.fgDim),
               ),
-              const Spacer(),
-              Text(
-                'SESSION',
-                style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    'SESSION',
+                    style: t.label.copyWith(fontSize: 11, color: p.fgMute),
+                  ),
+                ),
               ),
             ],
           ),
@@ -580,9 +587,9 @@ class _SessionData extends StatelessWidget {
     final p = GuiPalette.of(context);
     return Row(
       children: <Widget>[
-        Text(key, style: t.body.copyWith(fontSize: 9, color: p.fgMute)),
+        Text(key, style: t.body.copyWith(fontSize: 11, color: p.fgMute)),
         const Spacer(),
-        Text(value, style: t.dense.copyWith(fontSize: 10, color: p.fg)),
+        Text(value, style: t.dense.copyWith(fontSize: 12, color: p.fg)),
       ],
     );
   }
@@ -906,7 +913,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
       latin: 'QUICK CONTROL',
       trailing: Text(
         'PROTOCOL v1.6',
-        style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+        style: t.label.copyWith(fontSize: 10, color: p.fgMute),
       ),
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
@@ -994,12 +1001,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
               padding: const EdgeInsets.fromLTRB(8, 6, 6, 6),
               decoration: BoxDecoration(
                 border: Border.all(color: p.line),
-                gradient: LinearGradient(
-                  colors: <Color>[
-                    p.accent.withValues(alpha: 0.08),
-                    p.bgBase.withValues(alpha: 0.25),
-                  ],
-                ),
+                color: p.bgRaise,
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
@@ -1048,7 +1050,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
                                 style: t.data.copyWith(
                                   fontSize: 40,
                                   height: 0.8,
-                                  color: p.fgStrong,
+                                  color: p.isLight ? p.fgStrong : p.accent2,
                                 ),
                                 decoration: const InputDecoration(
                                   border: InputBorder.none,
@@ -1062,7 +1064,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
                               child: Text(
                                 _unit,
                                 style: t.label.copyWith(
-                                  fontSize: 8,
+                                  fontSize: 12,
                                   color: p.accent,
                                 ),
                               ),
@@ -1146,7 +1148,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
             const SizedBox(height: 4),
             Text(
               '▲ 运动命令受设备联锁约束；参数写入请到调谐页完成。',
-              style: t.label.copyWith(fontSize: 7, color: p.valueOrange),
+              style: t.label.copyWith(fontSize: 11, color: p.valueOrange),
             ),
           ],
         ),
@@ -1216,7 +1218,7 @@ class _ModeButton extends StatelessWidget {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
     final color = active
-        ? p.accent
+        ? (p.isLight ? p.bgPanel : p.stNormal)
         : (enabled ? p.fgDim : p.fgMute.withValues(alpha: 0.5));
     return GestureDetector(
       onTap: enabled ? onTap : null,
@@ -1224,11 +1226,9 @@ class _ModeButton extends StatelessWidget {
         height: 33,
         padding: const EdgeInsets.symmetric(horizontal: 2),
         decoration: BoxDecoration(
-          color: active
-              ? p.accent.withValues(alpha: 0.15)
-              : p.bgBase.withValues(alpha: 0.20),
+          color: active ? (p.isLight ? p.fgStrong : p.bgActive) : p.bgPanel,
           border: Border.all(
-            color: active ? p.accent.withValues(alpha: 0.75) : p.lineDim,
+            color: active ? (p.isLight ? p.line : p.stNormal) : p.lineDim,
           ),
         ),
         child: Column(
@@ -1238,15 +1238,20 @@ class _ModeButton extends StatelessWidget {
               zh,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: t.body.copyWith(fontSize: 10, color: color),
+              style: t.hostHeading.copyWith(
+                fontSize: 12,
+                height: 1.15,
+                color: color,
+              ),
             ),
             Text(
               en,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: t.label.copyWith(
-                fontSize: 5,
-                color: active ? p.accent : p.fgMute,
+                fontSize: 10,
+                height: 1,
+                color: active ? color : p.fgMute,
               ),
             ),
           ],
@@ -1325,6 +1330,24 @@ class _BipolarSlider extends StatelessWidget {
                 Positioned(
                   left: 0,
                   right: 0,
+                  child: SizedBox(
+                    height: 13,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: List.generate(
+                        41,
+                        (i) => Container(
+                          width: 1,
+                          height: i % 5 == 0 ? 12 : 6,
+                          color: p.line,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
                   child: Container(height: 1, color: p.line),
                 ),
                 Positioned(
@@ -1345,7 +1368,7 @@ class _BipolarSlider extends StatelessWidget {
                     width: 5,
                     height: 19,
                     decoration: BoxDecoration(
-                      color: p.bgPanel,
+                      color: p.accent,
                       border: Border.all(color: p.accent),
                     ),
                   ),
@@ -1416,7 +1439,7 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
     final t = GuiTypeScale.of(context);
     final s = widget.state.status;
     final series = <List<double>>[_out, _trq, _cur];
-    final colors = <Color>[p.valueCyan, p.valueMagenta, p.valueGreen];
+    final colors = <Color>[p.series1, p.series2, p.series3];
     final labels = <String>['出轴转速', '力矩', '电流'];
     final units = <String>['RPM', 'N·m', 'A'];
     final values = <String>[
@@ -1508,7 +1531,7 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
                 const Spacer(),
                 Text(
                   '60 samples · 50 ms',
-                  style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                  style: t.label.copyWith(fontSize: 11, color: p.fgMute),
                 ),
               ],
             ),
@@ -1526,22 +1549,22 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
               children: <Widget>[
                 Text(
                   '−2.4 s',
-                  style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                  style: t.label.copyWith(fontSize: 11, color: p.fgMute),
                 ),
                 const Spacer(),
                 Text(
                   '−1.2 s',
-                  style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                  style: t.label.copyWith(fontSize: 11, color: p.fgMute),
                 ),
                 const Spacer(),
                 Text(
                   'NOW',
-                  style: t.label.copyWith(fontSize: 5, color: p.fgDim),
+                  style: t.label.copyWith(fontSize: 11, color: p.fgDim),
                 ),
                 const Spacer(),
                 Text(
                   'TRIG AUTO',
-                  style: t.label.copyWith(fontSize: 5, color: p.fgDim),
+                  style: t.label.copyWith(fontSize: 11, color: p.fgDim),
                 ),
               ],
             ),
@@ -1664,13 +1687,13 @@ class _HostWavePainter extends CustomPainter {
         ..color = colors[c].withValues(alpha: 0.18)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 4.0;
-      canvas.drawPath(path, glow);
+      if (!palette.isLight) canvas.drawPath(path, glow);
       canvas.drawPath(
         path,
         Paint()
           ..color = colors[c]
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.35,
+          ..strokeWidth = 1.8,
       );
     }
     canvas.restore();
@@ -1680,10 +1703,10 @@ class _HostWavePainter extends CustomPainter {
       _text(
         canvas,
         '${names[c]} ±${_maxAbs[c].toStringAsFixed(0)}',
-        Offset(size.width - 4, 6 + c * 10),
+        Offset(size.width - 4, 4 + c * 13),
         colors[c],
         align: TextAlign.right,
-        size: 6,
+        size: 10,
       );
     }
   }
@@ -1701,6 +1724,7 @@ class _HostWavePainter extends CustomPainter {
         text: text,
         style: TextStyle(
           fontFamily: GuiTypeScale.denseFamily,
+          fontFamilyFallback: GuiTypeScale.zhFallback,
           fontSize: size,
           color: color,
           decoration: TextDecoration.none,
@@ -1737,7 +1761,7 @@ class _ProtectionPanel extends StatelessWidget {
       latin: 'PROTECTION',
       trailing: Text(
         'READ ONLY',
-        style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+        style: t.label.copyWith(fontSize: 10, color: p.fgMute),
       ),
       footer: const HostPanelFoot(
         left: 'INTERLOCK · 电机 ≥ 80 °C 降额 / 驱动 ≥ 85 °C 保护',
@@ -1822,7 +1846,10 @@ class _LimitRow extends StatelessWidget {
                   style: t.body.copyWith(fontSize: 10, color: p.fgDim),
                 ),
                 const SizedBox(width: 6),
-                Text(en, style: t.label.copyWith(fontSize: 5, color: p.fgMute)),
+                Text(
+                  en,
+                  style: t.label.copyWith(fontSize: 10, color: p.fgMute),
+                ),
                 const Spacer(),
                 Text(
                   value,
@@ -1837,12 +1864,20 @@ class _LimitRow extends StatelessWidget {
               children: <Widget>[
                 Text(
                   '0',
-                  style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                  style: t.label.copyWith(
+                    fontSize: 9,
+                    height: 0.8,
+                    color: p.fgMute,
+                  ),
                 ),
                 const Spacer(),
                 Text(
                   '100%',
-                  style: t.label.copyWith(fontSize: 5, color: p.fgMute),
+                  style: t.label.copyWith(
+                    fontSize: 9,
+                    height: 0.8,
+                    color: p.fgMute,
+                  ),
                 ),
               ],
             ),
@@ -1936,12 +1971,17 @@ class _ParameterOverview extends StatelessWidget {
                               color: p.fgDim,
                             ),
                           ),
-                          const Spacer(),
-                          Text(
-                            cards[i].$2,
-                            style: t.label.copyWith(
-                              fontSize: 5,
-                              color: p.fgMute,
+                          Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                cards[i].$2,
+                                style: t.label.copyWith(
+                                  fontSize: 11,
+                                  color: p.fgMute,
+                                ),
+                              ),
                             ),
                           ),
                         ],
@@ -1952,7 +1992,7 @@ class _ParameterOverview extends StatelessWidget {
                           Text(
                             cards[i].$4,
                             style: t.label.copyWith(
-                              fontSize: 7,
+                              fontSize: 11,
                               color: p.fgMute,
                             ),
                           ),
@@ -1971,7 +2011,7 @@ class _ParameterOverview extends StatelessWidget {
                           Text(
                             cards[i].$6,
                             style: t.label.copyWith(
-                              fontSize: 7,
+                              fontSize: 11,
                               color: p.fgMute,
                             ),
                           ),

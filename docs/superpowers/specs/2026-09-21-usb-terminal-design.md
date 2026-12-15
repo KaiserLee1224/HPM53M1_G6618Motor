@@ -186,9 +186,9 @@ uint16_t app_terminal_sget(chry_readline_t *rl, void *data, uint16_t size) {
 - **flush**（1kHz）：`chry_ringbuffer_linear_read_setup` → `app_usb_write_timeout(..., 0)`（单次 ≤ 512B，端点忙返回 -1）→ `linear_read_done`；失败下拍重试。HS 下单拍可推 512B，2KB 环最多 4 拍清空。
 - **输出门控用 DTR**（决策：使用者自行开启 DTR 或使用带 DTR 的串口工具）：DTR 未置位时直接丢弃输出，不累积陈旧数据。
 - **重连处理**：DTR 上升沿 → 清 TX 环 + **欢迎界面** + 提示符重绘。欢迎界面（v4，ANSI 艺术字版）：
-  - 主标题：**ANSI Shadow** 艺术字（pyfiglet `ansi_shadow`）——`Hajimi Dynamics` **单行不拆分**（110 列 × 6 行）；
+  - 主标题：**ANSI Shadow** 艺术字——`Alice Dynamic` **单行不拆分**（96 列 × 6 行）；
   - 副标题：**ANSI Regular** 艺术字（pyfiglet `ansi_regular`）——`G6618`（38 列 × 5 行，尺寸明显小于主标题，形成层级）；
-  - 作者/组织：`Kaiser @ Alliance HardwareGroup`；提示行：版本 + `help`；
+  - 品牌与署名：`Alice Dynamic  |  Kaiser @ Alliance HardwareGroup`；提示行：版本 + `help`；
   - 边框：UTF-8 单线制表符（╭─╮│╰╯），内宽 112，总宽 **114 列**，共 **17 行**（高度紧凑）；
   - 配色：**蒸汽波 256 色**（主标题纵向渐变 粉213→洋红207→紫141→靛99→蓝63→青51；副标题青45→青51→紫141→洋红207→粉213；边框横向 6 段渐变；作者薰衣草 141、提示薄荷 121）；
   - 兼容性：块字符（█ ╗ ═ 等）与制表符均为单列宽，需终端 **UTF-8** 编码；宽度按终端自适应——终端窄于 114 列时会折行（本版按"不压缩横向"决策，不做拆分）。
@@ -521,10 +521,10 @@ OK  control.current_loop.kp 恢复工厂值 0.000000
 | 2026-09-21 | 台架 UX（三轮） | ① **子命令补全表**（命令→子命令、命令+子命令→参数），解决参数位误出命令名（`motor s<TAB>` 曾补出 `status`）与子命令无补全；② **重复 TAB 循环选择**：首次 TAB 列候选、再次 TAB 逐项替换当前词、回车执行（会话含词/行长失效检测）；③ 参数位不再回退原回调（仅 `$` 变量前缀回退） |
 | 2026-09-21 | 台架 UX（四轮） | ① `enc info` 十六进制计数 → **十进制角度**（`read_deg`，含 counts/zero）；`enc zero` 输出同步改十进制；② monitor 重排：**故障状态独立成行 + 颜色高亮**（OK 绿底 / WARN 黄底 / FAULT 红底加亮，含触发位名与 LATCHED），物理量行随其后；③ 新增 `app_terminal_cmd_fault_codes_text()`（位图→位名，`app_fault.h` 位定义驱动）；④ `status` 故障行附位名 |
 | 2026-09-21 | 台架 UX（五轮） | monitor 重构为**常驻状态区**：① 非 job，显示期间 REPL 可正常使用（输入不再中止显示）；② 列表化布局（12 行、一值一行、标签青色 + 管道符 + 状态底色）；③ 状态区画在提示符**上方**（CherryRL refresh 会擦除光标下方），空闲原位更新 / 有输出插入重绘（输出流换行计数区分）；④ 命令改 `monitor [on\|off]`（切换，off 时删除状态区）；⑤ 异步输出约定：job 消息以 `\r\n` 起头（避免粘在提示符行） |
-| 2026-09-21 | 台架 UX（六轮） | 连接欢迎界面：DTR 上升沿输出 **ASCII 艺术字 banner**（pyfiglet "small"：Hajimi Dynamics 主标题 60 列 / G6618 副标题 / Kaiser @ Alliance HardwareGroup / 提示行；青色主标题、白色副标题、绿色提示；逐行写入 TX 环） |
-| 2026-09-21 | 台架 UX（七轮） | 欢迎界面升级：① **alligator 艺术字**（Hajimi，73 列）+ `D Y N A M I C S` 字距展开（alligator 原生 "Dynamics"=89 列超宽，拆分以保证字形正确）；② **UTF-8 边框**（╭─╮│╰╯，内宽 74）；③ **蒸汽波 256 色配色**（标题纵向渐变 + 边框横向 6 段渐变 + 霓虹强调色）；④ 逐行 ≤ 78 列 |
-| 2026-09-21 | 台架 UX（八轮） | 欢迎界面换用 **3D-ASCII** 风格（pyfiglet `3d-ascii`）：主标题 Hajimi / Dyna / mics 三行（"Dynamics" 91 列 → 按可读性拆分）、副标题 G6618（反序渐变）；配色方案不变（蒸汽波 256 色）；无空行紧凑排版（约 33 行）；单行 ≤ 78 列 |
-| 2026-09-21 | 台架 UX（九轮） | 欢迎界面换用 **ANSI 艺术字**：主标题 `ansi_shadow`（Hajimi Dynamics **单行 110 列**，不拆分）+ 副标题 `ansi_regular`（G6618，38×5，尺寸层级分明）；边框内宽 112 / 总宽 114 列、共 17 行；配色不变（蒸汽波 256 色）；决策：不压缩横向尺寸，按终端自适应 |
+| 2026-09-21 | 台架 UX（六轮） | 连接欢迎界面：DTR 上升沿输出 **ASCII 艺术字 banner**（pyfiglet "small"：旧版占位品牌 主标题 60 列 / G6618 副标题 / Kaiser @ Alliance HardwareGroup / 提示行；青色主标题、白色副标题、绿色提示；逐行写入 TX 环） |
+| 2026-09-21 | 台架 UX（七轮） | 欢迎界面升级：① **alligator 艺术字**（旧版品牌首词，73 列）+ `D Y N A M I C S` 字距展开（alligator 原生 "Dynamics"=89 列超宽，拆分以保证字形正确）；② **UTF-8 边框**（╭─╮│╰╯，内宽 74）；③ **蒸汽波 256 色配色**（标题纵向渐变 + 边框横向 6 段渐变 + 霓虹强调色）；④ 逐行 ≤ 78 列 |
+| 2026-09-21 | 台架 UX（八轮） | 欢迎界面换用 **3D-ASCII** 风格（pyfiglet `3d-ascii`）：主标题 旧版品牌首词 / Dyna / mics 三行（"Dynamics" 91 列 → 按可读性拆分）、副标题 G6618（反序渐变）；配色方案不变（蒸汽波 256 色）；无空行紧凑排版（约 33 行）；单行 ≤ 78 列 |
+| 2026-09-21 | 台架 UX（九轮） | 欢迎界面换用 **ANSI 艺术字**：主标题 `ansi_shadow`（旧版占位品牌 **单行 110 列**，不拆分）+ 副标题 `ansi_regular`（G6618，38×5，尺寸层级分明）；边框内宽 112 / 总宽 114 列、共 17 行；配色不变（蒸汽波 256 色）；决策：不压缩横向尺寸，按终端自适应 |
 | 2026-09-21 | 提交前评审修复 | ① TX 环 2KB → **8KB**（欢迎界面实测 4096B，避免冷重连截断与丢字计数）；② `cal current` 启动顺序改为 **先 job_start 再 calibrate_start**（避免旧 job 的 cancel 误杀新标定）；③ 补全会话支持**公共前缀扩展**后的继续循环；④ `parse_float` 拒绝 nan/inf；⑤ `param list` 域过滤加 `.` 边界；⑥ 文档漂移修正（monitor 位于提示符上方/补全能力描述/AGENTS.md 契约表述） |
 | 2026-09-21 | 模块化改名 | Comm 层按模块分子目录（`terminal/` + `can/` 预留）；模块术语 shell → **terminal**（文件/符号 `app_shell_*` → `app_terminal_*`、`APP_SHELL_*` → `APP_TERMINAL_*`、`s_shell` → `s_csh`、`s_shell_job` → `s_active_job`）；文档同步改名 `2026-09-21-usb-terminal-design.md`；CherrySH/csh_*/chry_shell 库标识符保持不变 |
 | 2026-09-21 | 台架 UX（十轮） | **Ctrl-C 关闭 monitor 状态区**：用户回调优先级 job → monitor（提示 `monitor: OFF (Ctrl-C)`）；`monitor on` 提示同步更新 |

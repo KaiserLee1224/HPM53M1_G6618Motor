@@ -38,6 +38,15 @@ class GuiTypeScale {
 
   final GuiPalette palette;
 
+  /// Host headings use scalable CJK glyphs outside the 12px pixel grid.
+  TextStyle get hostHeading => sectionTitle.copyWith(
+    fontFamily: 'Microsoft YaHei',
+    fontFamilyFallback: zhFallback,
+    fontWeight: palette.isLight ? FontWeight.w900 : FontWeight.w700,
+    letterSpacing: 0.65,
+    color: palette.isLight ? palette.fgStrong : palette.accent,
+  );
+
   /// 拉丁 / 数字 / 单位 —— VT323（DEC 终端体，TNO 模组同款）。
   static const String displayFamily = 'VT323';
 
@@ -123,7 +132,8 @@ class GuiTypeScale {
 
   /// 大号读数 —— VT323，等宽数字保证刷新时不抖动。
   TextStyle get data => TextStyle(
-    fontFamily: monoFamily,
+    fontFamily: palette.isLight ? denseFamily : monoFamily,
+    fontWeight: palette.isLight ? FontWeight.w700 : FontWeight.normal,
     fontFamilyFallback: zhFallback,
     fontSize: 36,
     letterSpacing: 36 * 0.01,

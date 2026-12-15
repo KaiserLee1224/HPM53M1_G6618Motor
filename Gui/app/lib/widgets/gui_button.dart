@@ -82,7 +82,10 @@ class GuiButton extends StatefulWidget {
         palette.btnPrimaryBorder,
         palette.btnPrimaryText,
       ),
-      GuiButtonVariant.danger => (palette.btnDangerBorder, palette.btnDangerText),
+      GuiButtonVariant.danger => (
+        palette.btnDangerBorder,
+        palette.btnDangerText,
+      ),
     };
     if (!enabled) {
       // A disabled button must not read as live: dim the border as well as the
@@ -94,6 +97,14 @@ class GuiButton extends StatefulWidget {
         glow: const <BoxShadow>[],
       );
     }
+    if (palette.isLight && variant == GuiButtonVariant.primary) {
+      return GuiButtonStyle(
+        fill: hovered ? palette.accent : palette.fgStrong,
+        border: border,
+        text: text,
+        glow: const [],
+      );
+    }
     final hoverBorder = variant == GuiButtonVariant.danger
         ? palette.stFault
         : palette.lineHi;
@@ -101,7 +112,7 @@ class GuiButton extends StatefulWidget {
       fill: palette.btnFill,
       border: hovered ? hoverBorder : border,
       text: text,
-      glow: hovered
+      glow: hovered && !palette.isLight
           ? <BoxShadow>[
               // Same-hue faint glow: reuse the shared soft alpha / blur tokens
               // instead of repeating the `0 0 8px @ 0.12` magic numbers.
@@ -131,9 +142,11 @@ class _GuiButtonState extends State<GuiButton> {
       hovered: _hovered,
       enabled: enabled,
     );
-    final textStyle = GuiTypeScale.of(
-      context,
-    ).body.copyWith(color: style.text, fontSize: 14);
+    final textStyle = GuiTypeScale.of(context).body.copyWith(
+      color: style.text,
+      fontSize: 14,
+      fontWeight: palette.isLight ? FontWeight.bold : null,
+    );
     return MouseRegion(
       cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
       onEnter: (_) => setState(() => _hovered = true),
