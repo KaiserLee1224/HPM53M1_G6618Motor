@@ -73,8 +73,9 @@ class HostTunePage extends StatelessWidget {
   Future<void> _read(BuildContext context) async {
     final overlay = Overlay.maybeOf(context);
     await state.readAll();
-    if (overlay != null)
+    if (overlay != null) {
       showGuiToastIn(overlay, '参数已重新读取', tone: ToastTone.info);
+    }
   }
 
   Future<void> _write(BuildContext context) async {
@@ -533,8 +534,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
       await _applyAndSaveCogging();
       return;
     }
-    await _ensureFocOff();
-    setState(() => _busy = true);
+    if (!await _ensureFocOff() || !mounted) return;
     final s = await widget.state.tuneControl(6, rec.kind, args: rec.applyArgs);
     if (!mounted) return;
     setState(() {
@@ -568,7 +568,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
     if (!mounted) return;
     showGuiToast(
       context,
-      ok ? 'FOC 已使能' : 'FOC 使能失败：${widget.state.lastError}',
+      ok ? '使能请求已接收，请核对运行状态' : 'FOC 使能失败：${widget.state.lastError}',
       tone: ok ? ToastTone.success : ToastTone.error,
     );
   }
@@ -576,27 +576,35 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
   Future<void> _stopFoc({bool quiet = false}) async {
     _runActive = false;
     final ok = await widget.state.ctrlStop();
-    if (!mounted || quiet) return;
+    if (!mounted || (quiet && ok)) return;
     showGuiToast(
       context,
-      ok ? 'FOC 已停止' : 'FOC 停止失败：${widget.state.lastError}',
+      ok ? '停机请求已接收，等待状态回读' : 'FOC 停止失败：${widget.state.lastError}',
       tone: ok ? ToastTone.info : ToastTone.error,
     );
   }
 
-  Future<void> _ensureFocOff() async {
-    await widget.state.ctrlStop();
-    // FOC stop is asynchronous on the MCU; give the stop window time to land
-    // before APPLY/SAVE touches the parameter store.
-    await Future<void>.delayed(const Duration(milliseconds: 250));
+  Future<bool> _ensureFocOff() async {
+    if (_busy) return false;
+    setState(() => _busy = true);
+    final ok = await widget.state.stopAndWaitIdle();
+    if (!mounted) return false;
+    if (!ok) {
+      setState(() => _busy = false);
+      showGuiToast(
+        context,
+        '停止未确认，操作取消：${widget.state.lastError}',
+        tone: ToastTone.error,
+      );
+      return false;
+    }
     _runActive = false;
+    return true;
   }
 
   Future<void> _applyCurrent() async {
     if (_busy || !_valid) return;
-    await _ensureFocOff();
-    if (!mounted) return;
-    setState(() => _busy = true);
+    if (!await _ensureFocOff() || !mounted) return;
     final s = await widget.state.tuneControl(3, _kind);
     if (!mounted) return;
     setState(() {
@@ -618,9 +626,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
 
   Future<void> _applyAndSaveCogging() async {
     if (_busy) return;
-    await _ensureFocOff();
-    if (!mounted) return;
-    setState(() => _busy = true);
+    if (!await _ensureFocOff() || !mounted) return;
     final applied = await widget.state.tuneControl(3, _kind);
     if (!mounted) return;
     if (applied == null) {
@@ -632,8 +638,14 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
       );
       return;
     }
+    final session = widget.state.sessionStart;
     await Future<void>.delayed(const Duration(milliseconds: 120));
     if (!mounted) return;
+    if (session != widget.state.sessionStart) {
+      setState(() => _busy = false);
+      showGuiToast(context, '连接已变更，未保存', tone: ToastTone.warn);
+      return;
+    }
     final saved = await widget.state.tuneControl(4, _kind);
     if (!mounted) return;
     setState(() {
@@ -657,9 +669,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
 
   Future<void> _saveCurrent() async {
     if (_busy || !_valid || !_applied) return;
-    await _ensureFocOff();
-    if (!mounted) return;
-    setState(() => _busy = true);
+    if (!await _ensureFocOff() || !mounted) return;
     final s = await widget.state.tuneControl(4, _kind);
     if (!mounted) return;
     setState(() {
@@ -1175,7 +1185,7 @@ class HostScopePage extends StatelessWidget {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
     final history = state.chartHistory;
-    final rms = phaseWindowRms(history);
+    final rms = state.liveStatus ? phaseWindowRms(history) : null;
     final mean = rms == null ? 0.0 : rms.reduce((a, b) => a + b) / 3;
     final deviation = rms == null || mean <= 1e-6
         ? null
@@ -2100,13 +2110,64 @@ class _HostDfuPageState extends State<HostDfuPage> {
     '内置 nusb DFU 1.1',
     '目标 VID:PID = 34B7:6619',
     '写入前确认 FOC OFF',
-    '失败不影响当前活动槽',
+    '写入后请重连同一设备，刷新核对启动槽和版本',
   ];
   bool _busy = false;
   String _status = 'IDLE · 等待操作';
   String? _serial;
   FirmwareInfoDto? _firmwareInfo;
-  bool _pathAutoSelected = false;
+  int _inspection = 0;
+  bool _scanning = false;
+  bool _pending = false;
+  Timer? _progressWatch;
+  List<DfuDeviceDto> get _devices {
+    final devices = widget.state.dfuDevices;
+    return devices
+        .where(
+          (d) =>
+              (d.serial.isNotEmpty || devices.length == 1) &&
+              devices.where((other) => other.serial == d.serial).length == 1,
+        )
+        .toList();
+  }
+
+  String? get _selected =>
+      _devices.any((d) => d.serial == _serial) ? _serial : null;
+  Future<void> _exclusive(Future<void> Function() action) async {
+    if (_pending || _busy || _scanning || widget.state.firmwareBusy) return;
+    final state = widget.state;
+    state.firmwareBusy = true;
+    setState(() => _pending = true);
+    try {
+      await action();
+    } finally {
+      if (!_busy) state.firmwareBusy = false;
+      if (mounted) setState(() => _pending = false);
+    }
+  }
+
+  void _finish(String result, String detail, {bool failed = true}) {
+    if (!mounted || !_busy) return;
+    _progressWatch?.cancel();
+    widget.state.firmwareBusy = false;
+    setState(() {
+      _busy = false;
+      if (!failed) _dfuProgress = 1;
+      _dfuProgressText = detail;
+      _status = result;
+    });
+    _append('[${failed ? "ERR" : "DFU"}] $detail');
+  }
+
+  void _watchProgress() {
+    _progressWatch?.cancel();
+    _progressWatch = Timer(const Duration(seconds: 30), () {
+      if (!mounted || !_busy) return;
+      setState(() => _status = 'TIMEOUT · UNKNOWN');
+      _append('[WARN] 30 秒无进度，原生写入可能仍在进行，请勿重复写入或断电');
+    });
+  }
+
   int _updateStrategy = 0;
   Timer? _scanTimer;
   StreamSubscription<DfuProgressDto>? _dfuSub;
@@ -2127,6 +2188,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
 
   @override
   void dispose() {
+    _progressWatch?.cancel();
     _scanTimer?.cancel();
     _dfuSub?.cancel();
     _path.dispose();
@@ -2141,9 +2203,11 @@ class _HostDfuPageState extends State<HostDfuPage> {
     });
   }
 
-  int? get _dfuTargetSlot => widget.state.dfuDevices.isNotEmpty
-      ? widget.state.dfuDevices.first.targetSlot
-      : widget.state.bootInfo?.targetSlot;
+  int? get _dfuTargetSlot => _selected == null
+      ? (widget.state.dfuDevices.isEmpty
+            ? widget.state.bootInfo?.targetSlot
+            : null)
+      : _devices.firstWhere((d) => d.serial == _selected).targetSlot;
 
   Future<void> _pickFirmware() async {
     const group = XTypeGroup(
@@ -2151,15 +2215,18 @@ class _HostDfuPageState extends State<HostDfuPage> {
       extensions: <String>['ota', 'bin'],
     );
     final file = await openFile(acceptedTypeGroups: <XTypeGroup>[group]);
-    if (file == null) return;
+    if (file == null || !mounted || _pending || _busy) return;
     _path.text = file.path;
-    _pathAutoSelected = true;
     await _inspectFirmware();
   }
 
   Future<void> _inspectFirmware() async {
-    final info = await widget.state.inspectFirmware(_path.text.trim());
-    if (!mounted) return;
+    final id = ++_inspection;
+    final path = _path.text.trim();
+    setState(() => _firmwareInfo = null);
+    if (path.isEmpty) return;
+    final info = await widget.state.inspectFirmware(path);
+    if (!mounted || id != _inspection || path != _path.text.trim()) return;
     setState(() => _firmwareInfo = info);
     if (info != null && !info.valid) {
       _append('[ERR] image rejected: ${info.error}');
@@ -2167,33 +2234,27 @@ class _HostDfuPageState extends State<HostDfuPage> {
   }
 
   Future<void> _refreshDfu() async {
-    if (!mounted || _busy) return;
-    await widget.state.refreshDfuDevices();
-    if (!mounted || _busy) return;
-    await widget.state.refreshBootInfo();
-    if (!mounted) return;
-    setState(() {
-      if (_serial == null && widget.state.dfuDevices.isNotEmpty) {
-        _serial = widget.state.dfuDevices.first.serial;
-      }
-      final target = widget.state.dfuDevices.isNotEmpty
-          ? widget.state.dfuDevices.first.targetSlot
-          : widget.state.bootInfo?.targetSlot;
-      if (target != null &&
-          (!_pathAutoSelected || widget.state.dfuDevices.isNotEmpty)) {
-        _path.text = _defaultFirmwarePath();
-        _pathAutoSelected = true;
-      }
-      _status = widget.state.dfuDevices.isEmpty
-          ? 'NO DFU DEVICE'
-          : 'FOUND ${widget.state.dfuDevices.length} DEVICE(S)';
-    });
-    await _inspectFirmware();
-    _append(
-      widget.state.dfuDevices.isEmpty
-          ? '[ .. ] waiting for 34B7:6619'
-          : '[OK] ${widget.state.dfuDevices.length} DFU device(s) enumerated',
-    );
+    if (!mounted || _pending || _busy || _scanning) return;
+    setState(() => _scanning = true);
+    try {
+      await widget.state.refreshDfuDevices();
+      if (!mounted) return;
+      await widget.state.refreshBootInfo();
+      if (!mounted) return;
+      setState(() {
+        _serial =
+            _selected ?? (_devices.length == 1 ? _devices.single.serial : null);
+        _status =
+            widget.state.bootCheck ??
+            (_devices.isEmpty
+                ? 'NO DFU DEVICE'
+                : 'FOUND ${_devices.length} DEVICE(S)');
+      });
+      _append('[SCAN] $_status');
+      await _inspectFirmware();
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
   }
 
   Future<void> _switchSlot(int slot) async {
@@ -2201,7 +2262,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
       showGuiToast(context, '请先连接应用固件', tone: ToastTone.warn);
       return;
     }
-    if (widget.state.motorRunning) {
+    if (!widget.state.confirmedIdle || widget.state.stopping) {
       showGuiToast(context, '请先停止电机', tone: ToastTone.warn);
       return;
     }
@@ -2229,10 +2290,12 @@ class _HostDfuPageState extends State<HostDfuPage> {
       '已设为 ${slot == 0 ? 'A' : 'B'} 槽，正在重启',
       tone: ToastTone.success,
     );
-    Future<void>.delayed(const Duration(milliseconds: 300), () async {
-      await widget.state.bootReboot();
-      widget.state.markLinkLost();
-    });
+    final state = widget.state;
+    final version = slot == 0 ? info?.slotAVersion : info?.slotBVersion;
+    if (version != null) state.expectedBoot = (slot, version);
+    final ack = await state.bootReboot();
+    if (ack) state.markLinkLost();
+    _append(ack ? '[BOOT] 请重连后刷新核对槽位' : '[WARN] 重启应答未确认，请检查连接并刷新');
   }
 
   Future<void> _enterDfu() async {
@@ -2245,7 +2308,15 @@ class _HostDfuPageState extends State<HostDfuPage> {
       showGuiToast(context, '启动信息未就绪，请刷新后再试', tone: ToastTone.warn);
       return;
     }
+    if (!widget.state.confirmedIdle || widget.state.stopping) {
+      showGuiToast(context, '停机未确认，不能请求 DFU', tone: ToastTone.warn);
+      return;
+    }
     final target = _updateStrategy == 0 ? info.targetSlot : info.activeSlot;
+    if (target != 0 && target != 1) {
+      showGuiToast(context, '目标槽无效', tone: ToastTone.error);
+      return;
+    }
     _append(
       _updateStrategy == 0
           ? '[..] rolling update: target ${target == 0 ? 'A' : 'B'}'
@@ -2254,20 +2325,32 @@ class _HostDfuPageState extends State<HostDfuPage> {
     setState(
       () => _status = 'DFU REQUESTED · TARGET ${target == 0 ? 'A' : 'B'}',
     );
-    await widget.state.bootEnterDfuTarget(target);
-    widget.state.markLinkLost();
-    Future<void>.delayed(const Duration(milliseconds: 1500), _refreshDfu);
-    if (mounted) {
-      setState(() => _status = 'DFU RESET · WAIT ENUMERATION');
-    }
+    final state = widget.state;
+    final ack = await state.bootEnterDfuTarget(target);
+    if (ack) state.markLinkLost();
+    if (!mounted) return;
+    _scanTimer?.cancel();
+    _scanTimer = Timer(const Duration(milliseconds: 1500), _refreshDfu);
+    setState(() => _status = ack ? 'WAIT ENUMERATION' : 'RESET UNCONFIRMED');
+    if (!ack) _append('[WARN] DFU 应答未确认：${state.lastError}，请检查枚举结果');
   }
 
   Future<void> _flash() async {
+    final serial = _selected;
+    final target = _dfuTargetSlot;
+    final path = _path.text.trim();
+    if (serial == null ||
+        target == null ||
+        (target != 0 && target != 1) ||
+        widget.state.connected) {
+      showGuiToast(context, '请断开应用链路并选择唯一、槽位明确的 DFU 设备', tone: ToastTone.warn);
+      return;
+    }
     if (widget.state.motorRunning) {
       showGuiToast(context, '请先停止电机并确认 FOC OFF', tone: ToastTone.warn);
       return;
     }
-    final file = File(_path.text.trim());
+    final file = File(path);
     if (!file.existsSync()) {
       showGuiToast(
         context,
@@ -2276,7 +2359,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
       );
       return;
     }
-    final info = await widget.state.inspectFirmware(_path.text.trim());
+    final info = await widget.state.inspectFirmware(path);
     if (!mounted) return;
     if (info == null || !info.valid) {
       showGuiToast(
@@ -2286,8 +2369,16 @@ class _HostDfuPageState extends State<HostDfuPage> {
       );
       return;
     }
-    final target = _dfuTargetSlot;
-    if (!info.isPackage && target != null && info.slot != target) {
+    if (serial != _selected ||
+        target != _dfuTargetSlot ||
+        path != _path.text.trim() ||
+        widget.state.connected) {
+      return;
+    }
+    final version = info.isPackage
+        ? (target == 0 ? info.slotAVersion : info.slotBVersion)
+        : info.version;
+    if (version == null || (!info.isPackage && info.slot != target)) {
       final want = target == 0 ? 'slot_active.bin' : 'slot_backup.bin';
       showGuiToast(
         context,
@@ -2296,6 +2387,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
       );
       return;
     }
+    widget.state.expectedBoot = null;
     setState(() {
       _busy = true;
       _dfuProgress = 0;
@@ -2303,64 +2395,43 @@ class _HostDfuPageState extends State<HostDfuPage> {
       _status = 'FLASHING';
     });
     _append('\$ native-dfu flash ${_path.text.trim()}');
-    await _dfuSub?.cancel();
     try {
+      await _dfuSub?.cancel();
+      if (!mounted) return;
+      _watchProgress();
       _dfuSub = widget.state
-          .flashDfuProgress(_serial ?? '', _path.text.trim())
+          .flashDfuProgress(serial, path)
           .listen(
             (p) {
-              if (!mounted) return;
+              if (!mounted || !_busy) return;
               if (p.state == 'FLASHING') {
-                final pct = p.total == 0 ? 0.0 : p.written / p.total;
+                _watchProgress();
+                final pct = p.total <= 0
+                    ? 0.0
+                    : (p.written / p.total).clamp(0.0, 1.0);
                 setState(() {
                   _dfuProgress = pct;
                   _dfuProgressText =
-                      '${(pct * 100).toStringAsFixed(1)}%  ·  block ${p.block}/${p.blocks}  ·  ${p.written}/${p.total} B';
+                      '${(pct * 100).toStringAsFixed(1)}% · block ${p.block}/${p.blocks} · ${p.written}/${p.total} B';
                   _status = 'FLASHING ${(pct * 100).toStringAsFixed(0)}%';
                 });
-              } else {
-                setState(() {
-                  _busy = false;
-                  _dfuProgress = p.state == 'DONE' ? 1 : _dfuProgress;
-                  _dfuProgressText = p.message;
-                  _status = p.state == 'DONE'
-                      ? 'DONE · ${p.message}'
-                      : 'FAILED';
-                });
-                _append(
-                  p.state == 'DONE'
-                      ? '[OK] ${p.message}'
-                      : '[ERR] ${p.message}',
+              } else if (p.state == 'DONE') {
+                widget.state.expectedBoot = (target, version);
+                _finish(
+                  'RECONNECT · REFRESH',
+                  '写入完成，请重连同一设备并刷新，核对槽 ${target == 0 ? "A" : "B"} / v$version 和启动确认',
+                  failed: false,
                 );
+              } else {
+                _finish('FAILED', p.message);
               }
             },
-            onError: (Object e) {
-              if (!mounted) return;
-              setState(() {
-                _busy = false;
-                _status = 'FAILED';
-                _dfuProgressText = '$e';
-              });
-              _append('[ERR] $e');
-            },
-            onDone: () {
-              if (!mounted) return;
-              if (_busy) {
-                setState(() {
-                  _busy = false;
-                  _status = 'FAILED · stream closed';
-                });
-              }
-            },
+            onError: (Object error) => _finish('FAILED', '$error'),
+            onDone: () => _finish('UNCONFIRMED', '进度流提前关闭，写入结果未确认'),
+            cancelOnError: true,
           );
     } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _status = 'FAILED';
-        _dfuProgressText = '$e';
-      });
-      _append('[ERR] $e');
+      _finish('FAILED', '$e');
     }
   }
 
@@ -2390,7 +2461,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
         label: _status,
         color: _busy
             ? p.stWarn
-            : (_status.startsWith('DONE') ? p.stNormal : p.fgDim),
+            : (_status == 'SLOT + VERSION MATCH' ? p.stNormal : p.fgDim),
         filled: true,
       ),
       footer: const HostPanelFoot(
@@ -2404,296 +2475,317 @@ class _HostDfuPageState extends State<HostDfuPage> {
           children: <Widget>[
             Expanded(
               flex: 5,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
-                    decoration: BoxDecoration(
-                      color: p.bgRaise,
-                      border: Border.all(color: p.line),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          '目标槽 / TARGET',
-                          style: t.label.copyWith(
-                            fontSize: 10,
-                            color: p.fgMute,
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
+                      decoration: BoxDecoration(
+                        color: p.bgRaise,
+                        border: Border.all(color: p.line),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            '目标槽 / TARGET',
+                            style: t.label.copyWith(
+                              fontSize: 10,
+                              color: p.fgMute,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 4),
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 5,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: <Widget>[
-                            Text(
-                              _bootSlotText(
-                                widget.state.bootInfo?.activeSlot,
-                                'ACTIVE',
-                              ),
-                              style: t.dense.copyWith(
-                                fontSize: 12,
-                                color: p.fg,
-                              ),
-                            ),
-                            Text(
-                              _bootSlotText(
-                                widget.state.bootInfo?.targetSlot,
-                                'TARGET',
-                              ),
-                              style: t.dense.copyWith(
-                                fontSize: 12,
-                                color: p.valueMagenta,
-                              ),
-                            ),
-                            Text(
-                              widget.state.bootInfo == null
-                                  ? 'FW —'
-                                  : 'FW v${widget.state.bootInfo!.version}',
-                              style: t.dense.copyWith(
-                                fontSize: 12,
-                                color: p.fgDim,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: <Widget>[
-                            Text(
-                              '更新策略',
-                              style: t.label.copyWith(
-                                fontSize: 11,
-                                color: p.fgMute,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: DropdownButtonHideUnderline(
-                                child: DropdownButton<int>(
-                                  isExpanded: true,
-                                  value: _updateStrategy,
-                                  dropdownColor: p.bgPanel,
-                                  style: t.dense.copyWith(
-                                    fontSize: 12,
-                                    color: p.fgStrong,
-                                  ),
-                                  items: const <DropdownMenuItem<int>>[
-                                    DropdownMenuItem(
-                                      value: 0,
-                                      child: Text('滚动更新 · 新版本激活，旧活动版本转为备份'),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 1,
-                                      child: Text('保留备份 · 覆盖当前活动槽（风险较高）'),
-                                    ),
-                                  ],
-                                  onChanged: _busy
-                                      ? null
-                                      : (v) => setState(
-                                          () => _updateStrategy = v ?? 0,
-                                        ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 5,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: <Widget>[
+                              Text(
+                                _bootSlotText(
+                                  widget.state.bootInfo?.activeSlot,
+                                  'ACTIVE',
+                                ),
+                                style: t.dense.copyWith(
+                                  fontSize: 12,
+                                  color: p.fg,
                                 ),
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: <Widget>[
-                            Text(
-                              '活动版本切换',
-                              style: t.label.copyWith(
-                                fontSize: 11,
-                                color: p.fgMute,
+                              Text(
+                                _bootSlotText(
+                                  widget.state.bootInfo?.targetSlot,
+                                  'TARGET',
+                                ),
+                                style: t.dense.copyWith(
+                                  fontSize: 12,
+                                  color: p.valueMagenta,
+                                ),
                               ),
-                            ),
-                            Text(
-                              'A ${widget.state.bootInfo?.slotAVersion == null ? '—' : 'v${widget.state.bootInfo!.slotAVersion}'}  ·  B ${widget.state.bootInfo?.slotBVersion == null ? '—' : 'v${widget.state.bootInfo!.slotBVersion}'}',
+                              Text(
+                                widget.state.bootInfo == null
+                                    ? 'FW —'
+                                    : 'FW v${widget.state.bootInfo!.version}',
+                                style: t.dense.copyWith(
+                                  fontSize: 12,
+                                  color: p.fgDim,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: <Widget>[
+                              Text(
+                                '更新策略',
+                                style: t.label.copyWith(
+                                  fontSize: 11,
+                                  color: p.fgMute,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: DropdownButtonHideUnderline(
+                                  child: DropdownButton<int>(
+                                    isExpanded: true,
+                                    value: _updateStrategy,
+                                    dropdownColor: p.bgPanel,
+                                    style: t.dense.copyWith(
+                                      fontSize: 12,
+                                      color: p.fgStrong,
+                                    ),
+                                    items: const <DropdownMenuItem<int>>[
+                                      DropdownMenuItem(
+                                        value: 0,
+                                        child: Text('滚动更新 · 新版本激活，旧活动版本转为备份'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 1,
+                                        child: Text('保留备份 · 覆盖当前活动槽（风险较高）'),
+                                      ),
+                                    ],
+                                    onChanged: _busy
+                                        ? null
+                                        : (v) => setState(
+                                            () => _updateStrategy = v ?? 0,
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: <Widget>[
+                              Text(
+                                '活动版本切换',
+                                style: t.label.copyWith(
+                                  fontSize: 11,
+                                  color: p.fgMute,
+                                ),
+                              ),
+                              Text(
+                                'A ${widget.state.bootInfo?.slotAVersion == null ? '—' : 'v${widget.state.bootInfo!.slotAVersion}'}  ·  B ${widget.state.bootInfo?.slotBVersion == null ? '—' : 'v${widget.state.bootInfo!.slotBVersion}'}',
+                                style: t.dense.copyWith(
+                                  fontSize: 11,
+                                  color: p.fgDim,
+                                ),
+                              ),
+                              GuiButton(
+                                label: '设为 A',
+                                onPressed: _busy || _pending || _scanning
+                                    ? null
+                                    : () => _exclusive(() => _switchSlot(0)),
+                              ),
+                              GuiButton(
+                                label: '设为 B',
+                                onPressed: _busy || _pending || _scanning
+                                    ? null
+                                    : () => _exclusive(() => _switchSlot(1)),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 5),
+                          DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              isExpanded: true,
+                              value: _selected,
+                              hint: Text(
+                                widget.state.loadingDfuDevices
+                                    ? '正在扫描 DFU…'
+                                    : '未发现 34B7:6619 DFU 设备',
+                                style: t.label.copyWith(
+                                  fontSize: 11,
+                                  color: p.fgMute,
+                                ),
+                              ),
+                              dropdownColor: p.bgPanel,
                               style: t.dense.copyWith(
-                                fontSize: 11,
-                                color: p.fgDim,
+                                fontSize: 12,
+                                color: p.fgStrong,
                               ),
+                              items: <DropdownMenuItem<String>>[
+                                for (final d in _devices)
+                                  DropdownMenuItem<String>(
+                                    value: d.serial,
+                                    child: Text(
+                                      '${d.product} · ${d.serial.isEmpty ? 'NO SERIAL' : d.serial}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                              ],
+                              onChanged: _busy || _pending || _scanning
+                                  ? null
+                                  : (v) => setState(() => _serial = v),
                             ),
-                            GuiButton(
-                              label: '设为 A',
-                              onPressed: _busy ? null : () => _switchSlot(0),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            '设备进入 DFU 后由内置 DFU 后端按 VID:PID 识别；串口 COM 号不参与目标定位。',
+                            style: t.label.copyWith(
+                              fontSize: 10,
+                              color: p.fgDim,
                             ),
-                            GuiButton(
-                              label: '设为 B',
-                              onPressed: _busy ? null : () => _switchSlot(1),
-                            ),
-                          ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (!widget.state.connected &&
+                        widget.state.dfuDevices.isEmpty) ...<Widget>[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
                         ),
-                        const SizedBox(height: 5),
-                        DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            isExpanded: true,
-                            value: _serial,
-                            hint: Text(
-                              widget.state.loadingDfuDevices
-                                  ? '正在扫描 DFU…'
-                                  : '未发现 34B7:6619 DFU 设备',
-                              style: t.label.copyWith(
-                                fontSize: 11,
-                                color: p.fgMute,
-                              ),
-                            ),
-                            dropdownColor: p.bgPanel,
+                        decoration: BoxDecoration(
+                          color: p.stFault.withValues(alpha: 0.10),
+                          border: Border.all(
+                            color: p.stFault.withValues(alpha: 0.55),
+                          ),
+                        ),
+                        child: Text(
+                          '链路已断开 / LINK LOST · 请重新连接应用后再进入 DFU',
+                          style: t.body.copyWith(
+                            fontSize: 12,
+                            color: p.stFault,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    Text(
+                      '固件文件',
+                      style: t.body.copyWith(fontSize: 12, color: p.fgDim),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: TextField(
+                            controller: _path,
+                            readOnly: _busy || _pending,
                             style: t.dense.copyWith(
-                              fontSize: 12,
+                              fontSize: 13,
                               color: p.fgStrong,
                             ),
-                            items: <DropdownMenuItem<String>>[
-                              for (final d in widget.state.dfuDevices)
-                                DropdownMenuItem<String>(
-                                  value: d.serial,
-                                  child: Text(
-                                    '${d.product} · ${d.serial.isEmpty ? 'NO SERIAL' : d.serial}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                            ],
-                            onChanged: _busy
-                                ? null
-                                : (v) => setState(() => _serial = v),
+                            decoration: const InputDecoration(
+                              hintText: 'firmware/g6618_firmware.ota',
+                            ),
+                            onChanged: (_) => _inspectFirmware(),
                           ),
                         ),
-                        const SizedBox(height: 5),
-                        Text(
-                          '设备进入 DFU 后由内置 DFU 后端按 VID:PID 识别；串口 COM 号不参与目标定位。',
-                          style: t.label.copyWith(fontSize: 10, color: p.fgDim),
+                        const SizedBox(width: 6),
+                        GuiButton(
+                          label: '浏览…',
+                          icon: Icons.folder_open,
+                          onPressed: _busy || _pending ? null : _pickFirmware,
                         ),
                       ],
                     ),
-                  ),
-                  if (!widget.state.connected &&
-                      widget.state.dfuDevices.isEmpty) ...<Widget>[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 7,
+                    const SizedBox(height: 7),
+                    _FirmwareDiff(
+                      selected: _firmwareInfo,
+                      current: widget.state.bootInfo,
+                      targetSlot: _dfuTargetSlot,
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: GuiButton(
+                            label: '进入 DFU',
+                            icon: Icons.restart_alt,
+                            onPressed: _busy || _pending || _scanning
+                                ? null
+                                : () => _exclusive(_enterDfu),
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: GuiButton(
+                            label: '刷新设备',
+                            icon: Icons.usb,
+                            onPressed: _busy || _pending || _scanning
+                                ? null
+                                : _refreshDfu,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: GuiButton(
+                            label: '写入固件',
+                            variant: GuiButtonVariant.danger,
+                            icon: Icons.system_update_alt,
+                            onPressed: _busy || _pending || _scanning
+                                ? null
+                                : () => _exclusive(_flash),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (_busy || _dfuProgress > 0) ...<Widget>[
+                      LinearProgressIndicator(
+                        value: _dfuProgress,
+                        minHeight: 7,
+                        backgroundColor: p.lineDim,
+                        color: _status == 'SLOT + VERSION MATCH'
+                            ? p.stNormal
+                            : p.accent,
                       ),
+                      const SizedBox(height: 3),
+                      Text(
+                        _dfuProgressText,
+                        style: t.dense.copyWith(fontSize: 11, color: p.fgDim),
+                      ),
+                    ],
+                    Container(
+                      padding: const EdgeInsets.all(7),
                       decoration: BoxDecoration(
-                        color: p.stFault.withValues(alpha: 0.10),
+                        color: p.valueOrange.withValues(alpha: 0.08),
                         border: Border.all(
-                          color: p.stFault.withValues(alpha: 0.55),
+                          color: p.valueOrange.withValues(alpha: 0.35),
                         ),
                       ),
                       child: Text(
-                        '链路已断开 / LINK LOST · 请重新连接应用后再进入 DFU',
-                        style: t.body.copyWith(fontSize: 12, color: p.stFault),
+                        '▲ 写入前必须 FOC OFF；覆盖活动槽时中断可能导致该槽无法启动。',
+                        style: t.label.copyWith(
+                          fontSize: 10,
+                          color: p.valueOrange,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 8),
-                  ],
-                  Text(
-                    '固件文件',
-                    style: t.body.copyWith(fontSize: 12, color: p.fgDim),
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: TextField(
-                          controller: _path,
-                          style: t.dense.copyWith(
-                            fontSize: 13,
-                            color: p.fgStrong,
-                          ),
-                          decoration: const InputDecoration(
-                            hintText: 'firmware/g6618_firmware.ota',
-                          ),
-                          onChanged: (_) => _inspectFirmware(),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      GuiButton(
-                        label: '浏览…',
-                        icon: Icons.folder_open,
-                        onPressed: _busy ? null : _pickFirmware,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 7),
-                  _FirmwareDiff(
-                    selected: _firmwareInfo,
-                    current: widget.state.bootInfo,
-                    targetSlot: _dfuTargetSlot,
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: GuiButton(
-                          label: '进入 DFU',
-                          icon: Icons.restart_alt,
-                          onPressed: _busy ? null : _enterDfu,
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Expanded(
-                        child: GuiButton(
-                          label: '刷新设备',
-                          icon: Icons.usb,
-                          onPressed: _busy ? null : _refreshDfu,
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Expanded(
-                        child: GuiButton(
-                          label: '写入固件',
-                          variant: GuiButtonVariant.danger,
-                          icon: Icons.system_update_alt,
-                          onPressed: _busy ? null : _flash,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  if (_busy || _dfuProgress > 0) ...<Widget>[
-                    LinearProgressIndicator(
-                      value: _dfuProgress,
-                      minHeight: 7,
-                      backgroundColor: p.lineDim,
-                      color: _status.startsWith('DONE') ? p.stNormal : p.accent,
-                    ),
-                    const SizedBox(height: 3),
                     Text(
-                      _dfuProgressText,
-                      style: t.dense.copyWith(fontSize: 11, color: p.fgDim),
+                      '本页内置 nusb DFU 实现，不依赖系统 dfu-util。',
+                      style: t.label.copyWith(fontSize: 10, color: p.fgMute),
                     ),
                   ],
-                  Container(
-                    padding: const EdgeInsets.all(7),
-                    decoration: BoxDecoration(
-                      color: p.valueOrange.withValues(alpha: 0.08),
-                      border: Border.all(
-                        color: p.valueOrange.withValues(alpha: 0.35),
-                      ),
-                    ),
-                    child: Text(
-                      '▲ 写入前必须 FOC OFF；若下载中断，重新上电仍从活动槽启动。',
-                      style: t.label.copyWith(
-                        fontSize: 10,
-                        color: p.valueOrange,
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    '本页内置 nusb DFU 实现，不依赖系统 dfu-util。',
-                    style: t.label.copyWith(fontSize: 10, color: p.fgMute),
-                  ),
-                ],
+                ),
               ),
             ),
             const SizedBox(width: 8),

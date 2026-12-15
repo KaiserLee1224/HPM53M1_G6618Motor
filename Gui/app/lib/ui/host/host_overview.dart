@@ -48,7 +48,11 @@ class HostOverviewPage extends StatelessWidget {
                       const SizedBox(width: 6),
                       Expanded(
                         flex: 4,
-                        child: HostQuickControl(state: state, onLog: onLog),
+                        child: HostQuickControl(
+                          key: ValueKey((state.connected, state.sessionStart)),
+                          state: state,
+                          onLog: onLog,
+                        ),
                       ),
                     ],
                   ),
@@ -104,7 +108,7 @@ class _DriveOverview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
-    final s = state.connected ? (state.overviewStatus ?? state.status) : null;
+    final s = state.liveStatus ? (state.overviewStatus ?? state.status) : null;
     final valid = s != null;
     final rotorRpm = state.overviewRpmRotor ?? state.rpmRotor ?? 0.0;
     final outputRpm = state.overviewRpmOutput ?? state.rpmOutput ?? 0.0;
@@ -114,8 +118,9 @@ class _DriveOverview extends StatelessWidget {
     final outputAngle = ((outputAngleRaw % 360.0) + 360.0) % 360.0;
     final currentIq = s?.iQ;
     final torqueEst = s?.torqueNm;
-    final run = s?.motorRunning ?? false;
-    final fault = state.latchedFlags != 0 || (s?.faultFlags ?? 0) != 0;
+    final run = valid && state.motorRunning;
+    final fault =
+        state.latchedFlags != 0 || (state.status?.faultFlags ?? 0) != 0;
     return HostPanel(
       index: 'A1',
       title: '驱动总览',
@@ -492,7 +497,7 @@ class _StatusWord extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
-    final sample = state.connected ? state.status : null;
+    final sample = state.liveStatus ? state.status : null;
     final flags = state.latchedFlags | (sample?.faultFlags ?? 0);
     final bits = <(String, bool)>[
       ('LINK', state.connected),
@@ -654,6 +659,7 @@ class HostQuickControl extends StatefulWidget {
 }
 
 class _HostQuickControlState extends State<HostQuickControl> {
+  bool _settingMode = false;
   int _mode = 2;
   int _posMode = 0;
   double _target = 0;
@@ -717,8 +723,8 @@ class _HostQuickControlState extends State<HostQuickControl> {
   };
 
   String get _hint => switch (_mode) {
-    1 => '±200 N·m · 中心 0',
-    2 => '±66 rpm · 中心 0',
+    1 => '±200 N·m · ZERO 0',
+    2 => '±66 rpm · ZERO 0',
     _ when _posMode == 0 => '单圈绝对 0–360°',
     _ when _posMode == 1 => '多圈绝对 -3600–3600°',
     _ when _posMode == 2 => '多圈相对 -360–360°',
@@ -747,6 +753,12 @@ class _HostQuickControlState extends State<HostQuickControl> {
   };
 
   Future<void> _setMode(int mode) async {
+    if (widget.state.sendingMotion ||
+        !widget.state.liveStatus ||
+        widget.state.motionLocked) {
+      showGuiToast(context, '请先连接设备、确认实时状态并解除锁定', tone: ToastTone.warn);
+      return;
+    }
     if (mode > 3) {
       showGuiToast(context, '当前协议仅暴露速度 / 转矩 / 位置三种运动模式', tone: ToastTone.warn);
       return;
@@ -755,8 +767,11 @@ class _HostQuickControlState extends State<HostQuickControl> {
       showGuiToast(context, '请先停止后再切换控制模式', tone: ToastTone.warn);
       return;
     }
+    if (_settingMode) return;
+    setState(() => _settingMode = true);
     final ok = await widget.state.setCtrlMode(mode);
     if (!mounted) return;
+    setState(() => _settingMode = false);
     if (!ok) {
       showGuiToast(
         context,
@@ -775,22 +790,6 @@ class _HostQuickControlState extends State<HostQuickControl> {
       'MODE',
       '控制模式切换为 ${_modes.firstWhere((e) => e.$1 == mode).$2}',
     );
-  }
-
-  Future<bool> _ensureEnabled() async {
-    if (widget.state.motorRunning) return true;
-    final ok = await widget.state.ctrlStart();
-    if (!mounted) return false;
-    if (!ok) {
-      showGuiToast(
-        context,
-        'FOC 使能失败：${widget.state.lastError}',
-        tone: ToastTone.error,
-      );
-      return false;
-    }
-    widget.onLog('READY', 'FOC 已使能，等待目标');
-    return true;
   }
 
   void _setTarget(double value) {
@@ -849,89 +848,52 @@ class _HostQuickControlState extends State<HostQuickControl> {
     if (!_syncTargetFromText()) return;
     widget.onLog(
       'SET',
-      '已在上位机准备 ${_title} ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit',
+      '已在上位机准备 $_title ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit',
     );
     showGuiToast(context, '目标已设定，点击“测试运行”使能并下发', tone: ToastTone.info);
   }
 
-  Future<bool> _sendTarget() async {
-    if (!widget.state.connected) {
-      showGuiToast(context, '请先连接设备', tone: ToastTone.warn);
-      return false;
-    }
-    if (!_syncTargetFromText()) return false;
-    if (!await _ensureEnabled()) return false;
-    final protoMode = _mode <= 3 ? _mode : 3;
-    final okMode = await widget.state.setCtrlMode(protoMode);
-    if (!okMode) {
-      if (mounted) {
-        showGuiToast(
-          context,
-          '模式设置失败：${widget.state.lastError}',
-          tone: ToastTone.error,
-        );
-      }
-      return false;
-    }
-    final ok = switch (_mode) {
-      1 => await widget.state.setTorque(_target),
-      2 => await widget.state.setSpeed(_target),
-      _ => switch (_posMode) {
-        0 => await widget.state.motionEx(1, <double>[_target]),
-        1 => await widget.state.motionEx(2, <double>[_target]),
-        2 => await widget.state.motionEx(3, <double>[_target]),
-        _ => await widget.state.motionEx(4, <double>[
-          _target,
-          double.tryParse(_velFfCtrl.text) ?? 0.0,
-          (double.tryParse(_torqueFfCtrl.text) ?? 0.0).clamp(-200.0, 200.0),
-        ]),
-      },
-    };
-    if (!mounted) return false;
-    if (ok) {
-      widget.onLog(
-        'OK',
-        '目标 ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit 已下发',
-      );
-      showGuiToast(context, '目标已下发', tone: ToastTone.success);
-      return true;
-    } else {
-      showGuiToast(
-        context,
-        '下发失败：${widget.state.lastError}',
-        tone: ToastTone.error,
-      );
-      return false;
-    }
-  }
-
   Future<void> _testRun() async {
-    if (!widget.state.connected) {
-      showGuiToast(context, '请先连接设备', tone: ToastTone.warn);
-      return;
-    }
-    final ok = await _sendTarget();
-    if (!mounted || !widget.state.connected) return;
-    if (!ok) return;
-    widget.onLog(
-      'RUN',
-      '测试运行 · $_title ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit',
+    final state = widget.state;
+    if (_settingMode || state.sendingMotion || !_syncTargetFromText()) return;
+    final hybrid = _mode == 3 && _posMode == 3;
+    final request =
+        '$_title ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit';
+    final error = await state.runTarget(
+      _mode,
+      _target,
+      positionMode: _posMode,
+      velocity: hybrid ? double.tryParse(_velFfCtrl.text) ?? double.nan : 0,
+      torque: hybrid ? double.tryParse(_torqueFfCtrl.text) ?? double.nan : 0,
     );
-    showGuiToast(context, '测试运行已启动', tone: ToastTone.success);
-  }
-
-  Future<void> _stop() async {
-    final ok = await widget.state.ctrlStop();
     if (!mounted) return;
-    widget.onLog(
-      ok ? 'OK' : 'ERR',
-      ok ? '运动停止' : '停止失败：${widget.state.lastError}',
-    );
+    final message = error ?? '$request 已下发，运行状态以回读为准';
+    widget.onLog(error == null ? 'ACK' : 'ERR', message);
     showGuiToast(
       context,
-      ok ? '已停止' : '停止失败：${widget.state.lastError}',
-      tone: ok ? ToastTone.info : ToastTone.error,
+      message,
+      tone: error == null ? ToastTone.info : ToastTone.error,
     );
+  }
+
+  Future<void> _stop({bool lock = false}) async {
+    final state = widget.state;
+    final ok = await state.ctrlStop(lock: lock);
+    if (!mounted) return;
+    final message = ok ? '受控停机请求已接收，等待状态回读' : '停机未确认：${state.lastError}';
+    widget.onLog(ok ? 'ACK' : 'ERR', message);
+    showGuiToast(context, message, tone: ok ? ToastTone.info : ToastTone.error);
+  }
+
+  void _unlock() {
+    if (!widget.state.unlockMotion()) {
+      showGuiToast(context, '需连接设备并收到无故障的停止状态后才能解锁', tone: ToastTone.warn);
+      return;
+    }
+    _setTarget(0);
+    _velFfCtrl.text = '0.0';
+    _torqueFfCtrl.text = '0.0';
+    widget.onLog('HOST', '已解除本机运动锁，未下发命令');
   }
 
   @override
@@ -948,218 +910,269 @@ class _HostQuickControlState extends State<HostQuickControl> {
             : 'PROTO —',
         style: t.label.copyWith(fontSize: 10, color: p.fgMute),
       ),
-      child: SingleChildScrollView(
+      footer: HostPanelFoot(
+        left:
+            'SET ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit · ${_target == 0 ? 'CENTER' : (_target > 0 ? 'FWD' : 'REV')}',
+        right: widget.state.motionLocked
+            ? 'LOCKED'
+            : widget.state.stopping
+            ? 'STOPPING'
+            : !widget.state.liveStatus
+            ? '—'
+            : widget.state.motorRunning
+            ? 'RUN'
+            : 'OFF',
+      ),
+      child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                for (final (id, zh, en) in _modes) ...<Widget>[
-                  Expanded(
-                    child: _ModeButton(
-                      zh: zh,
-                      en: en,
-                      active: _mode == id,
-                      enabled: id <= 3,
-                      onTap: () => _setMode(id),
-                    ),
-                  ),
-                  if (id != _modes.last.$1) const SizedBox(width: 2),
-                ],
-              ],
-            ),
-            if (_mode == 3) ...<Widget>[
-              const SizedBox(height: 4),
-              Row(
-                children: <Widget>[
-                  for (final (id, zh, en) in <(int, String, String)>[
-                    (0, '单圈', 'SINGLE'),
-                    (1, '多圈绝对', 'MULTI ABS'),
-                    (2, '多圈相对', 'MULTI REL'),
-                    (3, '力位混控', 'POS + FF'),
-                  ]) ...<Widget>[
-                    Expanded(
-                      child: _ModeButton(
-                        zh: zh,
-                        en: en,
-                        active: _posMode == id,
-                        enabled: true,
-                        onTap: () => _setPosMode(id),
-                      ),
-                    ),
-                    if (id != 3) const SizedBox(width: 2),
-                  ],
-                ],
-              ),
-              if (_posMode == 3) ...<Widget>[
-                const SizedBox(height: 4),
-                Row(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    Expanded(
-                      child: _SmallNumberField(
-                        label: 'VEL FF rad/s',
-                        controller: _velFfCtrl,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: _SmallNumberField(
-                        label: 'TORQUE FF N·m',
-                        controller: _torqueFfCtrl,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ],
-            const SizedBox(height: 4),
-            Row(
-              children: <Widget>[
-                Text(
-                  _loop,
-                  style: t.caption.copyWith(fontSize: 10, color: p.fgMute),
-                ),
-                const Spacer(),
-                Text(
-                  _mode == 2
-                      ? 'SPEED LOOP'
-                      : (_mode == 1 ? 'TORQUE LOOP' : 'POSITION LOOP'),
-                  style: t.caption.copyWith(fontSize: 10, color: p.accent),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.fromLTRB(8, 6, 6, 6),
-              decoration: BoxDecoration(
-                border: Border.all(color: p.line),
-                color: p.bgRaise,
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    Row(
                       children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            Text(
-                              _title,
-                              style: t.body.copyWith(
-                                fontSize: 11,
-                                color: p.fgDim,
+                        for (final (id, zh, en) in _modes) ...<Widget>[
+                          Expanded(
+                            child: _ModeButton(
+                              zh: zh,
+                              en: en,
+                              active: _mode == id,
+                              enabled: id <= 3,
+                              onTap: () => _setMode(id),
+                            ),
+                          ),
+                          if (id != _modes.last.$1) const SizedBox(width: 2),
+                        ],
+                      ],
+                    ),
+                    if (_mode == 3) ...<Widget>[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: <Widget>[
+                          for (final (id, zh, en) in <(int, String, String)>[
+                            (0, '单圈', 'SINGLE'),
+                            (1, '多圈绝对', 'MULTI ABS'),
+                            (2, '多圈相对', 'MULTI REL'),
+                            (3, '力位混控', 'POS + FF'),
+                          ]) ...<Widget>[
+                            Expanded(
+                              child: _ModeButton(
+                                zh: zh,
+                                en: en,
+                                active: _posMode == id,
+                                enabled: true,
+                                onTap: () => _setPosMode(id),
                               ),
                             ),
-                            const Spacer(),
-                            Text(
-                              _hint,
-                              style: t.caption.copyWith(
-                                fontSize: 10,
-                                color: p.fgMute,
-                              ),
-                            ),
+                            if (id != 3) const SizedBox(width: 2),
                           ],
-                        ),
-                        const SizedBox(height: 3),
+                        ],
+                      ),
+                      if (_posMode == 3) ...<Widget>[
+                        const SizedBox(height: 4),
                         Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
                           children: <Widget>[
-                            SizedBox(
-                              width: 150,
-                              child: TextField(
-                                controller: _targetCtrl,
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                      signed: true,
-                                      decimal: true,
-                                    ),
-                                onChanged: _onTargetTextChanged,
-                                onSubmitted: (v) {
-                                  final parsed = double.tryParse(v);
-                                  if (parsed != null) _setTarget(parsed);
-                                },
-                                style: t.data.copyWith(
-                                  fontSize: 40,
-                                  height: 0.8,
-                                  color: p.isLight ? p.fgStrong : p.accent2,
-                                ),
-                                decoration: const InputDecoration(
-                                  border: InputBorder.none,
-                                  isDense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                ),
+                            Expanded(
+                              child: _SmallNumberField(
+                                label: 'VEL FF rad/s',
+                                controller: _velFfCtrl,
                               ),
                             ),
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 3),
-                              child: Text(
-                                _unit,
-                                style: t.label.copyWith(
-                                  fontSize: 12,
-                                  color: p.accent,
-                                ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: _SmallNumberField(
+                                label: 'TORQUE FF N·m',
+                                controller: _torqueFfCtrl,
                               ),
                             ),
                           ],
                         ),
                       ],
+                    ],
+                    const SizedBox(height: 4),
+                    Row(
+                      children: <Widget>[
+                        Text(
+                          _loop,
+                          style: t.caption.copyWith(
+                            fontSize: 10,
+                            color: p.fgMute,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          _mode == 2
+                              ? 'SPEED LOOP'
+                              : (_mode == 1 ? 'TORQUE LOOP' : 'POSITION LOOP'),
+                          style: t.caption.copyWith(
+                            fontSize: 10,
+                            color: p.accent,
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  GuiButton(label: '设定', onPressed: _stageTarget),
-                ],
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(8, 6, 6, 6),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: p.line),
+                        color: p.bgRaise,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: <Widget>[
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Row(
+                                  children: <Widget>[
+                                    Text(
+                                      _title,
+                                      style: t.body.copyWith(
+                                        fontSize: 11,
+                                        color: p.fgDim,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    Text(
+                                      _hint,
+                                      style: t.caption.copyWith(
+                                        fontSize: 10,
+                                        color: p.fgMute,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: <Widget>[
+                                    SizedBox(
+                                      width: 150,
+                                      child: TextField(
+                                        controller: _targetCtrl,
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                              signed: true,
+                                              decimal: true,
+                                            ),
+                                        onChanged: _onTargetTextChanged,
+                                        onSubmitted: (v) {
+                                          final parsed = double.tryParse(v);
+                                          if (parsed != null &&
+                                              parsed.isFinite &&
+                                              parsed >= _min &&
+                                              parsed <= _max) {
+                                            _setTarget(parsed);
+                                          }
+                                        },
+                                        style: t.data.copyWith(
+                                          fontSize: 40,
+                                          height: 0.8,
+                                          color: p.isLight
+                                              ? p.fgStrong
+                                              : p.accent2,
+                                        ),
+                                        decoration: const InputDecoration(
+                                          border: InputBorder.none,
+                                          isDense: true,
+                                          contentPadding: EdgeInsets.zero,
+                                        ),
+                                      ),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 3),
+                                      child: Text(
+                                        _unit,
+                                        style: t.label.copyWith(
+                                          fontSize: 12,
+                                          color: p.accent,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          GuiButton(label: '设定', onPressed: _stageTarget),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 7),
+                    _BipolarSlider(
+                      value: _target,
+                      min: _min,
+                      max: _max,
+                      onChanged: _setTarget,
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: <Widget>[
+                        Text(
+                          '${_min.toStringAsFixed(0)} ${_mode == 2 ? 'REV' : ''}',
+                          style: t.caption.copyWith(
+                            fontSize: 10,
+                            color: p.fgMute,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '0 · CENTER',
+                          style: t.caption.copyWith(
+                            fontSize: 10,
+                            color: p.fgMute,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '+${_max.toStringAsFixed(0)} ${_mode == 2 ? 'FWD' : ''}',
+                          style: t.caption.copyWith(
+                            fontSize: 10,
+                            color: p.fgMute,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    Row(
+                      children: <Widget>[
+                        for (final (name, label) in _previewKeys) ...<Widget>[
+                          Expanded(
+                            child: _ParamPreview(
+                              label: label,
+                              value: paramDisplay(widget.state, name),
+                            ),
+                          ),
+                          if (name != _previewKeys.last.$1)
+                            const SizedBox(width: 4),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: 7),
-            _BipolarSlider(
-              value: _target,
-              min: _min,
-              max: _max,
-              onChanged: _setTarget,
-            ),
-            const SizedBox(height: 2),
-            Row(
-              children: <Widget>[
-                Text(
-                  '${_min.toStringAsFixed(0)} ${_mode == 2 ? 'REV' : ''}',
-                  style: t.caption.copyWith(fontSize: 10, color: p.fgMute),
-                ),
-                const Spacer(),
-                Text(
-                  '0 · CENTER',
-                  style: t.caption.copyWith(fontSize: 10, color: p.fgMute),
-                ),
-                const Spacer(),
-                Text(
-                  '+${_max.toStringAsFixed(0)} ${_mode == 2 ? 'FWD' : ''}',
-                  style: t.caption.copyWith(fontSize: 10, color: p.fgMute),
-                ),
-              ],
-            ),
             const SizedBox(height: 5),
-            Row(
-              children: <Widget>[
-                for (final (name, label) in _previewKeys) ...<Widget>[
-                  Expanded(
-                    child: _ParamPreview(
-                      label: label,
-                      value: paramDisplay(widget.state, name),
-                    ),
-                  ),
-                  if (name != _previewKeys.last.$1) const SizedBox(width: 4),
-                ],
-              ],
-            ),
-            const SizedBox(height: 6),
             Row(
               children: <Widget>[
                 Expanded(
                   flex: 2,
                   child: GuiButton(
-                    label: '▶  测试运行',
+                    label: widget.state.sendingMotion ? '发送中…' : '▶  测试运行',
                     variant: GuiButtonVariant.primary,
-                    onPressed: _testRun,
+                    onPressed:
+                        widget.state.sendingMotion ||
+                            widget.state.stopping ||
+                            widget.state.motionLocked ||
+                            !widget.state.liveStatus
+                        ? null
+                        : _testRun,
                   ),
                 ),
                 const SizedBox(width: 5),
@@ -1167,29 +1180,26 @@ class _HostQuickControlState extends State<HostQuickControl> {
                   child: GuiButton(
                     label: '■ 停止',
                     variant: GuiButtonVariant.danger,
-                    onPressed: widget.state.motorRunning ? _stop : null,
+                    onPressed: widget.state.connected ? () => _stop() : null,
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 5),
-            GuiButton(
-              label: '急停 / E-STOP',
-              variant: GuiButtonVariant.danger,
-              onPressed: _stop,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '▲ 运动命令受设备联锁约束；参数写入请到调谐页完成。',
-              style: t.label.copyWith(fontSize: 11, color: p.valueOrange),
+            Tooltip(
+              message: '仅锁定本上位机的运动控制，不是硬件急停；独立串口不受此锁控制。',
+              child: GuiButton(
+                label: widget.state.motionLocked
+                    ? '解除本机运动锁'
+                    : '停止并锁定 / STOP + LOCK',
+                variant: GuiButtonVariant.danger,
+                onPressed: widget.state.motionLocked
+                    ? _unlock
+                    : () => _stop(lock: true),
+              ),
             ),
           ],
         ),
-      ),
-      footer: HostPanelFoot(
-        left:
-            'SET ${_target.toStringAsFixed(_mode == 1 ? 2 : 1)} $_unit · ${_target == 0 ? 'CENTER' : (_target > 0 ? 'FWD' : 'REV')}',
-        right: widget.state.motorRunning ? 'RUN' : 'OFF',
       ),
     );
   }
@@ -1449,16 +1459,17 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
     _timer = Timer.periodic(const Duration(milliseconds: _periodMs), (_) {
       final state = widget.state;
       final s = state.status;
-      if (state.sessionStart != _session || !state.connected || s == null) {
+      if (state.sessionStart != _session || !state.liveStatus || s == null) {
         _session = state.sessionStart;
-        if (_times.isNotEmpty)
+        if (_times.isNotEmpty) {
           setState(() {
             _times.clear();
             for (final channel in _series) {
               channel.clear();
             }
           });
-        if (!state.connected || s == null) return;
+        }
+        if (!state.liveStatus || s == null) return;
       }
       setState(() {
         _now = _clock.elapsedMilliseconds;
@@ -1486,7 +1497,7 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
-    final s = widget.state.connected ? widget.state.status : null;
+    final s = widget.state.liveStatus ? widget.state.status : null;
     final visible = s != null && widget.state.sessionStart == _session;
     final colors = <Color>[p.series1, p.series2, p.series3];
     final labels = <String>['出轴转速', '力矩', '电流'];
@@ -1583,7 +1594,7 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
                 ],
                 const Spacer(),
                 Text(
-                  'UI · ${_periodMs} ms',
+                  'UI · $_periodMs ms',
                   style: t.label.copyWith(fontSize: 11, color: p.fgMute),
                 ),
               ],
@@ -1629,8 +1640,9 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
 double waveRange(int channel, List<double> data) {
   var range = const [66.0, 5.0, 10.0][channel];
   for (final value in data) {
-    if (value.isFinite && value.abs() > range)
+    if (value.isFinite && value.abs() > range) {
       range = value.abs().ceilToDouble();
+    }
   }
   return range;
 }
@@ -1838,7 +1850,7 @@ class _ProtectionPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
-    final s = state.connected ? (state.overviewStatus ?? state.status) : null;
+    final s = state.liveStatus ? (state.overviewStatus ?? state.status) : null;
     final rms = phaseRmsOf(s);
     final torque = s?.torqueNm;
     return HostPanel(

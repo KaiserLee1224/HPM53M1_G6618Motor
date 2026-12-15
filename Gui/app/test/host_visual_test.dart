@@ -134,6 +134,7 @@ void main() {
       expect(find.byType(HostEncoderGauge), findsNWidgets(2));
       final host = find.byType(HostPanel).first;
       final night = GuiPalette.of(tester.element(host));
+      expect(find.text('停止并锁定 / STOP + LOCK').hitTestable(), findsOneWidget);
       expect(find.text('0x00A5'), findsNothing);
       expect(find.text('READY 待机'), findsNothing);
       await snapshot(tester, 'night-$width');

@@ -36,10 +36,7 @@ class _HostShellState extends State<HostShell> {
   int _index = 0;
   String _clock = '--:--:--';
   Timer? _clockTimer;
-  final List<HostLogEntry> _logs = <HostLogEntry>[
-    const HostLogEntry('00:00:00', 'INIT', '上位机界面初始化 · HOST TOOL'),
-    const HostLogEntry('00:00:01', 'LINK', '等待传输链路'),
-  ];
+  final List<HostLogEntry> _logs = <HostLogEntry>[];
   bool _usb = true;
   bool _connecting = false;
   String? _usbSerial;
@@ -74,12 +71,13 @@ class _HostShellState extends State<HostShell> {
       if (i >= 0) _index = i;
     }
     _tickClock();
+    _logs.add(HostLogEntry(_clock, 'INIT', '上位机界面初始化 · HOST TOOL'));
     _clockTimer = Timer.periodic(
       const Duration(seconds: 1),
       (_) => _tickClock(),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_refreshUsb());
+      if (mounted) unawaited(_refreshUsb());
     });
   }
 
@@ -107,23 +105,14 @@ class _HostShellState extends State<HostShell> {
     if (_logs.length > 80) _logs.removeAt(0);
   }
 
-  Future<void> _estop() async {
-    if (!widget.state.connected) {
-      _log('ERR', 'E-STOP：未连接设备');
-      showGuiToast(context, '未连接设备', tone: ToastTone.warn);
-      return;
-    }
-    final ok = await widget.state.ctrlStop();
-    _log(
-      ok ? 'OK' : 'ERR',
-      ok ? 'E-STOP 指令已发送' : 'E-STOP 失败：${widget.state.lastError}',
-    );
-    if (mounted)
-      showGuiToast(
-        context,
-        ok ? '已发送停止指令' : '停止失败：${widget.state.lastError}',
-        tone: ok ? ToastTone.success : ToastTone.error,
-      );
+  Future<void> _stopAndLock() async {
+    final ok = await widget.state.ctrlStop(lock: true);
+    if (!mounted) return;
+    final message = ok
+        ? '本机已锁定 · 已请求受控停机，等待状态回读'
+        : '本机已锁定 · 停机未确认：${widget.state.lastError}';
+    _log(ok ? 'ACK' : 'ERR', message);
+    showGuiToast(context, message, tone: ok ? ToastTone.warn : ToastTone.error);
   }
 
   Future<void> _minimizeWindow() async {
@@ -133,6 +122,10 @@ class _HostShellState extends State<HostShell> {
   }
 
   Future<void> _closeWindow() async {
+    if (widget.state.firmwareBusy) {
+      showGuiToast(context, "固件操作进行中，请等待结果", tone: ToastTone.warn);
+      return;
+    }
     try {
       await windowManager.close();
     } catch (_) {}
@@ -160,7 +153,20 @@ class _HostShellState extends State<HostShell> {
   }
 
   Future<void> _connectFromRail() async {
-    if (_connecting || widget.state.connected) return;
+    if (_connecting || widget.state.connected || widget.state.firmwareBusy) {
+      return;
+    }
+    if (_usb &&
+        (widget.state.usbDevices.length > 1 &&
+            (_usbSerial == null ||
+                _usbSerial!.isEmpty ||
+                widget.state.usbDevices
+                        .where((d) => d.serial == _usbSerial)
+                        .length !=
+                    1))) {
+      showGuiToast(context, '请选择具有唯一序列号的设备', tone: ToastTone.warn);
+      return;
+    }
     final target = _usb
         ? (_usbSerial == null || _usbSerial!.isEmpty
               ? 'usb'
@@ -200,10 +206,14 @@ class _HostShellState extends State<HostShell> {
       await _connectFromRail();
       return;
     }
+    if (_connecting) return;
+    setState(() => _connecting = true);
     await widget.state.disconnect();
+    if (!mounted) return;
+    setState(() => _connecting = false);
     _usbSerial = null;
     _connectError = '';
-    _log('LINK', '链路已断开');
+    _log('LINK', widget.state.motionLocked ? '链路断开 · 本机运动锁保留' : '链路已断开');
     if (mounted) {
       showGuiToast(context, '设备已断开', tone: ToastTone.info);
     }
@@ -289,10 +299,13 @@ class _HostShellState extends State<HostShell> {
           onTap: widget.onToggleTheme,
         ),
         const SizedBox(width: 4),
-        _iconSquare(
-          icon: Icons.stop_circle_outlined,
-          color: p.stFault,
-          onTap: _estop,
+        Tooltip(
+          message: '受控停止并锁定本机运动控制（非硬件急停）',
+          child: _iconSquare(
+            icon: Icons.stop_circle_outlined,
+            color: p.stFault,
+            onTap: _stopAndLock,
+          ),
         ),
         const SizedBox(width: 4),
         _iconSquare(icon: Icons.remove, onTap: _minimizeWindow),
@@ -438,7 +451,13 @@ class _HostShellState extends State<HostShell> {
     final ink = active ? (p.isLight ? p.bgPanel : p.stNormal) : p.fgStrong;
 
     return GestureDetector(
-      onTap: () => setState(() => _index = index),
+      onTap: () {
+        if (widget.state.firmwareBusy || widget.state.sendingMotion) {
+          showGuiToast(context, '操作进行中，请等待结果', tone: ToastTone.warn);
+          return;
+        }
+        setState(() => _index = index);
+      },
       child: Container(
         margin: const EdgeInsets.fromLTRB(1, 5, 1, 4),
         decoration: BoxDecoration(
@@ -520,7 +539,7 @@ class _HostShellState extends State<HostShell> {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
     final s = widget.state;
-    final status = s.status;
+    final status = s.liveStatus ? s.status : null;
     final flags = s.latchedFlags | (status?.faultFlags ?? 0);
     final items = <(IconData, String, String, String, Color)>[
       (
@@ -732,7 +751,13 @@ class _HostShellState extends State<HostShell> {
                             child: DropdownButton<String>(
                               isExpanded: true,
                               isDense: true,
-                              value: _usbSerial,
+                              value:
+                                  widget.state.usbDevices
+                                          .where((d) => d.serial == _usbSerial)
+                                          .length ==
+                                      1
+                                  ? _usbSerial
+                                  : null,
                               hint: Text(
                                 widget.state.loadingUsbDevices
                                     ? '扫描 USB…'
@@ -749,7 +774,15 @@ class _HostShellState extends State<HostShell> {
                                 color: p.fgStrong,
                               ),
                               items: <DropdownMenuItem<String>>[
-                                for (final d in widget.state.usbDevices)
+                                for (final d in widget.state.usbDevices.where(
+                                  (device) =>
+                                      widget.state.usbDevices
+                                          .where(
+                                            (d) => device.serial == d.serial,
+                                          )
+                                          .length ==
+                                      1,
+                                ))
                                   DropdownMenuItem<String>(
                                     value: d.serial,
                                     child: Text(
@@ -810,7 +843,7 @@ class _HostShellState extends State<HostShell> {
               variant: s.connected
                   ? GuiButtonVariant.danger
                   : GuiButtonVariant.primary,
-              onPressed: _connecting
+              onPressed: _connecting || s.firmwareBusy
                   ? null
                   : (s.connected ? _disconnect : _connectFromRail),
             ),
@@ -1077,10 +1110,20 @@ class _HostShellState extends State<HostShell> {
           Text('G6618', style: t.label.copyWith(fontSize: 11, color: p.fgDim)),
           const SizedBox(width: 8),
           Text(
-            widget.state.connected ? 'LIVE' : 'STANDBY',
+            widget.state.motionLocked
+                ? '本机运动锁定 · 总览解锁'
+                : widget.state.stopping
+                ? 'STOPPING'
+                : widget.state.liveStatus
+                ? 'LIVE'
+                : 'STANDBY',
             style: t.label.copyWith(
               fontSize: 11,
-              color: widget.state.connected ? p.stNormal : p.valueOrange,
+              color: widget.state.motionLocked
+                  ? p.stFault
+                  : widget.state.liveStatus
+                  ? p.stNormal
+                  : p.valueOrange,
             ),
           ),
         ],

@@ -131,6 +131,29 @@ class AppState extends ChangeNotifier {
   /// Client-side count of failed polls / requests.
   int requestFailures = 0;
 
+  bool _firmwareBusy = false;
+  bool get firmwareBusy => _firmwareBusy;
+  set firmwareBusy(bool value) {
+    if (_firmwareBusy == value) return;
+    _firmwareBusy = value;
+    if (!_disposed) notifyListeners();
+  }
+
+  (int, int)? expectedBoot;
+  String? get bootCheck {
+    final expected = expectedBoot;
+    if (expected == null) return null;
+    final boot = bootInfo;
+    if (!connected || boot == null) return 'RECONNECT · REFRESH';
+    if (boot.runningSlot != expected.$1 || boot.version != expected.$2) {
+      return 'SLOT / VERSION MISMATCH';
+    }
+    if (boot.activeSlot != expected.$1 || boot.confirmed != 1) {
+      return 'PENDING CONFIRM';
+    }
+    return 'SLOT + VERSION MATCH';
+  }
+
   /// Boot metadata from the application (A/B slot, version, retry state).
   frb.BootInfoDto? bootInfo;
 
@@ -413,6 +436,12 @@ class AppState extends ChangeNotifier {
     chartHistory.pushBatch(batch.samples);
     if (batch.samples.isNotEmpty) {
       status = batch.samples.last;
+      _sampleRevision++;
+      if (_stopRevision != null &&
+          _sampleRevision > _stopRevision! &&
+          !motorRunning) {
+        _stopRevision = null;
+      }
       _updateSpeeds(batch.samples.last);
       _updateOverviewSnapshot(batch.samples.last);
       _markFresh(<String>[...statusTileKeys, keyRtt]);
@@ -544,6 +573,9 @@ class AppState extends ChangeNotifier {
       lastError = '设备已断开，请重新连接';
       lastErrorCode = -1;
     }
+    _motionEpoch++;
+    if (motorRunning || _sendingMotion || stopping) _motionLocked = true;
+    _stopRevision = null;
     connected = false;
     deviceName = '';
     protoMajor = 0;
@@ -561,6 +593,9 @@ class AppState extends ChangeNotifier {
     _lastOverviewAt = null;
     latchedFlags = 0;
     bootInfo = null;
+    metas = [];
+    loadingParams = false;
+    values.clear();
     staged.clear();
     chartHistory.clear();
     _lastSeq = null;
@@ -785,17 +820,23 @@ class AppState extends ChangeNotifier {
       injected();
       return;
     }
+    final session = sessionStart;
+    bool stale() => _disposed || session != sessionStart;
     loadingParams = true;
     notifyListeners();
     try {
       final n = await frb.paramMetaCount();
+      if (stale()) return;
       final list = <frb.ParamMetaDto>[];
       for (var i = 0; i < n; i++) {
         list.add(await frb.paramMetaGet(index: i));
+        if (stale()) return;
       }
       metas = list;
       await readAll();
+      if (stale()) return;
     } on Exception catch (e) {
+      if (stale()) return;
       _recordFailure(e);
     }
     loadingParams = false;
@@ -821,11 +862,15 @@ class AppState extends ChangeNotifier {
   /// Any [staged] edit is dropped — the freshly read device values become the
   /// new baseline (the UI confirms the discard before calling this).
   Future<void> readAll() async {
+    final session = sessionStart;
     staged.clear();
     for (final m in metas) {
       try {
-        values[m.name] = await _readParam(m.name);
+        final value = await _readParam(m.name);
+        if (_disposed || session != sessionStart) return;
+        values[m.name] = value;
       } on Exception catch (e) {
+        if (_disposed || session != sessionStart) return;
         _recordFailure(e);
       }
     }
@@ -950,7 +995,78 @@ class AppState extends ChangeNotifier {
 
   /// Runs a control [op] (through [onCtrl] when injected) and records any
   /// failure so the UI can classify it by [lastErrorCode].
+  // Local to this process and the host motion API. Not hardware STO or
+  // an interlock on independent CDC clients. Only explicit unlock may resume.
+  bool _motionLocked = false;
+  bool get motionLocked => _motionLocked;
+  bool _disconnecting = false;
+  bool _sendingMotion = false;
+  bool get sendingMotion => _sendingMotion;
+  int _motionEpoch = 0;
+  int _sampleRevision = 0;
+  int? _stopRevision;
+  int _stopsSending = 0;
+  bool get liveStatus =>
+      connected &&
+      status != null &&
+      freshnessOf(statusTileKeys.first) == Freshness.live;
+  bool get confirmedIdle =>
+      liveStatus &&
+      !motorRunning &&
+      status!.faultFlags == 0 &&
+      latchedFlags == 0;
+  bool get stopping => _stopsSending != 0 || _stopRevision != null;
+  bool get canUnlock =>
+      motionLocked &&
+      confirmedIdle &&
+      !stopping &&
+      !_sendingMotion &&
+      !_disconnecting;
+
+  bool unlockMotion() {
+    if (!canUnlock) return false;
+    _motionLocked = false;
+    notifyListeners();
+    return true;
+  }
+
+  bool _reject(String message) {
+    lastError = message;
+    lastErrorCode = -1;
+    if (!_disposed) notifyListeners();
+    return false;
+  }
+
+  bool get _blocked =>
+      firmwareBusy || motionLocked || stopping || _disconnecting;
+  bool _allowMotion() {
+    if (_blocked) return _reject('控件已锁定或停机尚未确认');
+    if (!liveStatus && (connected || onCtrl == null)) {
+      return _reject('无实时设备状态，请检查连接');
+    }
+    if (latchedFlags != 0 || (status?.faultFlags ?? 0) != 0) {
+      return _reject('设备故障，禁止启动');
+    }
+    return true;
+  }
+
   Future<bool> _ctrl(String op, Future<void> Function() fallback) async {
+    if (const {
+          'start',
+          'setMode',
+          'setTorque',
+          'setSpeed',
+          'setAngle',
+          'motionEx',
+          'setFreq',
+          'setMod',
+        }.contains(op) &&
+        !_allowMotion()) {
+      return false;
+    }
+    final session = sessionStart;
+    final epoch = _motionEpoch;
+    final wasConnected = connected;
     try {
       final injected = onCtrl;
       if (injected != null) {
@@ -958,10 +1074,16 @@ class AppState extends ChangeNotifier {
       } else {
         await fallback();
       }
+      if (_disposed ||
+          (wasConnected && (!connected || session != sessionStart)) ||
+          (op != 'stop' && epoch != _motionEpoch)) {
+        return false;
+      }
       _clearError();
       notifyListeners();
       return true;
-    } on Exception catch (e) {
+    } catch (e) {
+      if (_disposed || session != sessionStart) return false;
       _recordFailure(e);
       notifyListeners();
       return false;
@@ -971,8 +1093,111 @@ class AppState extends ChangeNotifier {
   /// Starts the motor. Returns false on failure (see [lastErrorCode]).
   Future<bool> ctrlStart() => _ctrl('start', frb.ctrlStart);
 
-  /// Stops the motor. Returns false on failure (see [lastErrorCode]).
-  Future<bool> ctrlStop() => _ctrl('stop', frb.ctrlStop);
+  /// An ACK accepts a controlled stop; it does not prove zero shaft speed.
+  Future<bool> ctrlStop({bool lock = false}) async {
+    _motionEpoch++;
+    if (lock) _motionLocked = true;
+    final session = sessionStart;
+    if (!connected && onCtrl == null) return _reject('链路已断开，停机未确认');
+    _stopsSending++;
+    notifyListeners();
+    try {
+      final ok = await _ctrl('stop', frb.ctrlStop);
+      if (!_disposed && connected && session == sessionStart) {
+        if (!ok) _motionLocked = true;
+        _stopRevision = _sampleRevision;
+      }
+      return ok;
+    } finally {
+      _stopsSending--;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// Apply and save must wait for a fresh post-ACK idle sample.
+  Future<bool> stopAndWaitIdle() async {
+    final session = sessionStart;
+    if (!connected || !await ctrlStop()) return false;
+    for (var i = 0; i < 60; i++) {
+      if (_disposed || !connected || session != sessionStart) return false;
+      if (!stopping && confirmedIdle) return true;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    return _reject('等待停机确认超时，未执行后续操作');
+  }
+
+  /// Freeze the request before enabling. A STOP or a session change cancels
+  /// all remaining stages, including a late successful enable reply.
+  Future<String?> runTarget(
+    int mode,
+    double target, {
+    int positionMode = 0,
+    double velocity = 0,
+    double torque = 0,
+  }) async {
+    if (_sendingMotion) return '上一条控制请求尚未完成';
+    if (!liveStatus || !_allowMotion()) {
+      return !liveStatus ? '等待实时设备状态' : lastError;
+    }
+    if (!target.isFinite ||
+        !velocity.isFinite ||
+        !torque.isFinite ||
+        torque.abs() > 200 ||
+        mode < 1 ||
+        mode > 3 ||
+        positionMode < 0 ||
+        positionMode > 3) {
+      return '目标或前馈参数无效';
+    }
+    if ((mode == 1 && target.abs() > 200) ||
+        (mode == 2 && target.abs() > 66) ||
+        (mode == 3 &&
+            (target.abs() > (positionMode == 1 ? 3600 : 360) ||
+                (target < 0 && (positionMode == 0 || positionMode == 3))))) {
+      return '目标越界';
+    }
+    final epoch = _motionEpoch;
+    final session = sessionStart;
+    bool current() =>
+        !_disposed &&
+        connected &&
+        session == sessionStart &&
+        epoch == _motionEpoch;
+    final enable = !motorRunning;
+    var started = false;
+    _sendingMotion = true;
+    notifyListeners();
+    try {
+      if (enable) {
+        if (!await ctrlStart()) return current() ? '使能失败：$lastError' : '请求已中断';
+        started = true;
+      }
+      if (!current()) return '请求已中断';
+      String? failure;
+      if (!await setCtrlMode(mode)) {
+        failure = '模式请求失败：$lastError';
+      } else if (current()) {
+        final ok = switch (mode) {
+          1 => await setTorque(target),
+          2 => await setSpeed(target),
+          _ => await motionEx(positionMode + 1, [
+            target,
+            if (positionMode == 3) ...[velocity, torque],
+          ]),
+        };
+        if (!ok) failure = '目标下发失败：$lastError';
+      }
+      if (!current()) return '请求已中断';
+      if (failure != null && started) {
+        final stopped = await ctrlStop(lock: true);
+        return '$failure；${stopped ? "已请求停止并锁定" : "停止未确认，已锁定"}';
+      }
+      return failure;
+    } finally {
+      _sendingMotion = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
 
   /// v1.10: generic self-tuning status/control.
   Future<frb.TuneStatusDto?> tuneControl(
@@ -980,16 +1205,25 @@ class AppState extends ChangeNotifier {
     int kind, {
     List<double> args = const <double>[],
   }) async {
+    if (!connected || (op == 1 && !_allowMotion())) return null;
+    if (const {3, 4, 6}.contains(op) &&
+        (!confirmedIdle || stopping || firmwareBusy)) {
+      _reject('停止状态未确认，不能应用或保存');
+      return null;
+    }
+    final session = sessionStart;
     try {
       final r = await frb.tuneControl(
         op: op,
         kind: kind,
         args: args.map((e) => e.toDouble()).toList(growable: false),
       );
+      if (_disposed || !connected || session != sessionStart) return null;
       _clearError();
       notifyListeners();
       return r;
     } catch (e) {
+      if (_disposed || session != sessionStart) return null;
       _recordFailure(e);
       notifyListeners();
       return null;
@@ -1001,22 +1235,10 @@ class AppState extends ChangeNotifier {
       _ctrl('bootSetActive', () => frb.bootSetActive(slot: slot));
 
   /// v1.9: enter DFU with an explicit target slot. Ack may be lost on reset.
-  Future<void> bootEnterDfuTarget(int slot) async {
-    try {
-      await frb.bootEnterDfuTarget(slot: slot);
-    } catch (_) {
-      // The device resets before the response; this is expected.
-    }
-    notifyListeners();
-  }
+  Future<bool> bootEnterDfuTarget(int slot) =>
+      _ctrl('bootEnterDfuTarget', () => frb.bootEnterDfuTarget(slot: slot));
 
-  /// v1.9: reboot the application. Ack may be lost on reset.
-  Future<void> bootReboot() async {
-    try {
-      await frb.bootReboot();
-    } catch (_) {}
-    notifyListeners();
-  }
+  Future<bool> bootReboot() => _ctrl('bootReboot', frb.bootReboot);
 
   /// v1.8 position extension: single-turn / multi-turn / force-position hybrid.
   Future<bool> motionEx(int op, List<double> values) =>
@@ -1135,6 +1357,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
+    if (_disconnecting) return;
+    _disconnecting = true;
     // Best-effort safety stop before tearing down the transport. The MCU must
     // not keep executing a previous control command after the host link is gone.
     if (connected) {
@@ -1145,6 +1369,7 @@ class AppState extends ChangeNotifier {
       }
       await Future<void>.delayed(const Duration(milliseconds: 80));
     }
+    if (motorRunning || stopping || _sendingMotion) _motionLocked = true;
     _stopPolling();
     _stopWatch();
     _stopUiTimer();
@@ -1153,6 +1378,8 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       _recordFailure(e);
     } finally {
+      _disconnecting = false;
+      _stopRevision = null;
       connected = false;
       deviceName = '';
       protoMajor = 0;
@@ -1206,12 +1433,15 @@ class AppState extends ChangeNotifier {
   /// the old single-shot `statusGet` path is gone. The `statsGet` round-trip
   /// is measured into [rttMs].
   Future<void> _pollStats() async {
+    final session = sessionStart;
+    bool stale() => _disposed || !connected || session != sessionStart;
     try {
       final started = DateTime.now();
       final stats = await frb.statsGet();
+      if (stale()) return;
       _updateRtt(DateTime.now().difference(started).inMicroseconds / 1000.0);
       final fault = await frb.faultGet();
-      if (_disposed) return;
+      if (stale()) return;
       reconnects = stats.reconnects.toInt();
       crcErrors = stats.crcErrors.toInt();
       attempts = stats.attempts.toInt();
@@ -1223,7 +1453,7 @@ class AppState extends ChangeNotifier {
       }
       notifyListeners();
     } catch (e) {
-      if (_disposed) return;
+      if (stale()) return;
       _linkFailures++;
       if (_linkFailures >= 3) {
         _handleLinkLost(e);
