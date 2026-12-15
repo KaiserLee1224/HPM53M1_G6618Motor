@@ -43,7 +43,7 @@ void main() {
       find.byKey(const Key('window_frame')),
     );
     final deco = frame.decoration! as BoxDecoration;
-    const palette = GuiPalette();
+    const palette = GuiPalette.silicon();
     final border = deco.border! as Border;
     for (final side in <BorderSide>[
       border.top,

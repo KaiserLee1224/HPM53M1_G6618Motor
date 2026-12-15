@@ -89,11 +89,11 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.example" "\0"
+            VALUE "CompanyName", "Alliance HardwareGroup" "\0"
             VALUE "FileDescription", "Alice Dynamic" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "g6618_gui" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.example. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Alliance HardwareGroup. All rights reserved." "\0"
             VALUE "OriginalFilename", "g6618_gui.exe" "\0"
             VALUE "ProductName", "Alice Dynamic" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"

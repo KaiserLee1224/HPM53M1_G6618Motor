@@ -161,28 +161,20 @@ class _GuiAppState extends State<GuiApp> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = _light
+        ? const GuiPalette.light()
+        : const GuiPalette.silicon();
     return ListenableBuilder(
       listenable: _state,
       builder: (context, _) => MaterialApp(
         title: _windowTitle,
         debugShowCheckedModeBanner: false,
-        theme: buildGuiTheme(
-          palette: _light
-              ? const GuiPalette.light()
-              : const GuiPalette.silicon(),
-        ),
+        theme: buildGuiTheme(palette: palette),
         home: Container(
           key: const Key('window_frame'),
           decoration: BoxDecoration(
-            color: _light
-                ? const GuiPalette.light().bgVoid
-                : const GuiPalette().bgVoid,
-            border: Border.all(
-              color: _light
-                  ? const GuiPalette.light().accent
-                  : const GuiPalette().accent,
-              width: 1.5,
-            ),
+            color: palette.bgVoid,
+            border: Border.all(color: palette.accent, width: 1.5),
           ),
           child: HostShell(
             state: _state,

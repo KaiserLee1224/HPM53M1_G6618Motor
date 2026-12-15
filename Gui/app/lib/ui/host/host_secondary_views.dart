@@ -1584,7 +1584,10 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
     }
   }
 
-  TerminalTheme _theme(GuiPalette p) {
+  static const _crt = GuiPalette.silicon();
+
+  TerminalTheme _theme() {
+    const p = _crt;
     return TerminalTheme(
       cursor: p.accent,
       selection: p.accent.withValues(alpha: 0.24),
@@ -1605,10 +1608,10 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
       brightBlue: p.accent,
       brightMagenta: p.valueMagenta,
       brightCyan: p.accent,
-      brightWhite: p.isLight ? p.fgStrong : Colors.white,
+      brightWhite: Colors.white,
       searchHitBackground: p.valueOrange.withValues(alpha: 0.25),
       searchHitBackgroundCurrent: p.valueOrange.withValues(alpha: 0.45),
-      searchHitForeground: p.bgBase,
+      searchHitForeground: p.fgStrong,
     );
   }
 
@@ -1747,14 +1750,14 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
             Expanded(
               child: Container(
                 decoration: BoxDecoration(
-                  color: p.bgBase,
-                  border: Border.all(color: p.lineDim),
+                  color: _crt.bgBase,
+                  border: Border.all(color: p.line),
                 ),
                 clipBehavior: Clip.hardEdge,
                 child: TerminalView(
                   key: ObjectKey(_terminal),
                   _terminal,
-                  theme: _theme(p),
+                  theme: _theme(),
                   textStyle: const TerminalStyle(
                     fontFamily: 'Consolas',
                     fontFamilyFallback: <String>[
@@ -1764,8 +1767,8 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
                       'SimSun',
                       'monospace',
                     ],
-                    fontSize: 13,
-                    height: 1.28,
+                    fontSize: 14,
+                    height: 1.25,
                   ),
                   focusNode: _focus,
                   autofocus: true,

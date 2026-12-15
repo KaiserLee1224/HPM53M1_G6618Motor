@@ -436,14 +436,7 @@ class _HostShellState extends State<HostShell> {
     final t = GuiTypeScale.of(context);
     final active = _index == index;
     final ink = active ? (p.isLight ? p.bgPanel : p.stNormal) : p.fgStrong;
-    const icons = [
-      Icons.settings_input_component,
-      Icons.tune,
-      Icons.show_chart,
-      Icons.list_alt,
-      Icons.terminal,
-      Icons.memory,
-    ];
+
     return GestureDetector(
       onTap: () => setState(() => _index = index),
       child: Container(
@@ -464,14 +457,17 @@ class _HostShellState extends State<HostShell> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    icons[index],
-                    size: 16,
-                    color: active
-                        ? ink
-                        : p.isLight
-                        ? p.line
-                        : p.accent,
+                  CustomPaint(
+                    size: const Size.square(17),
+                    painter: _PanelGlyph(
+                      index,
+                      active
+                          ? ink
+                          : p.isLight
+                          ? p.line
+                          : p.accent,
+                      p.isLight,
+                    ),
                   ),
                   const SizedBox(width: 5),
                   Text(
@@ -483,7 +479,7 @@ class _HostShellState extends State<HostShell> {
               const SizedBox(height: 2),
               Text(
                 '$number  $en',
-                style: t.label.copyWith(
+                style: t.instrument.copyWith(
                   fontSize: 11,
                   height: 1,
                   color: active ? ink : p.fgMute,
@@ -774,7 +770,7 @@ class _HostShellState extends State<HostShell> {
                     child: TextField(
                       controller: _tcpAddr,
                       enabled: !s.connected && !_connecting,
-                      style: t.dense.copyWith(fontSize: 9, color: p.fgStrong),
+                      style: t.dense.copyWith(fontSize: 11, color: p.fgStrong),
                       decoration: InputDecoration(
                         isDense: true,
                         hintText: '127.0.0.1:9000',
@@ -849,7 +845,7 @@ class _HostShellState extends State<HostShell> {
                   children: <Widget>[
                     Text(
                       'LINK / 链路',
-                      style: t.label.copyWith(fontSize: 9, color: p.fgDim),
+                      style: t.caption.copyWith(fontSize: 10, color: p.fgDim),
                     ),
                     const Spacer(),
                     Text(
@@ -978,8 +974,8 @@ class _HostShellState extends State<HostShell> {
             child: Row(
               children: <Widget>[
                 Text(
-                  'VISUAL PROOF 0.1',
-                  style: t.label.copyWith(fontSize: 9, color: p.fgMute),
+                  'ALICE DYNAMIC',
+                  style: t.caption.copyWith(fontSize: 10, color: p.fgMute),
                 ),
                 Expanded(
                   child: FittedBox(
@@ -1037,7 +1033,7 @@ class _HostShellState extends State<HostShell> {
         children: <Widget>[
           Text(
             HostShell.productName,
-            style: t.dense.copyWith(fontSize: 9, color: p.fgStrong),
+            style: t.dense.copyWith(fontSize: 11, color: p.fgStrong),
           ),
           const SizedBox(width: 8),
           Text(
@@ -1251,4 +1247,70 @@ class _TabMark extends CustomPainter {
   @override
   bool shouldRepaint(_TabMark old) =>
       old.active != active || old.palette != palette;
+}
+
+class _PanelGlyph extends CustomPainter {
+  const _PanelGlyph(this.index, this.ink, this.bold);
+  final int index;
+  final Color ink;
+  final bool bold;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pen = Paint()
+      ..color = ink
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = bold ? 2 : 1.5;
+    void line(double x, double y, double a, double b) =>
+        canvas.drawLine(Offset(x, y), Offset(a, b), pen);
+    void box(double x, double y, double w, double h) =>
+        canvas.drawRect(Rect.fromLTWH(x, y, w, h), pen);
+    switch (index) {
+      case 0:
+        canvas.drawCircle(const Offset(8.5, 8.5), 6.5, pen);
+        line(8.5, 8.5, 13, 4);
+        line(0, 8.5, 4, 8.5);
+        line(13, 8.5, 17, 8.5);
+        line(8.5, 13, 8.5, 17);
+      case 1:
+        for (final y in [3.0, 8.5, 14.0]) {
+          final x = y == 8.5 ? 10.0 : 4.0;
+          line(0, y, x, y);
+          box(x, y - 1.5, 3, 3);
+          line(x + 3, y, 17, y);
+        }
+      case 2:
+        canvas.drawPath(
+          Path()
+            ..moveTo(0, 10)
+            ..lineTo(4, 10)
+            ..lineTo(7, 3)
+            ..lineTo(10, 14)
+            ..lineTo(13, 7)
+            ..lineTo(17, 7),
+          pen,
+        );
+      case 3:
+        box(1.5, 2, 14, 13);
+        line(6, 2, 6, 15);
+        line(2, 6, 15, 6);
+        line(2, 10.5, 15, 10.5);
+      case 4:
+        line(1, 3, 7, 8.5);
+        line(7, 8.5, 1, 14);
+        line(8, 14, 16, 14);
+      case 5:
+        box(3.5, 3.5, 10, 10);
+        box(7, 7, 3, 3);
+        for (final a in [5.0, 8.5, 12.0]) {
+          line(a, 0, a, 3);
+          line(a, 14, a, 17);
+          line(0, a, 3, a);
+          line(14, a, 17, a);
+        }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PanelGlyph old) =>
+      old.index != index || old.ink != ink || old.bold != bold;
 }

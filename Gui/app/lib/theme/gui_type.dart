@@ -40,11 +40,39 @@ class GuiTypeScale {
 
   /// Host headings use scalable CJK glyphs outside the 12px pixel grid.
   TextStyle get hostHeading => sectionTitle.copyWith(
-    fontFamily: 'Microsoft YaHei',
-    fontFamilyFallback: zhFallback,
+    fontFamily: palette.isLight ? 'Microsoft YaHei' : 'Aldrich',
+    fontFamilyFallback: const ['方正锐正黑简体', 'Microsoft YaHei', zhFamily],
     fontWeight: palette.isLight ? FontWeight.w900 : FontWeight.w700,
     letterSpacing: 0.65,
     color: palette.isLight ? palette.fgStrong : palette.accent,
+  );
+
+  // Optional local faces first; the bundled mono/pixel pair works offline.
+  TextStyle get instrument => dense.copyWith(
+    fontFamily: palette.isLight ? denseFamily : 'Aldrich',
+    fontFamilyFallback: const [
+      denseFamily,
+      '方正锐正黑简体',
+      'Microsoft YaHei',
+      zhFamily,
+    ],
+    fontSize: 11,
+    height: 1.1,
+    letterSpacing: 0.15,
+    color: palette.fgDim,
+  );
+
+  TextStyle get caption => label.copyWith(
+    fontFamily: 'Bombardier',
+    fontFamilyFallback: const [
+      denseFamily,
+      '方正准圆简体',
+      'Microsoft YaHei',
+      zhFamily,
+    ],
+    fontSize: 11,
+    height: 1.1,
+    letterSpacing: 0.1,
   );
 
   /// 拉丁 / 数字 / 单位 —— VT323（DEC 终端体，TNO 模组同款）。

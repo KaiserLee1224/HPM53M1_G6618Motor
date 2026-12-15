@@ -12,7 +12,9 @@ import 'package:flutter/material.dart';
 /// hard-coding.
 @immutable
 class GuiPalette extends ThemeExtension<GuiPalette> {
+  final Brightness brightness;
   const GuiPalette({
+    this.brightness = Brightness.dark,
     this.bgVoid = const Color(0xFF04080C),
     this.bgBase = const Color(0xFF081018),
     this.bgPanel = const Color(0xFF0A161A),
@@ -283,6 +285,7 @@ class GuiPalette extends ThemeExtension<GuiPalette> {
   /// 工业黎明：象牙纸、油墨、朱红；蓝色区分第三路曲线。
   const GuiPalette.light()
     : this(
+        brightness: Brightness.light,
         bgVoid: const Color(0xFF191B1B),
         bgBase: const Color(0xFFF0EAD9),
         bgPanel: const Color(0xFFFCF6E6),
@@ -340,7 +343,7 @@ class GuiPalette extends ThemeExtension<GuiPalette> {
         stroke: Colors.transparent,
       );
 
-  bool get isLight => bgPanel.r > 0.5;
+  bool get isLight => brightness == Brightness.light;
 
   /// Reads the palette from the nearest theme, falling back to the defaults.
   static GuiPalette of(BuildContext context) =>

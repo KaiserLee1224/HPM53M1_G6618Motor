@@ -230,7 +230,11 @@ class HostChip extends StatelessWidget {
           ],
           Text(
             label,
-            style: t.label.copyWith(fontSize: 9, color: c, letterSpacing: 0.8),
+            style: t.caption.copyWith(
+              fontSize: 10,
+              color: c,
+              letterSpacing: 0.8,
+            ),
           ),
         ],
       ),
@@ -400,7 +404,7 @@ class HostDualTempCard extends StatelessWidget {
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: t.label.copyWith(fontSize: 8, color: p.fgDim),
+            style: t.caption.copyWith(fontSize: 10, color: p.fgDim),
           ),
         ),
         Expanded(
@@ -799,7 +803,7 @@ class EncoderGaugePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
     final radius = math.min(size.width, size.height) / 2 - 16;
-    if (radius < 16) return;
+    if (radius < 20) return;
     final ink = palette.isLight ? palette.fgStrong : color;
     final pointer = palette.isLight ? palette.accent : color;
     final ring = Paint()
@@ -808,6 +812,28 @@ class EncoderGaugePainter extends CustomPainter {
     canvas.drawCircle(center, radius - 14, ring..strokeWidth = 0.75);
     if (!palette.isLight) {
       canvas.drawCircle(center, radius + 2, ring..strokeWidth = 1.4);
+    }
+    // Indexed bezel: four registration marks and a recessed sector track.
+    for (var quadrant = 0; quadrant < 4; quadrant++) {
+      final a = quadrant * math.pi / 2;
+      final radial = Offset(math.cos(a), math.sin(a));
+      canvas.drawLine(
+        center + radial * (radius - 14),
+        center + radial * (radius - 4),
+        Paint()
+          ..strokeWidth = palette.isLight ? 3 : 2
+          ..color = ink,
+      );
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius - 11),
+        a + 0.07,
+        math.pi / 2 - 0.14,
+        false,
+        Paint()
+          ..color = ink.withValues(alpha: palette.isLight ? 0.16 : 0.22)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3,
+      );
     }
     for (var step = 0; step < 12; step++) {
       final a = step * math.pi / 6;
@@ -837,7 +863,7 @@ class EncoderGaugePainter extends CustomPainter {
     );
     final arc = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.2
+      ..strokeWidth = palette.isLight ? 3.5 : 2.5
       ..strokeCap = StrokeCap.butt
       ..color = pointer;
     canvas.drawArc(
@@ -936,7 +962,7 @@ class HostSparkline extends StatelessWidget {
                     const SizedBox(width: 4),
                     Text(
                       labels[i],
-                      style: t.label.copyWith(fontSize: 7, color: p.fgMute),
+                      style: t.caption.copyWith(fontSize: 10, color: p.fgMute),
                     ),
                     const SizedBox(width: 5),
                     Flexible(

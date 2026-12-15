@@ -349,7 +349,10 @@ class _OutputZeroControlState extends State<_OutputZeroControl> {
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: <Widget>[
-            Text('出轴零点', style: t.label.copyWith(fontSize: 9, color: p.fgMute)),
+            Text(
+              '出轴零点',
+              style: t.caption.copyWith(fontSize: 10, color: p.fgMute),
+            ),
             const SizedBox(width: 5),
             SizedBox(
               width: 72,
@@ -373,7 +376,7 @@ class _OutputZeroControlState extends State<_OutputZeroControl> {
               ),
             ),
             const SizedBox(width: 2),
-            Text('°', style: t.label.copyWith(fontSize: 9, color: p.fgDim)),
+            Text('°', style: t.caption.copyWith(fontSize: 10, color: p.fgDim)),
           ],
         ),
         const SizedBox(height: 4),
@@ -421,7 +424,7 @@ class _ZeroAction extends StatelessWidget {
         ),
         child: Text(
           label,
-          style: t.label.copyWith(fontSize: 9, color: p.accent),
+          style: t.caption.copyWith(fontSize: 10, color: p.accent),
         ),
       ),
     );
@@ -519,8 +522,8 @@ class _StatusWord extends StatelessWidget {
                   ),
                   child: Text(
                     label,
-                    style: t.label.copyWith(
-                      fontSize: 9,
+                    style: t.caption.copyWith(
+                      fontSize: 10,
                       height: 1,
                       letterSpacing: 0,
                       color: on ? p.stNormal : p.fgMute,
@@ -985,14 +988,14 @@ class _HostQuickControlState extends State<HostQuickControl> {
               children: <Widget>[
                 Text(
                   _loop,
-                  style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+                  style: t.caption.copyWith(fontSize: 10, color: p.fgMute),
                 ),
                 const Spacer(),
                 Text(
                   _mode == 2
                       ? 'SPEED LOOP'
                       : (_mode == 1 ? 'TORQUE LOOP' : 'POSITION LOOP'),
-                  style: t.label.copyWith(fontSize: 6, color: p.accent),
+                  style: t.caption.copyWith(fontSize: 10, color: p.accent),
                 ),
               ],
             ),
@@ -1022,8 +1025,8 @@ class _HostQuickControlState extends State<HostQuickControl> {
                             const Spacer(),
                             Text(
                               _hint,
-                              style: t.label.copyWith(
-                                fontSize: 6,
+                              style: t.caption.copyWith(
+                                fontSize: 10,
                                 color: p.fgMute,
                               ),
                             ),
@@ -1090,17 +1093,17 @@ class _HostQuickControlState extends State<HostQuickControl> {
               children: <Widget>[
                 Text(
                   '${_min.toStringAsFixed(0)} ${_mode == 2 ? 'REV' : ''}',
-                  style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+                  style: t.caption.copyWith(fontSize: 10, color: p.fgMute),
                 ),
                 const Spacer(),
                 Text(
                   '0 · CENTER',
-                  style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+                  style: t.caption.copyWith(fontSize: 10, color: p.fgMute),
                 ),
                 const Spacer(),
                 Text(
                   '+${_max.toStringAsFixed(0)} ${_mode == 2 ? 'FWD' : ''}',
-                  style: t.label.copyWith(fontSize: 6, color: p.fgMute),
+                  style: t.caption.copyWith(fontSize: 10, color: p.fgMute),
                 ),
               ],
             ),
@@ -1175,7 +1178,7 @@ class _SmallNumberField extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text(label, style: t.label.copyWith(fontSize: 6, color: p.fgMute)),
+        Text(label, style: t.caption.copyWith(fontSize: 10, color: p.fgMute)),
         const SizedBox(height: 2),
         SizedBox(
           height: 28,
@@ -1276,7 +1279,7 @@ class _ParamPreview extends StatelessWidget {
       decoration: BoxDecoration(border: Border.all(color: p.lineDim)),
       child: Row(
         children: <Widget>[
-          Text(label, style: t.label.copyWith(fontSize: 8, color: p.fgMute)),
+          Text(label, style: t.caption.copyWith(fontSize: 10, color: p.fgMute)),
           const Spacer(),
           Flexible(
             child: Text(
@@ -1507,8 +1510,8 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
                           const SizedBox(width: 4),
                           Text(
                             'CH${i + 1} ${labels[i]}',
-                            style: t.label.copyWith(
-                              fontSize: 6,
+                            style: t.caption.copyWith(
+                              fontSize: 10,
                               color: _selected.contains(i)
                                   ? colors[i]
                                   : p.fgMute,
@@ -1518,7 +1521,7 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
                           Text(
                             '${values[i]} ${units[i]}',
                             style: t.dense.copyWith(
-                              fontSize: 8,
+                              fontSize: 11,
                               color: _selected.contains(i) ? p.fg : p.fgMute,
                             ),
                           ),
@@ -1630,7 +1633,7 @@ class _HostWavePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final bottomPad = 13.0;
+    const bottomPad = 3.0;
     final plotH = math.max(10.0, size.height - bottomPad);
     final center = plotH / 2;
     final grid = Paint()
@@ -1654,6 +1657,14 @@ class _HostWavePainter extends CustomPainter {
         Offset(x, plotH),
         i % 3 == 0 ? major : grid,
       );
+    }
+    final cross = Paint()
+      ..color = palette.line
+      ..strokeWidth = 1;
+    for (var i = 1; i < 12; i++) {
+      final x = size.width * i / 12;
+      canvas.drawLine(Offset(x, center - 2.5), Offset(x, center + 2.5), cross);
+      canvas.drawLine(Offset(x, plotH - 4), Offset(x, plotH), cross);
     }
     canvas.drawLine(Offset(0, plotH - 1), Offset(size.width, plotH - 1), major);
     if (selected.isEmpty) {
@@ -1693,7 +1704,8 @@ class _HostWavePainter extends CustomPainter {
         Paint()
           ..color = colors[c]
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.8,
+          ..strokeJoin = StrokeJoin.round
+          ..strokeWidth = palette.isLight ? 2.1 : 1.6,
       );
     }
     canvas.restore();
@@ -1706,7 +1718,7 @@ class _HostWavePainter extends CustomPainter {
         Offset(size.width - 4, 4 + c * 13),
         colors[c],
         align: TextAlign.right,
-        size: 10,
+        size: 11,
       );
     }
   }
@@ -1717,7 +1729,7 @@ class _HostWavePainter extends CustomPainter {
     Offset at,
     Color color, {
     TextAlign align = TextAlign.left,
-    double size = 7,
+    double size = 11,
   }) {
     final tp = TextPainter(
       text: TextSpan(
@@ -1864,8 +1876,8 @@ class _LimitRow extends StatelessWidget {
               children: <Widget>[
                 Text(
                   '0',
-                  style: t.label.copyWith(
-                    fontSize: 9,
+                  style: t.caption.copyWith(
+                    fontSize: 10,
                     height: 0.8,
                     color: p.fgMute,
                   ),
@@ -1873,8 +1885,8 @@ class _LimitRow extends StatelessWidget {
                 const Spacer(),
                 Text(
                   '100%',
-                  style: t.label.copyWith(
-                    fontSize: 9,
+                  style: t.caption.copyWith(
+                    fontSize: 10,
                     height: 0.8,
                     color: p.fgMute,
                   ),
