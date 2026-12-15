@@ -7,6 +7,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:g6618_gui/main.dart';
+import 'package:g6618_gui/ui/host/host_overview.dart';
+import 'package:g6618_gui/ui/host/host_secondary_views.dart';
 import 'package:g6618_gui/state/app_state.dart';
 import 'package:g6618_gui/theme/gui_theme.dart';
 import 'package:g6618_gui/ui/host/host_shell.dart';
@@ -95,24 +97,30 @@ Future<void> snapshot(WidgetTester tester, String name) async {
   });
 }
 
-// View-only navigation: do not start native port enumeration in initState.
-class _OfflineState extends AppState {
-  _OfflineState() : super.test();
-
-  @override
-  Future<void> refreshSerialPorts() async {}
-  @override
-  Future<void> closeSerial() async {}
-  @override
-  Future<void> refreshDfuDevices() async {}
-  @override
-  Future<void> refreshBootInfo() async {}
-  @override
-  Future<void> refreshUsbDevices() async {}
-}
-
 void main() {
   setUpAll(loadFonts);
+  test('wave ranges and phase RMS use measured samples only', () {
+    expect(waveRange(1, [double.nan, -128.3, 5]), 129);
+    const sample = StatusDto(
+      faultFlags: 0,
+      motorRunning: false,
+      motorState: 0,
+      freqHz: 0,
+      modPct: 0,
+      iU: -1,
+      iV: 2,
+      iW: -4,
+      vbus: 24,
+      ntcTemp: 25,
+      encRotorDeg: 0,
+      encOutputDeg: 0,
+    );
+    final state = AppState.test(history: [sample, sample]);
+    expect(phaseWindowRms(state.chartHistory), [1, 2, 4]);
+    state.chartHistory.clear();
+    expect(phaseWindowRms(state.chartHistory), isNull);
+    state.dispose();
+  });
   for (final width in [1600, 1280]) {
     testWidgets('host day/night retains controls at $width', (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -126,6 +134,8 @@ void main() {
       expect(find.byType(HostEncoderGauge), findsNWidgets(2));
       final host = find.byType(HostPanel).first;
       final night = GuiPalette.of(tester.element(host));
+      expect(find.text('0x00A5'), findsNothing);
+      expect(find.text('READY 待机'), findsNothing);
       await snapshot(tester, 'night-$width');
       await tester.tap(find.byIcon(Icons.light_mode));
       await tester.pump();
@@ -148,7 +158,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = Size(width.toDouble(), width * 0.625);
       addTearDown(tester.view.reset);
-      final state = _OfflineState();
+      final state = AppState.test();
       addTearDown(state.dispose);
       var light = false;
       await tester.pumpWidget(

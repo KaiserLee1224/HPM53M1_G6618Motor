@@ -104,7 +104,7 @@ class _DriveOverview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
-    final s = state.overviewStatus ?? state.status;
+    final s = state.connected ? (state.overviewStatus ?? state.status) : null;
     final valid = s != null;
     final rotorRpm = state.overviewRpmRotor ?? state.rpmRotor ?? 0.0;
     final outputRpm = state.overviewRpmOutput ?? state.rpmOutput ?? 0.0;
@@ -112,9 +112,8 @@ class _DriveOverview extends StatelessWidget {
         ? (s?.encOutputDeg ?? 0.0)
         : (s!.posRad! * 180.0 / math.pi);
     final outputAngle = ((outputAngleRaw % 360.0) + 360.0) % 360.0;
-    final phaseRms = phaseRmsOf(s);
-    final currentIq = s?.iQ ?? phaseRms;
-    final torqueEst = s?.torqueNm ?? (phaseRms * 0.117);
+    final currentIq = s?.iQ;
+    final torqueEst = s?.torqueNm;
     final run = s?.motorRunning ?? false;
     final fault = state.latchedFlags != 0 || (s?.faultFlags ?? 0) != 0;
     return HostPanel(
@@ -122,8 +121,18 @@ class _DriveOverview extends StatelessWidget {
       title: '驱动总览',
       latin: 'DRIVE OVERVIEW',
       trailing: HostChip(
-        label: fault ? 'FAULT' : (run ? 'RUN 运行' : 'READY 待机'),
-        color: fault ? p.stFault : (run ? p.stNormal : p.stWarn),
+        label: !state.connected
+            ? 'OFFLINE'
+            : fault
+            ? 'FAULT'
+            : !valid
+            ? 'WAIT'
+            : (run ? 'RUN 运行' : 'READY 待机'),
+        color: !state.connected
+            ? p.fgMute
+            : fault
+            ? p.stFault
+            : (run ? p.stNormal : p.stWarn),
         filled: true,
         icon: Icons.circle,
       ),
@@ -144,20 +153,28 @@ class _DriveOverview extends StatelessWidget {
                     child: HostEncoderGauge(
                       title: '转子',
                       latin: 'ROTOR',
+                      hasAngle: valid,
+                      hasSpeed:
+                          valid &&
+                          (state.overviewRpmRotor ?? state.rpmRotor) != null,
                       angleDeg: s?.encRotorDeg ?? 0,
                       rpm: rotorRpm,
                       maxRpm: 3300,
                       color: p.valueCyan,
                       rangeLabel: '0–3300',
-                      direction: valid
-                          ? (outputRpm > 0.05
+                      direction:
+                          valid &&
+                              (state.overviewRpmRotor ?? state.rpmRotor) != null
+                          ? (rotorRpm > 0.05
                                 ? 'FWD / 正转'
-                                : (outputRpm < -0.05 ? 'REV / 反转' : 'ENC HOLD'))
+                                : (rotorRpm < -0.05 ? 'REV / 反转' : 'ENC HOLD'))
                           : 'WAIT LINK',
                       scaleLabel: rotorRpm.abs() > 120 ? 'VIS CAP' : 'ENC',
                     ),
                   ),
-                  _RatioBridge(rpm: outputRpm),
+                  _RatioBridge(
+                    ratio: state.connected ? state.reducerRatio : null,
+                  ),
                   Expanded(
                     child: Column(
                       children: <Widget>[
@@ -165,12 +182,21 @@ class _DriveOverview extends StatelessWidget {
                           child: HostEncoderGauge(
                             title: '出轴',
                             latin: 'OUTPUT',
+                            hasAngle: valid,
+                            hasSpeed:
+                                valid &&
+                                (state.overviewRpmOutput ?? state.rpmOutput) !=
+                                    null,
                             angleDeg: outputAngle,
                             rpm: outputRpm,
                             maxRpm: 66,
                             color: p.valueGreen,
                             rangeLabel: '0–66',
-                            direction: valid
+                            direction:
+                                valid &&
+                                    (state.overviewRpmOutput ??
+                                            state.rpmOutput) !=
+                                        null
                                 ? (outputRpm > 0.05
                                       ? 'FWD / 正转'
                                       : (outputRpm < -0.05
@@ -202,26 +228,22 @@ class _DriveOverview extends StatelessWidget {
                               Expanded(
                                 child: HostMetricCard(
                                   label: '转矩',
-                                  latin: 'TORQUE EST',
-                                  value: valid
-                                      ? torqueEst.toStringAsFixed(2)
-                                      : '—',
+                                  latin: 'TORQUE',
+                                  value: torqueEst?.toStringAsFixed(2) ?? '—',
                                   unit: 'N·m',
                                   color: p.valueMagenta,
-                                  meter: valid ? torqueEst / 200 : 0,
+                                  meter: (torqueEst?.abs() ?? 0) / 200,
                                 ),
                               ),
                               const SizedBox(width: 4),
                               Expanded(
                                 child: HostMetricCard(
                                   label: 'Iq 电流',
-                                  latin: 'CURRENT EST',
-                                  value: valid
-                                      ? currentIq.toStringAsFixed(2)
-                                      : '—',
+                                  latin: 'IQ',
+                                  value: currentIq?.toStringAsFixed(2) ?? '—',
                                   unit: 'A',
                                   color: p.valueGreen,
-                                  meter: valid ? currentIq / 10 : 0,
+                                  meter: (currentIq?.abs() ?? 0) / 10,
                                 ),
                               ),
                             ],
@@ -432,9 +454,9 @@ class _ZeroAction extends StatelessWidget {
 }
 
 class _RatioBridge extends StatelessWidget {
-  const _RatioBridge({required this.rpm});
+  const _RatioBridge({required this.ratio});
 
-  final double rpm;
+  final double? ratio;
 
   @override
   Widget build(BuildContext context) {
@@ -448,13 +470,13 @@ class _RatioBridge extends StatelessWidget {
           Text('RATIO', style: t.label.copyWith(fontSize: 11, color: p.fgMute)),
           const SizedBox(height: 3),
           Text(
-            '50:1',
+            ratio == null ? '—' : '${fmtTiny(ratio!)}:1',
             style: t.data.copyWith(fontSize: 19, color: p.valueMagenta),
           ),
           const SizedBox(height: 5),
           Icon(Icons.arrow_forward, size: 18, color: p.accent),
           const SizedBox(height: 4),
-          Text('50×', style: t.label.copyWith(fontSize: 11, color: p.fgDim)),
+          Text('GEAR', style: t.label.copyWith(fontSize: 11, color: p.fgDim)),
         ],
       ),
     );
@@ -470,15 +492,12 @@ class _StatusWord extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
-    final run = (state.overviewStatus ?? state.status)?.motorRunning ?? false;
-    final fault = state.latchedFlags != 0;
+    final sample = state.connected ? state.status : null;
+    final flags = state.latchedFlags | (sample?.faultFlags ?? 0);
     final bits = <(String, bool)>[
-      ('RDY', state.connected),
-      ('RUN', run),
-      ('EN', run),
-      ('FLT', fault),
-      ('OVL', false),
-      ('STO', false),
+      ('LINK', state.connected),
+      ('RUN', sample?.motorRunning ?? false),
+      ('FLT', flags != 0),
     ];
     return Container(
       padding: const EdgeInsets.fromLTRB(7, 5, 6, 4),
@@ -491,10 +510,12 @@ class _StatusWord extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              Text('状态字', style: t.body.copyWith(fontSize: 12, color: p.fgDim)),
+              Text('故障位', style: t.body.copyWith(fontSize: 12, color: p.fgDim)),
               const Spacer(),
               Text(
-                '0x00A5',
+                sample == null && flags == 0
+                    ? '—'
+                    : '0x${flags.toRadixString(16).toUpperCase()}',
                 style: t.label.copyWith(fontSize: 11, color: p.fgMute),
               ),
             ],
@@ -526,7 +547,9 @@ class _StatusWord extends StatelessWidget {
                       fontSize: 10,
                       height: 1,
                       letterSpacing: 0,
-                      color: on ? p.stNormal : p.fgMute,
+                      color: on
+                          ? (label == 'FLT' ? p.stFault : p.stNormal)
+                          : p.fgMute,
                     ),
                   ),
                 ),
@@ -542,14 +565,14 @@ class _SessionData extends StatelessWidget {
   const _SessionData({required this.state, required this.torque});
 
   final AppState state;
-  final double torque;
+  final double? torque;
 
   @override
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
     final uptime = state.sessionUptime;
-    final load = (torque.abs() / 200 * 100).clamp(0.0, 100.0);
+    final load = ((torque?.abs() ?? 0) / 200 * 100).clamp(0.0, 100.0);
     return Container(
       padding: const EdgeInsets.fromLTRB(7, 5, 6, 4),
       decoration: BoxDecoration(
@@ -580,7 +603,12 @@ class _SessionData extends StatelessWidget {
           const Spacer(),
           _kv(context, t, '运行时长', uptime == null ? '—' : formatUptime(uptime)),
           const SizedBox(height: 2),
-          _kv(context, t, '负载率', '${load.toStringAsFixed(1)}%'),
+          _kv(
+            context,
+            t,
+            '量程比',
+            torque == null ? '—' : '${load.toStringAsFixed(1)}%',
+          ),
         ],
       ),
     );
@@ -915,7 +943,9 @@ class _HostQuickControlState extends State<HostQuickControl> {
       title: '快速控制',
       latin: 'QUICK CONTROL',
       trailing: Text(
-        'PROTOCOL v1.6',
+        widget.state.connected
+            ? 'PROTO v${widget.state.protoMajor}.${widget.state.protoMinor}'
+            : 'PROTO —',
         style: t.label.copyWith(fontSize: 10, color: p.fgMute),
       ),
       child: SingleChildScrollView(
@@ -1403,30 +1433,46 @@ class _MiniWaveformPanel extends StatefulWidget {
 }
 
 class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
-  static const int _cap = 180;
-  static const double _periodMs = 16;
-  final List<double> _out = List<double>.filled(_cap, 0, growable: true);
-  final List<double> _trq = List<double>.filled(_cap, 0, growable: true);
-  final List<double> _cur = List<double>.filled(_cap, 0, growable: true);
+  static const _windowMs = 3000;
+  static const _periodMs = 50;
+  final _clock = Stopwatch()..start();
+  final _times = <int>[];
+  final _series = List.generate(3, (_) => <double>[]);
   final Set<int> _selected = <int>{0, 1, 2};
   Timer? _timer;
+  int _now = 0;
+  DateTime? _session;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(Duration(milliseconds: _periodMs.round()), (_) {
-      if (!mounted) return;
-      final s = widget.state.status;
-      final rms = phaseRmsOf(s);
-      final iq = s?.iQ ?? rms;
-      final torque = s?.torqueNm ?? (rms * 0.117);
-      _out.removeAt(0);
-      _trq.removeAt(0);
-      _cur.removeAt(0);
-      _out.add((widget.state.rpmOutput ?? 0).clamp(-66.0, 66.0));
-      _trq.add(torque.clamp(-200.0, 200.0));
-      _cur.add(iq.clamp(-10.0, 10.0));
-      setState(() {});
+    _timer = Timer.periodic(const Duration(milliseconds: _periodMs), (_) {
+      final state = widget.state;
+      final s = state.status;
+      if (state.sessionStart != _session || !state.connected || s == null) {
+        _session = state.sessionStart;
+        if (_times.isNotEmpty)
+          setState(() {
+            _times.clear();
+            for (final channel in _series) {
+              channel.clear();
+            }
+          });
+        if (!state.connected || s == null) return;
+      }
+      setState(() {
+        _now = _clock.elapsedMilliseconds;
+        while (_times.isNotEmpty && _times.first < _now - _windowMs) {
+          _times.removeAt(0);
+          for (final channel in _series) {
+            channel.removeAt(0);
+          }
+        }
+        _times.add(_now);
+        _series[0].add(state.rpmOutput ?? double.nan);
+        _series[1].add(s.torqueNm ?? double.nan);
+        _series[2].add(s.iQ ?? double.nan);
+      });
     });
   }
 
@@ -1440,15 +1486,15 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
-    final s = widget.state.status;
-    final series = <List<double>>[_out, _trq, _cur];
+    final s = widget.state.connected ? widget.state.status : null;
+    final visible = s != null && widget.state.sessionStart == _session;
     final colors = <Color>[p.series1, p.series2, p.series3];
     final labels = <String>['出轴转速', '力矩', '电流'];
     final units = <String>['RPM', 'N·m', 'A'];
     final values = <String>[
-      s == null ? '—' : '${(widget.state.rpmOutput ?? 0).toStringAsFixed(1)}',
-      s == null ? '—' : '${(s.torqueNm ?? 0).toStringAsFixed(2)}',
-      s == null ? '—' : '${(s.iQ ?? 0).toStringAsFixed(2)}',
+      s == null ? '—' : widget.state.rpmOutput?.toStringAsFixed(1) ?? '—',
+      s?.torqueNm?.toStringAsFixed(2) ?? '—',
+      s?.iQ?.toStringAsFixed(2) ?? '—',
     ];
     return HostPanel(
       index: 'A3',
@@ -1457,7 +1503,11 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          HostChip(label: 'REC', color: p.stFault, filled: true),
+          HostChip(
+            label: s == null ? 'IDLE' : 'LIVE',
+            color: s == null ? p.fgMute : p.stNormal,
+            filled: true,
+          ),
           const SizedBox(width: 5),
           GestureDetector(
             onTap: widget.onOpenScope,
@@ -1467,7 +1517,7 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
       ),
       footer: HostPanelFoot(
         left: 'CH1 出轴 · CH2 力矩 · CH3 电流 · 每通道按自身量程归一化',
-        right: s == null ? 'NO DATA' : '2.9 s WINDOW',
+        right: s == null ? 'NO DATA' : '${_windowMs / 1000} s WINDOW',
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
@@ -1533,7 +1583,7 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
                 ],
                 const Spacer(),
                 Text(
-                  '60 samples · 50 ms',
+                  'UI · ${_periodMs} ms',
                   style: t.label.copyWith(fontSize: 11, color: p.fgMute),
                 ),
               ],
@@ -1541,7 +1591,10 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
             const SizedBox(height: 5),
             Expanded(
               child: HostWaveChart(
-                series: series,
+                series: visible ? _series : const [],
+                positions: [
+                  for (final time in _times) 1 - (_now - time) / _windowMs,
+                ],
                 colors: colors,
                 names: labels,
                 selected: _selected,
@@ -1551,22 +1604,17 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
             Row(
               children: <Widget>[
                 Text(
-                  '−2.4 s',
+                  '−${_windowMs / 1000} s',
                   style: t.label.copyWith(fontSize: 11, color: p.fgMute),
                 ),
                 const Spacer(),
                 Text(
-                  '−1.2 s',
+                  '−${_windowMs / 2000} s',
                   style: t.label.copyWith(fontSize: 11, color: p.fgMute),
                 ),
                 const Spacer(),
                 Text(
                   'NOW',
-                  style: t.label.copyWith(fontSize: 11, color: p.fgDim),
-                ),
-                const Spacer(),
-                Text(
-                  'TRIG AUTO',
                   style: t.label.copyWith(fontSize: 11, color: p.fgDim),
                 ),
               ],
@@ -1578,15 +1626,26 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
   }
 }
 
+double waveRange(int channel, List<double> data) {
+  var range = const [66.0, 5.0, 10.0][channel];
+  for (final value in data) {
+    if (value.isFinite && value.abs() > range)
+      range = value.abs().ceilToDouble();
+  }
+  return range;
+}
+
 class HostWaveChart extends StatelessWidget {
   const HostWaveChart({
     super.key,
+    this.positions,
     required this.series,
     required this.colors,
     required this.names,
     required this.selected,
   });
 
+  final List<double>? positions;
   final List<List<double>> series;
   final List<Color> colors;
   final List<String> names;
@@ -1602,6 +1661,7 @@ class HostWaveChart extends StatelessWidget {
       ),
       child: CustomPaint(
         painter: _HostWavePainter(
+          positions: positions,
           series: series,
           colors: colors,
           names: names,
@@ -1616,6 +1676,7 @@ class HostWaveChart extends StatelessWidget {
 
 class _HostWavePainter extends CustomPainter {
   _HostWavePainter({
+    required this.positions,
     required this.series,
     required this.colors,
     required this.names,
@@ -1623,13 +1684,12 @@ class _HostWavePainter extends CustomPainter {
     required this.palette,
   });
 
+  final List<double>? positions;
   final List<List<double>> series;
   final List<Color> colors;
   final List<String> names;
   final Set<int> selected;
   final GuiPalette palette;
-
-  static const List<double> _maxAbs = <double>[66.0, 5.0, 10.0];
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1667,10 +1727,17 @@ class _HostWavePainter extends CustomPainter {
       canvas.drawLine(Offset(x, plotH - 4), Offset(x, plotH), cross);
     }
     canvas.drawLine(Offset(0, plotH - 1), Offset(size.width, plotH - 1), major);
-    if (selected.isEmpty) {
+    final ranges = series.indexed
+        .map((entry) => waveRange(entry.$1, entry.$2))
+        .toList();
+    if (selected.isEmpty ||
+        !series.indexed.any(
+          (entry) =>
+              selected.contains(entry.$1) && entry.$2.any((v) => v.isFinite),
+        )) {
       _text(
         canvas,
-        'NO CHANNEL SELECTED',
+        selected.isEmpty ? 'NO CHANNEL SELECTED' : 'NO DATA',
         Offset(size.width / 2, center),
         palette.fgMute,
         align: TextAlign.center,
@@ -1683,12 +1750,19 @@ class _HostWavePainter extends CustomPainter {
       if (!selected.contains(c)) continue;
       final data = series[c];
       if (data.isEmpty) continue;
-      final maxAbs = _maxAbs[c];
+      final maxAbs = ranges[c];
       final path = Path();
+      var move = true;
       for (var i = 0; i < data.length; i++) {
-        final x = size.width * i / math.max(1, data.length - 1);
+        if (!data[i].isFinite) {
+          move = true;
+          continue;
+        }
+        final x =
+            size.width * (positions?[i] ?? i / math.max(1, data.length - 1));
         final y = center - (data[i] / maxAbs).clamp(-1.0, 1.0) * plotH * 0.38;
-        if (i == 0) {
+        if (move) {
+          move = false;
           path.moveTo(x, y);
         } else {
           path.lineTo(x, y);
@@ -1714,7 +1788,7 @@ class _HostWavePainter extends CustomPainter {
       if (!selected.contains(c)) continue;
       _text(
         canvas,
-        '${names[c]} ±${_maxAbs[c].toStringAsFixed(0)}',
+        '${names[c]} ±${ranges[c].toStringAsFixed(0)}',
         Offset(size.width - 4, 4 + c * 13),
         colors[c],
         align: TextAlign.right,
@@ -1764,20 +1838,18 @@ class _ProtectionPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
-    final s = state.overviewStatus ?? state.status;
+    final s = state.connected ? (state.overviewStatus ?? state.status) : null;
     final rms = phaseRmsOf(s);
-    final torque = s?.torqueNm ?? (rms * 0.117);
+    final torque = s?.torqueNm;
     return HostPanel(
       index: 'A4',
-      title: '保护门限',
-      latin: 'PROTECTION',
+      title: '运行监测',
+      latin: 'MONITOR',
       trailing: Text(
         'READ ONLY',
         style: t.label.copyWith(fontSize: 10, color: p.fgMute),
       ),
-      footer: const HostPanelFoot(
-        left: 'INTERLOCK · 电机 ≥ 80 °C 降额 / 驱动 ≥ 85 °C 保护',
-      ),
+      footer: const HostPanelFoot(left: '显示量程 · 非设备保护阈值'),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
         child: Column(
@@ -1815,8 +1887,8 @@ class _ProtectionPanel extends StatelessWidget {
             _LimitRow(
               label: '转矩负载',
               en: 'TORQUE LOAD',
-              value: s == null ? '—' : '${torque.toStringAsFixed(2)} N·m',
-              ratio: torque / 200,
+              value: torque == null ? '—' : '${torque.toStringAsFixed(2)} N·m',
+              ratio: (torque?.abs() ?? 0) / 200,
               color: p.valueMagenta,
             ),
           ],
@@ -2063,10 +2135,7 @@ class _EventLogPanel extends StatelessWidget {
       title: '事件记录',
       latin: 'EVENT LOG',
       trailing: HostChip(label: 'LIVE', color: p.stNormal, filled: true),
-      footer: const HostPanelFoot(
-        left: 'RING 512 · 本地会话记录',
-        right: 'AUTO SCROLL',
-      ),
+      footer: const HostPanelFoot(left: 'RING 80 · 本地会话记录', right: 'HOST LOG'),
       child: HostLogList(entries: logs, maxVisible: 4),
     );
   }

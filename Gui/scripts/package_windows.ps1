@@ -1,12 +1,21 @@
 param(
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [uint32]$FirmwareVersion,
+    [string]$OutputDirectory
 )
 $ErrorActionPreference = 'Stop'
 $gui = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $repo = (Resolve-Path (Join-Path $gui '..')).Path
 $app = Join-Path $gui 'app'
 $release = Join-Path $app 'build\windows\x64\runner\Release'
-$dist = Join-Path $gui 'dist'
+$dist = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $gui 'dist' }
+$export = Join-Path $repo 'build\output'
+$ota = Join-Path $export 'g6618_firmware.ota'
+$checkArgs = @($export)
+if ($PSBoundParameters.ContainsKey('FirmwareVersion')) { $checkArgs += @('--version', $FirmwareVersion) }
+$result = & python -B (Join-Path $repo 'scripts\verify_host_firmware.py') @checkArgs
+if ($LASTEXITCODE -ne 0) { throw 'Firmware verification failed; regenerate artifacts and OTA together.' }
+$verified = $result | ConvertFrom-Json
 
 if (-not $SkipBuild) {
     Push-Location $app
@@ -25,9 +34,12 @@ if (-not (Test-Path (Join-Path $release 'g6618_gui.exe'))) {
 $pubspec = Get-Content (Join-Path $app 'pubspec.yaml') -Raw
 $version = '1.0.0'
 if ($pubspec -match '(?m)^version:\s*([^+\s]+)') { $version = $Matches[1] }
-$packageName = "G6618_Host_Portable_v$version"
+$packageName = "Alice_Dynamic_v${version}_fw$($verified.version)"
+$zip = Join-Path $dist "$packageName.zip"
 $out = Join-Path $dist $packageName
-if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+if ((Test-Path $out) -or (Test-Path $zip)) {
+    throw "Package exists. Use -OutputDirectory to select a fresh destination: $out"
+}
 New-Item -ItemType Directory -Path $out | Out-Null
 
 # Flutter Windows release bundle: exe, DLLs and data/.
@@ -50,13 +62,14 @@ New-Item -ItemType Directory -Path $configOut | Out-Null
 Copy-Item (Join-Path $repo 'config\G6618_cfg.yaml') $configOut -Force
 $firmwareOut = Join-Path $out 'firmware'
 New-Item -ItemType Directory -Path $firmwareOut | Out-Null
-$ota = Join-Path $repo 'build\output\g6618_firmware.ota'
-if (Test-Path $ota) {
-    Copy-Item $ota $firmwareOut -Force
+Copy-Item -LiteralPath $ota -Destination $firmwareOut
+$bundled = Join-Path $firmwareOut 'g6618_firmware.ota'
+if ((Get-FileHash -LiteralPath $bundled -Algorithm SHA256).Hash -ne $verified.sha256) {
+    throw 'Firmware changed while packaging'
 }
 
 $readme = @'
-G6618 Host Portable
+Alice Dynamic Host Portable
 ===================
 
 Start
@@ -88,10 +101,8 @@ Portable layout
 Keep g6618_gui.exe, the DLLs, data/, and config/ in their relative positions.
 '@
 Set-Content -Path (Join-Path $out 'README.txt') -Value $readme -Encoding UTF8
-Set-Content -Path (Join-Path $out 'VERSION.txt') -Value "G6618 Host Portable v$version`r`nFirmware OTA: $([IO.Path]::GetFileName($ota))" -Encoding UTF8
+Set-Content -Path (Join-Path $out 'VERSION.txt') -Value "Alice Dynamic Host Portable v$version`r`nFirmware OTA: v$($verified.version) $([IO.Path]::GetFileName($ota))`r`nSHA256: $($verified.sha256)" -Encoding UTF8
 
-$zip = Join-Path $dist "$packageName.zip"
-if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -CompressionLevel Optimal
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
 Set-Content -Path (Join-Path $dist "$packageName.zip.sha256") -Value "$hash  $packageName.zip" -Encoding ASCII

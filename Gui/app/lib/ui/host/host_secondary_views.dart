@@ -14,6 +14,7 @@ import '../../theme/gui_type.dart';
 import '../../widgets/gui_button.dart';
 import '../../widgets/param_controls.dart';
 import '../../widgets/trend_chart.dart';
+import '../../widgets/chart_history.dart';
 import '../param_zone.dart';
 import '../toast_overlay.dart';
 import 'host_widgets.dart';
@@ -116,7 +117,7 @@ class HostTunePage extends StatelessWidget {
                     Text(
                       '${state.staged.length} 项待写入',
                       style: t.label.copyWith(
-                        fontSize: 7,
+                        fontSize: 10,
                         color: state.staged.isEmpty ? p.fgMute : p.stPending,
                       ),
                     ),
@@ -168,7 +169,7 @@ class HostTunePage extends StatelessWidget {
                 height: 220,
                 child: HostPanel(
                   index: 'B7',
-                  title: '阶跃响应（预览）',
+                  title: '阶跃示意 · 非实测',
                   latin: 'STEP RESPONSE PREVIEW',
                   trailing: HostChip(label: 'SIMULATED', color: p.valueOrange),
                   footer: const HostPanelFoot(
@@ -1173,16 +1174,23 @@ class HostScopePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
-    final s = state.status;
-    final rms = phaseRmsOf(s);
+    final history = state.chartHistory;
+    final rms = phaseWindowRms(history);
+    final mean = rms == null ? 0.0 : rms.reduce((a, b) => a + b) / 3;
+    final deviation = rms == null || mean <= 1e-6
+        ? null
+        : rms.map((v) => (v - mean).abs()).reduce(math.max) * 100 / mean;
     return HostPanel(
       index: 'C1',
       title: '三相电流',
       latin: 'PHASE CURRENT SCOPE',
-      trailing: HostChip(label: '1 kHz · 4 s BUFFER', color: p.accent),
+      trailing: HostChip(
+        label: '${history.len} / ${ChartHistory.capacity} SAMPLES',
+        color: p.accent,
+      ),
       footer: const HostPanelFoot(
         left: 'IU / IV / IW · 拖动平移 / 滚轮缩放',
-        right: 'AUTO TRIGGER',
+        right: 'STREAM',
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1215,35 +1223,37 @@ class HostScopePage extends StatelessWidget {
                           children: <Widget>[
                             _ScopeMeasure(
                               label: 'U 相有效值',
-                              value: s == null
+                              value: rms == null
                                   ? '—'
-                                  : '${rms.toStringAsFixed(2)} A',
+                                  : '${rms[0].toStringAsFixed(2)} A',
                               color: p.valueCyan,
                             ),
                             _ScopeMeasure(
                               label: 'V 相有效值',
-                              value: s == null
+                              value: rms == null
                                   ? '—'
-                                  : '${rms.toStringAsFixed(2)} A',
+                                  : '${rms[1].toStringAsFixed(2)} A',
                               color: p.valueGreen,
                             ),
                             _ScopeMeasure(
                               label: 'W 相有效值',
-                              value: s == null
+                              value: rms == null
                                   ? '—'
-                                  : '${rms.toStringAsFixed(2)} A',
+                                  : '${rms[2].toStringAsFixed(2)} A',
                               color: p.valueMagenta,
                             ),
                             _ScopeMeasure(
                               label: '不平衡度',
-                              value: s == null ? '—' : '0.3 %',
+                              value: deviation == null
+                                  ? '—'
+                                  : '${deviation.toStringAsFixed(1)} %',
                               color: p.valueOrange,
                             ),
                             const Spacer(),
                             Text(
-                              '采样频率 1 kHz · 60 s 历史',
+                              '最近 ≤100 ms · 标称 ${history.sampleRateHz} Hz',
                               style: t.label.copyWith(
-                                fontSize: 7,
+                                fontSize: 10,
                                 color: p.fgMute,
                               ),
                             ),
@@ -1255,7 +1265,7 @@ class HostScopePage extends StatelessWidget {
                   const SizedBox(height: 6),
                   HostPanel(
                     index: 'C3',
-                    title: '触发',
+                    title: '触发（未启用）',
                     latin: 'TRIGGER',
                     expand: false,
                     child: Padding(
@@ -1264,22 +1274,22 @@ class HostScopePage extends StatelessWidget {
                         children: <Widget>[
                           _TriggerCell(
                             label: '源 SOURCE',
-                            value: 'IU',
+                            value: '—',
                             color: p.valueCyan,
                           ),
                           _TriggerCell(
                             label: '边沿 EDGE',
-                            value: 'RISING',
+                            value: '—',
                             color: p.fg,
                           ),
                           _TriggerCell(
                             label: '电平 LEVEL',
-                            value: '2.50 A',
+                            value: '—',
                             color: p.valueMagenta,
                           ),
                           _TriggerCell(
                             label: '模式 MODE',
-                            value: 'AUTO',
+                            value: '—',
                             color: p.stNormal,
                           ),
                           const SizedBox(height: 6),
@@ -1288,16 +1298,14 @@ class HostScopePage extends StatelessWidget {
                               Expanded(
                                 child: GuiButton(
                                   label: '强制触发',
-                                  onPressed: () =>
-                                      showGuiToast(context, '已强制触发（视觉预览）'),
+                                  onPressed: null,
                                 ),
                               ),
                               const SizedBox(width: 5),
                               Expanded(
                                 child: GuiButton(
                                   label: '保存快照',
-                                  onPressed: () =>
-                                      showGuiToast(context, '快照保存（视觉预览）'),
+                                  onPressed: null,
                                 ),
                               ),
                             ],
@@ -1439,14 +1447,16 @@ class _HostTerminalPageState extends State<HostTerminalPage> {
   void initState() {
     super.initState();
     _terminal = _makeTerminal();
-    _refreshPorts();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshPorts();
+    });
   }
 
   @override
   void dispose() {
     _releasing = true;
     _sub?.cancel();
-    widget.state.closeSerial();
+    if (_connecting || _connected) unawaited(widget.state.closeSerial());
     _focus.dispose();
     _terminal.onOutput = null;
     super.dispose();
@@ -2098,6 +2108,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
   FirmwareInfoDto? _firmwareInfo;
   bool _pathAutoSelected = false;
   int _updateStrategy = 0;
+  Timer? _scanTimer;
   StreamSubscription<DfuProgressDto>? _dfuSub;
   double _dfuProgress = 0;
   String _dfuProgressText = '';
@@ -2106,14 +2117,17 @@ class _HostDfuPageState extends State<HostDfuPage> {
   void initState() {
     super.initState();
     _path = TextEditingController(text: _defaultFirmwarePath());
-    _refreshDfu();
-    Future<void>.delayed(const Duration(milliseconds: 1800), () {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshDfu();
+    });
+    _scanTimer = Timer(const Duration(milliseconds: 1800), () {
       if (mounted) _refreshDfu();
     });
   }
 
   @override
   void dispose() {
+    _scanTimer?.cancel();
     _dfuSub?.cancel();
     _path.dispose();
     super.dispose();
@@ -2153,7 +2167,9 @@ class _HostDfuPageState extends State<HostDfuPage> {
   }
 
   Future<void> _refreshDfu() async {
+    if (!mounted || _busy) return;
     await widget.state.refreshDfuDevices();
+    if (!mounted || _busy) return;
     await widget.state.refreshBootInfo();
     if (!mounted) return;
     setState(() {
@@ -2760,9 +2776,19 @@ class _HostDfuPageState extends State<HostDfuPage> {
   }
 }
 
-double phaseRmsOf(StatusDto? s) {
-  if (s == null) return 0;
-  return math.sqrt((s.iU * s.iU + s.iV * s.iV + s.iW * s.iW) / 3);
+/// Per-phase RMS over up to the latest 100 ms of device samples.
+List<double>? phaseWindowRms(ChartHistory history) {
+  final count = math.min(history.len, math.max(1, history.sampleRateHz ~/ 10));
+  if (count == 0) return null;
+  final sums = List.filled(3, 0.0);
+  for (var i = history.len - count; i < history.len; i++) {
+    for (var channel = 0; channel < 3; channel++) {
+      final value = history.channelAt(channel, i);
+      if (!value.isFinite) return null;
+      sums[channel] += value * value;
+    }
+  }
+  return [for (final sum in sums) math.sqrt(sum / count)];
 }
 
 String paramDisplay(AppState state, String name) {

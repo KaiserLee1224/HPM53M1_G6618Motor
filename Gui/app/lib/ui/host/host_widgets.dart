@@ -530,6 +530,8 @@ class HostEncoderGauge extends StatefulWidget {
     super.key,
     required this.title,
     required this.latin,
+    this.hasAngle = true,
+    this.hasSpeed = true,
     required this.angleDeg,
     required this.rpm,
     required this.maxRpm,
@@ -541,6 +543,8 @@ class HostEncoderGauge extends StatefulWidget {
 
   final String title;
   final String latin;
+  final bool hasAngle;
+  final bool hasSpeed;
   final double angleDeg;
   final double rpm;
   final double maxRpm;
@@ -648,6 +652,7 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
                       Positioned.fill(
                         child: CustomPaint(
                           painter: EncoderGaugePainter(
+                            hasAngle: widget.hasAngle,
                             angle: angle,
                             visualAngle: visual,
                             color: widget.color,
@@ -668,7 +673,9 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
                             FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
-                                angle.toStringAsFixed(1),
+                                widget.hasAngle
+                                    ? angle.toStringAsFixed(1)
+                                    : '—',
                                 maxLines: 1,
                                 style: t.data.copyWith(
                                   fontSize: side * 0.137,
@@ -687,9 +694,11 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
                             FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
-                                widget.rpm.abs().toStringAsFixed(
-                                  widget.maxRpm > 1000 ? 0 : 1,
-                                ),
+                                !widget.hasSpeed
+                                    ? '—'
+                                    : widget.rpm.abs().toStringAsFixed(
+                                        widget.maxRpm > 1000 ? 0 : 1,
+                                      ),
                                 maxLines: 1,
                                 style: t.data.copyWith(
                                   fontSize: side * 0.094,
@@ -789,12 +798,14 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
 class EncoderGaugePainter extends CustomPainter {
   EncoderGaugePainter({
     required this.angle,
+    this.hasAngle = true,
     required this.visualAngle,
     required this.color,
     required this.palette,
   });
 
   final double angle;
+  final bool hasAngle;
   final double visualAngle;
   final Color color;
   final GuiPalette palette;
@@ -869,14 +880,14 @@ class EncoderGaugePainter extends CustomPainter {
     canvas.drawArc(
       Rect.fromCircle(center: center, radius: radius - 3),
       -math.pi / 2,
-      2 * math.pi * (visualAngle.clamp(0.0, 360.0) / 360.0),
+      !hasAngle ? 0 : 2 * math.pi * (visualAngle.clamp(0.0, 360.0) / 360.0),
       false,
       arc,
     );
     for (var i = 0; i < 60; i++) {
       final a = -math.pi / 2 + i * math.pi / 30;
       final major = i % 5 == 0;
-      final lit = i / 60.0 <= visualAngle / 360.0;
+      final lit = hasAngle && i / 60.0 <= visualAngle / 360.0;
       final r1 = radius - (major ? 9 : 5);
       final r2 = radius - 1;
       final tick = Paint()
@@ -888,6 +899,7 @@ class EncoderGaugePainter extends CustomPainter {
         tick,
       );
     }
+    if (!hasAngle) return;
     canvas.save();
     canvas.translate(center.dx, center.dy);
     canvas.rotate(visualAngle * math.pi / 180.0);
@@ -910,6 +922,7 @@ class EncoderGaugePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant EncoderGaugePainter old) =>
+      old.hasAngle != hasAngle ||
       old.angle != angle ||
       old.visualAngle != visualAngle ||
       old.color != color ||

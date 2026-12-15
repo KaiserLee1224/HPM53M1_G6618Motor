@@ -520,46 +520,62 @@ class _HostShellState extends State<HostShell> {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
     final s = widget.state;
+    final status = s.status;
+    final flags = s.latchedFlags | (status?.faultFlags ?? 0);
     final items = <(IconData, String, String, String, Color)>[
       (
         Icons.link,
         'LINK',
-        s.connected ? 'ONLINE' : 'OFF',
-        s.connected ? 'TCP · OK' : 'NO LINK',
+        s.connected ? s.transport : 'OFF',
+        s.connected ? 'ONLINE' : 'NO LINK',
         s.connected ? p.stNormal : p.stWarn,
       ),
-      (Icons.memory, 'NODE', '01', s.connected ? s.deviceName : '—', p.fgDim),
+      (Icons.memory, 'DEV', s.connected ? s.deviceName : '—', '', p.fgDim),
       (
         Icons.bolt,
         'CONTROL',
-        s.status?.motorRunning == true ? 'RUN' : 'FOC SVPWM',
-        'MODE ${s.ctrlMode == 0 ? '—' : s.ctrlMode}',
+        status == null
+            ? '—'
+            : status.motorRunning
+            ? 'RUN'
+            : 'IDLE',
+        'FOC',
         p.valueCyan,
       ),
-      (Icons.speed, 'LOOP', '1.000 kHz', 'CTRL TASK', p.valueGreen),
+      (
+        Icons.speed,
+        'RTT',
+        s.rttMs?.toStringAsFixed(1) ?? '—',
+        'ms',
+        p.valueGreen,
+      ),
       (
         Icons.tune,
-        'MODE',
-        s.ctrlMode == 1 ? 'TORQUE' : (s.ctrlMode == 3 ? 'POSITION' : 'SPEED'),
-        'MOTION',
+        'REQUEST',
+        switch (s.ctrlMode) {
+          1 => 'TORQUE',
+          2 => 'SPEED',
+          3 => 'POSITION',
+          _ => '—',
+        },
+        'HOST',
         p.valueMagenta,
       ),
       (
         Icons.warning_amber,
         'FAULT',
-        '${s.latchedFlags}',
-        s.latchedFlags == 0 ? 'NONE' : 'LATCHED',
-        s.latchedFlags == 0 ? p.fgDim : p.stFault,
+        status == null && flags == 0 ? '—' : '0x${flags.toRadixString(16)}',
+        flags == 0 ? '' : 'FAULT',
+        flags == 0 ? p.fgDim : p.stFault,
       ),
-      (Icons.usb, 'CDC', '—', 'USB TERMINAL', p.fgDim),
+      (Icons.usb, 'CDC', s.serialPorts.length.toString(), 'PORTS', p.fgDim),
       (
-        Icons.check_circle_outline,
-        'READY',
-        s.connected ? 'READY' : 'WAIT',
-        'HOST',
-        s.connected ? p.stNormal : p.stWarn,
+        Icons.info_outline,
+        'PROTO',
+        s.connected ? 'v${s.protoMajor}.${s.protoMinor}' : '—',
+        '',
+        p.fgMute,
       ),
-      (Icons.info_outline, 'BUILD', '0.1', 'VISUAL PROOF', p.fgMute),
     ];
     return Container(
       height: 34,
@@ -831,7 +847,12 @@ class _HostShellState extends State<HostShell> {
                       ? '0x${s.capabilities.toRadixString(16).toUpperCase()}'
                       : '—',
                 ),
-                _railRow(t, '节点', '01', p.valueMagenta),
+                _railRow(
+                  t,
+                  '传输',
+                  s.connected ? s.transport : '—',
+                  p.valueMagenta,
+                ),
               ],
             ),
           ),
@@ -849,7 +870,7 @@ class _HostShellState extends State<HostShell> {
                     ),
                     const Spacer(),
                     Text(
-                      s.connected ? 'TCP' : 'OFF',
+                      s.connected ? s.transport : 'OFF',
                       style: t.label.copyWith(
                         fontSize: 11,
                         color: s.connected ? p.stNormal : p.stWarn,
@@ -876,12 +897,14 @@ class _HostShellState extends State<HostShell> {
                 Row(
                   children: <Widget>[
                     Text(
-                      'NODE 01',
+                      'RTT',
                       style: t.label.copyWith(fontSize: 11, color: p.fgMute),
                     ),
                     const Spacer(),
                     Text(
-                      s.connected ? 'STABLE' : '—',
+                      s.rttMs == null
+                          ? '—'
+                          : '${s.rttMs!.toStringAsFixed(1)} ms',
                       style: t.label.copyWith(
                         fontSize: 11,
                         color: s.connected ? p.stNormal : p.fgMute,
@@ -897,7 +920,12 @@ class _HostShellState extends State<HostShell> {
             padding: const EdgeInsets.fromLTRB(8, 7, 8, 5),
             child: Column(
               children: <Widget>[
-                _railRow(t, '端口', '—', p.valueGreen),
+                _railRow(
+                  t,
+                  '串口数',
+                  s.serialPorts.length.toString(),
+                  p.valueGreen,
+                ),
                 _railRow(t, 'VID:PID', '34B7:6618', p.valueMagenta),
                 _railRow(t, 'DFU', '34B7:6619', p.valueMagenta),
               ],
@@ -944,7 +972,7 @@ class _HostShellState extends State<HostShell> {
                   Row(
                     children: <Widget>[
                       Text(
-                        'U 124.6°',
+                        '相位示意',
                         style: t.label.copyWith(
                           fontSize: 11,
                           color: p.valueCyan,
@@ -955,7 +983,7 @@ class _HostShellState extends State<HostShell> {
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerRight,
                           child: Text(
-                            'V 244.6°',
+                            'SCHEMATIC',
                             style: t.label.copyWith(
                               fontSize: 11,
                               color: p.valueGreen,
@@ -982,7 +1010,7 @@ class _HostShellState extends State<HostShell> {
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.centerRight,
                     child: Text(
-                      'NO HW',
+                      s.connected ? 'ONLINE' : 'OFFLINE',
                       style: t.label.copyWith(
                         fontSize: 11,
                         color: p.valueOrange,
@@ -1046,10 +1074,7 @@ class _HostShellState extends State<HostShell> {
             style: t.label.copyWith(fontSize: 11, color: p.fgMute),
           ),
           const Spacer(),
-          Text(
-            'REV 0.1',
-            style: t.label.copyWith(fontSize: 11, color: p.fgDim),
-          ),
+          Text('G6618', style: t.label.copyWith(fontSize: 11, color: p.fgDim)),
           const SizedBox(width: 8),
           Text(
             widget.state.connected ? 'LIVE' : 'STANDBY',

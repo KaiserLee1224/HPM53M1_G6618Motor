@@ -40,18 +40,18 @@ class GuiTypeScale {
 
   /// Host headings use scalable CJK glyphs outside the 12px pixel grid.
   TextStyle get hostHeading => sectionTitle.copyWith(
-    fontFamily: palette.isLight ? 'Microsoft YaHei' : 'Aldrich',
+    fontFamily: 'Microsoft YaHei',
     fontFamilyFallback: const ['方正锐正黑简体', 'Microsoft YaHei', zhFamily],
     fontWeight: palette.isLight ? FontWeight.w900 : FontWeight.w700,
     letterSpacing: 0.65,
     color: palette.isLight ? palette.fgStrong : palette.accent,
   );
 
-  // Optional local faces first; the bundled mono/pixel pair works offline.
+  // Start with a bundled face so missing local fonts never yield box glyphs.
   TextStyle get instrument => dense.copyWith(
-    fontFamily: palette.isLight ? denseFamily : 'Aldrich',
+    fontFamily: denseFamily,
     fontFamilyFallback: const [
-      denseFamily,
+      'Aldrich',
       '方正锐正黑简体',
       'Microsoft YaHei',
       zhFamily,
@@ -63,9 +63,9 @@ class GuiTypeScale {
   );
 
   TextStyle get caption => label.copyWith(
-    fontFamily: 'Bombardier',
+    fontFamily: denseFamily,
     fontFamilyFallback: const [
-      denseFamily,
+      'Bombardier',
       '方正准圆简体',
       'Microsoft YaHei',
       zhFamily,

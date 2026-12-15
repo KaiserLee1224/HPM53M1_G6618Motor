@@ -52,6 +52,9 @@ class AppState extends ChangeNotifier {
   int lastErrorCode = -1;
 
   String deviceName = '';
+  String _transport = '';
+  String get transport => connected ? _transport : '';
+  double? get reducerRatio => _paramDouble('motor.reducer_ratio');
 
   /// PROTO_INFO handshake fields: protocol version and capability bitmask.
   int protoMajor = 0;
@@ -132,15 +135,20 @@ class AppState extends ChangeNotifier {
   frb.BootInfoDto? bootInfo;
 
   Future<void> refreshBootInfo() async {
+    if (_disposed) return;
+    final session = sessionStart;
     if (!connected) {
       bootInfo = null;
-      notifyListeners();
-      return;
-    }
-    try {
-      bootInfo = await frb.bootInfo();
-    } catch (e) {
-      _recordFailure(e);
+    } else {
+      try {
+        final info = await frb.bootInfo();
+        if (_disposed || !connected || session != sessionStart) return;
+        bootInfo = info;
+      } catch (e) {
+        if (_disposed || session != sessionStart) return;
+        bootInfo = null;
+        _recordFailure(e);
+      }
     }
     notifyListeners();
   }
@@ -152,15 +160,17 @@ class AppState extends ChangeNotifier {
   bool loadingDfuDevices = false;
 
   Future<void> refreshDfuDevices() async {
+    if (_disposed || loadingDfuDevices) return;
     loadingDfuDevices = true;
     notifyListeners();
     try {
       dfuDevices = await frb.dfuDevices();
     } catch (e) {
+      dfuDevices = [];
       _recordFailure(e);
     }
     loadingDfuDevices = false;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   /// Parse and verify a selected G6618 slot image locally.
@@ -195,15 +205,17 @@ class AppState extends ChangeNotifier {
 
   /// Refreshes the COM/serial port list for the terminal page.
   Future<void> refreshSerialPorts() async {
+    if (_disposed || loadingSerialPorts) return;
     loadingSerialPorts = true;
     notifyListeners();
     try {
       serialPorts = await frb.serialPorts();
     } catch (e) {
+      serialPorts = [];
       _recordFailure(e);
     }
     loadingSerialPorts = false;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   /// Opens a raw serial stream. The returned byte stream is deliberately
@@ -228,7 +240,7 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       _recordFailure(e);
     }
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   /// Connected G6618 application devices discovered over WinUSB bulk.
@@ -240,6 +252,7 @@ class AppState extends ChangeNotifier {
   /// Refreshes the WinUSB device list. Failures are recorded in [lastError]
   /// but never disturb an active connection.
   Future<void> refreshUsbDevices() async {
+    if (_disposed || loadingUsbDevices) return;
     loadingUsbDevices = true;
     notifyListeners();
     try {
@@ -248,7 +261,7 @@ class AppState extends ChangeNotifier {
       _recordFailure(e);
     }
     loadingUsbDevices = false;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   /// Metadata for every device parameter, loaded via [loadMetas].
@@ -540,6 +553,7 @@ class AppState extends ChangeNotifier {
     sessionUptime = null;
     attempts = 0;
     rttMs = null;
+    ctrlMode = 0;
     status = null;
     overviewStatus = null;
     overviewRpmRotor = null;
@@ -1083,6 +1097,7 @@ class AppState extends ChangeNotifier {
       protoMinor = info.$2;
       capabilities = info.$3;
       deviceName = _displayDeviceName(info.$4);
+      _transport = addr == 'usb' || addr.startsWith('usb:') ? 'USB' : 'TCP';
       connected = true;
       sessionStart = DateTime.now();
       sessionUptime = Duration.zero;
