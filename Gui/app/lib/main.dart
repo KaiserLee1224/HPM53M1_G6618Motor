@@ -1,7 +1,10 @@
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -119,9 +122,68 @@ class BridgeStartupErrorApp extends StatelessWidget {
   }
 }
 
-class _GuiAppState extends State<GuiApp> {
+class _GuiAppState extends State<GuiApp> with SingleTickerProviderStateMixin {
   late final AppState _state = AppState();
   bool _light = false;
+  final _frameKey = GlobalKey();
+  final _themeButtonKey = GlobalKey();
+  late final _reveal =
+      AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 360),
+      )..addStatusListener((status) {
+        if (status == AnimationStatus.completed) {
+          setState(() {
+            _previous?.dispose();
+            _previous = null;
+          });
+        }
+      });
+  ui.Image? _previous;
+  Offset _origin = Offset.zero;
+  Size _frameSize = Size.zero;
+
+  Future<void> _toggleTheme() async {
+    // Wait for the button's press feedback to paint before reading its layer.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    final frame = _frameKey.currentContext;
+    final boundary = frame?.findRenderObject();
+    final button = _themeButtonKey.currentContext?.findRenderObject();
+    ui.Image? image;
+    if (frame != null &&
+        frame.mounted &&
+        !MediaQuery.disableAnimationsOf(frame) &&
+        boundary is RenderRepaintBoundary &&
+        button is RenderBox &&
+        boundary.hasSize &&
+        button.hasSize &&
+        !boundary.size.isEmpty) {
+      _origin = button.localToGlobal(
+        button.size.center(Offset.zero),
+        ancestor: boundary,
+      );
+      _frameSize = boundary.size;
+      // Repeated clicks start from the currently visible composite. Bound the
+      // transient texture on high-DPI or ultra-wide desktops.
+      final ratio = math.min(
+        View.of(frame).devicePixelRatio,
+        3840 / _frameSize.longestSide,
+      );
+      try {
+        image = boundary.toImageSync(pixelRatio: ratio);
+      } catch (error) {
+        debugPrint('Theme capture unavailable: $error');
+      }
+    }
+    _reveal.stop();
+    _previous?.dispose();
+    setState(() {
+      _previous = image;
+      _light = !_light;
+    });
+    if (image != null) _reveal.forward(from: 0);
+  }
 
   /// Append the device name once the PROTO_INFO handshake identifies it.
   String _windowTitle = HostShell.productName;
@@ -142,6 +204,8 @@ class _GuiAppState extends State<GuiApp> {
 
   @override
   void dispose() {
+    _reveal.dispose();
+    _previous?.dispose();
     _state.removeListener(_syncWindowTitle);
     _state.dispose();
     super.dispose();
@@ -170,19 +234,84 @@ class _GuiAppState extends State<GuiApp> {
         title: _windowTitle,
         debugShowCheckedModeBanner: false,
         theme: buildGuiTheme(palette: palette),
-        home: Container(
-          key: const Key('window_frame'),
-          decoration: BoxDecoration(
-            color: palette.bgVoid,
-            border: Border.all(color: palette.accent, width: 1.5),
-          ),
-          child: HostShell(
-            state: _state,
-            lightTheme: _light,
-            onToggleTheme: () => setState(() => _light = !_light),
+        themeAnimationDuration: Duration.zero,
+        home: RepaintBoundary(
+          key: _frameKey,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Container(
+                key: const Key('window_frame'),
+                decoration: BoxDecoration(
+                  color: palette.bgVoid,
+                  border: Border.all(color: palette.accent, width: 1.5),
+                ),
+                child: HostShell(
+                  state: _state,
+                  lightTheme: _light,
+                  themeButtonKey: _themeButtonKey,
+                  onToggleTheme: _toggleTheme,
+                ),
+              ),
+              if (_previous case final image?)
+                IgnorePointer(
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      key: const Key('theme-reveal'),
+                      painter: _RevealPainter(
+                        image,
+                        _origin,
+                        _frameSize,
+                        _reveal,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       ),
     );
   }
+}
+
+/// Only the old pixels are masked. There is one live control tree throughout.
+class _RevealPainter extends CustomPainter {
+  _RevealPainter(this.image, this.origin, this.frameSize, this.progress)
+    : super(repaint: progress);
+
+  final ui.Image image;
+  final Offset origin;
+  final Size frameSize;
+  final Animation<double> progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size != frameSize || progress.isCompleted) return;
+    final farthest = Offset(
+      math.max(origin.dx, size.width - origin.dx),
+      math.max(origin.dy, size.height - origin.dy),
+    ).distance;
+    final radius =
+        (farthest + 1) *
+        const Cubic(0.28, 0.05, 0.26, 1).transform(progress.value);
+    final bounds = Offset.zero & size;
+    final mask = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(bounds)
+      ..addOval(Rect.fromCircle(center: origin, radius: radius));
+    canvas.save();
+    canvas.clipPath(mask);
+    canvas.drawImageRect(
+      image,
+      Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+      bounds,
+      Paint(),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_RevealPainter old) =>
+      old.image != image || old.origin != origin || old.frameSize != frameSize;
 }

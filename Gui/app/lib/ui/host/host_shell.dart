@@ -1,15 +1,18 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MissingPluginException;
 import 'package:window_manager/window_manager.dart';
 
 import '../../state/app_state.dart';
 import '../../theme/gui_palette.dart';
 import '../../theme/gui_type.dart';
 import '../../widgets/gui_button.dart';
+import '../../widgets/window_caption.dart';
 import '../toast_overlay.dart';
+import 'hardware_geometry.dart';
+import 'hardware_painter.dart';
 import 'host_overview.dart';
 import 'host_widgets.dart';
 import 'host_secondary_views.dart';
@@ -22,17 +25,19 @@ class HostShell extends StatefulWidget {
     required this.state,
     required this.lightTheme,
     required this.onToggleTheme,
+    this.themeButtonKey,
   });
 
   final AppState state;
   final bool lightTheme;
   final VoidCallback onToggleTheme;
+  final Key? themeButtonKey;
 
   @override
   State<HostShell> createState() => _HostShellState();
 }
 
-class _HostShellState extends State<HostShell> {
+class _HostShellState extends State<HostShell> with WindowListener {
   int _index = 0;
   String _clock = '--:--:--';
   Timer? _clockTimer;
@@ -57,6 +62,8 @@ class _HostShellState extends State<HostShell> {
   @override
   void initState() {
     super.initState();
+    windowManager.addListener(this);
+    unawaited(_syncWindow());
     final startTab = Platform.environment['G6618_START_TAB']?.toLowerCase();
     if (startTab != null) {
       const names = <String>[
@@ -83,6 +90,7 @@ class _HostShellState extends State<HostShell> {
 
   @override
   void dispose() {
+    windowManager.removeListener(this);
     _clockTimer?.cancel();
     _tcpAddr.dispose();
     super.dispose();
@@ -113,6 +121,73 @@ class _HostShellState extends State<HostShell> {
         : '本机已锁定 · 停机未确认：${widget.state.lastError}';
     _log(ok ? 'ACK' : 'ERR', message);
     showGuiToast(context, message, tone: ok ? ToastTone.warn : ToastTone.error);
+  }
+
+  bool _maximized = false;
+  bool _pinned = false;
+  bool _changingPin = false;
+  int _windowQuery = 0;
+
+  // Also handle the system menu, Win+Up and external changes to topmost.
+  Future<void> _syncWindow() async {
+    final query = ++_windowQuery;
+    try {
+      final flags = await Future.wait([
+        windowManager.isMaximized(),
+        windowManager.isAlwaysOnTop(),
+      ]);
+      if (!mounted ||
+          query != _windowQuery ||
+          (_maximized == flags[0] && _pinned == flags[1])) {
+        return;
+      }
+      setState(() {
+        _maximized = flags[0];
+        _pinned = flags[1];
+      });
+    } on MissingPluginException {
+      // The desktop channel is absent in headless widget tests.
+    } catch (error) {
+      debugPrint('Window state unavailable: $error');
+    }
+  }
+
+  @override
+  void onWindowFocus() => unawaited(_syncWindow());
+  @override
+  void onWindowMaximize() => unawaited(_syncWindow());
+  @override
+  void onWindowUnmaximize() => unawaited(_syncWindow());
+  @override
+  void onWindowRestore() => unawaited(_syncWindow());
+
+  Future<void> _toggleMaximize() async {
+    try {
+      if (await windowManager.isMaximized()) {
+        await windowManager.unmaximize();
+      } else {
+        await windowManager.maximize();
+      }
+      // Windows posts SC_MAXIMIZE asynchronously. The listener also reads
+      // back after the OS has applied the change.
+      await _syncWindow();
+    } catch (error) {
+      if (mounted) showGuiToast(context, '无法切换窗口大小', tone: ToastTone.warn);
+    }
+  }
+
+  Future<void> _togglePin() async {
+    if (_changingPin) return;
+    _changingPin = true;
+    try {
+      final next = !await windowManager.isAlwaysOnTop();
+      await windowManager.setAlwaysOnTop(next);
+      await _syncWindow();
+    } catch (error) {
+      if (mounted) showGuiToast(context, '无法切换窗口置顶', tone: ToastTone.warn);
+    } finally {
+      _changingPin = false;
+    }
   }
 
   Future<void> _minimizeWindow() async {
@@ -293,144 +368,157 @@ class _HostShellState extends State<HostShell> {
             ),
           ),
         ),
-        const SizedBox(width: 5),
+        const SizedBox(width: 8),
         _iconSquare(
-          icon: widget.lightTheme ? Icons.dark_mode : Icons.light_mode,
+          tooltip: '受控停止并锁定本机运动控制（非硬件急停）',
+          glyph: (ink) =>
+              Icon(Icons.stop_circle_outlined, size: 18, color: ink),
+          color: p.stFault,
+          onTap: _stopAndLock,
+        ),
+        const SizedBox(width: 12),
+        _iconSquare(
+          key: widget.themeButtonKey,
+          tooltip: widget.lightTheme ? '切换到夜间主题' : '切换到日间主题',
+          glyph: (ink) => Icon(
+            widget.lightTheme ? Icons.dark_mode : Icons.light_mode,
+            size: 18,
+            color: ink,
+          ),
           onTap: widget.onToggleTheme,
         ),
         const SizedBox(width: 4),
-        Tooltip(
-          message: '受控停止并锁定本机运动控制（非硬件急停）',
-          child: _iconSquare(
-            icon: Icons.stop_circle_outlined,
-            color: p.stFault,
-            onTap: _stopAndLock,
-          ),
+        _iconSquare(
+          key: const Key('caption-pin'),
+          tooltip: _pinned ? '取消置顶' : '窗口置顶',
+          glyph: (ink) => CustomPaint(painter: _PinGlyph(ink, _pinned)),
+          selected: _pinned,
+          onTap: _togglePin,
+        ),
+        const SizedBox(width: 12),
+        _windowKey(WindowCaptionButtonKind.minimize, '最小化', _minimizeWindow),
+        const SizedBox(width: 4),
+        _windowKey(
+          WindowCaptionButtonKind.maximize,
+          _maximized ? '还原窗口' : '最大化',
+          _toggleMaximize,
         ),
         const SizedBox(width: 4),
-        _iconSquare(icon: Icons.remove, onTap: _minimizeWindow),
-        const SizedBox(width: 4),
-        _iconSquare(icon: Icons.close, onTap: _closeWindow),
+        _windowKey(WindowCaptionButtonKind.close, '关闭', _closeWindow),
       ],
     );
     return SizedBox(
       height: 62,
       child: Stack(
         children: <Widget>[
-          Container(
-            decoration: BoxDecoration(
-              color: p.bgPanel,
-              border: Border(bottom: BorderSide(color: p.line)),
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: (_) => _startDrag(),
+              onDoubleTap: _toggleMaximize,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: p.bgPanel,
+                  border: Border(bottom: BorderSide(color: p.line)),
+                ),
+              ),
             ),
-            child: Row(
-              children: <Widget>[
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onPanStart: (_) => _startDrag(),
-                  onDoubleTap: () async {
-                    try {
-                      if (await windowManager.isMaximized()) {
-                        await windowManager.unmaximize();
-                      } else {
-                        await windowManager.maximize();
-                      }
-                    } catch (_) {}
-                  },
-                  child: SizedBox(
-                    width: 238,
-                    child: Row(
-                      children: <Widget>[
-                        const SizedBox(width: 10),
-                        const BrandEmblem(size: 48),
-                        const SizedBox(width: 9),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerLeft,
-                                child: Row(
-                                  children: <Widget>[
-                                    Text(
-                                      HostShell.productName,
-                                      style: t.data.copyWith(
-                                        fontSize: 26,
-                                        fontWeight: FontWeight.bold,
-                                        height: 0.95,
-                                        color: p.fgStrong,
+          ),
+          Row(
+            children: <Widget>[
+              IgnorePointer(
+                child: SizedBox(
+                  width: 238,
+                  child: Row(
+                    children: <Widget>[
+                      const SizedBox(width: 10),
+                      const BrandEmblem(size: 48),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Row(
+                                children: <Widget>[
+                                  Text(
+                                    HostShell.productName,
+                                    style: t.data.copyWith(
+                                      fontSize: 26,
+                                      fontWeight: FontWeight.bold,
+                                      height: 0.95,
+                                      color: p.fgStrong,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      border: Border.all(
+                                        color: p.accent.withValues(alpha: 0.65),
+                                      ),
+                                      color: p.accent.withValues(alpha: 0.08),
+                                    ),
+                                    child: Text(
+                                      'MOTION CONTROL',
+                                      style: t.label.copyWith(
+                                        fontSize: 10,
+                                        color: p.accent,
+                                        letterSpacing: 0.8,
                                       ),
                                     ),
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 5,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        border: Border.all(
-                                          color: p.accent.withValues(
-                                            alpha: 0.65,
-                                          ),
-                                        ),
-                                        color: p.accent.withValues(alpha: 0.08),
-                                      ),
-                                      child: Text(
-                                        'MOTION CONTROL',
-                                        style: t.label.copyWith(
-                                          fontSize: 10,
-                                          color: p.accent,
-                                          letterSpacing: 0.8,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: 3),
-                              Text(
-                                '运动控制上位机 / MOTION CONTROL HOST',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: t.label.copyWith(
-                                  fontSize: 10,
-                                  letterSpacing: 0.18,
-                                  color: p.fgDim,
-                                ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '运动控制上位机 / MOTION CONTROL HOST',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.label.copyWith(
+                                fontSize: 10,
+                                letterSpacing: 0.18,
+                                color: p.fgDim,
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 282, left: 8),
+                  child: Center(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        for (var i = 0; i < _nav.length; i++)
+                          SizedBox(
+                            width: 104,
+                            child: _navTab(
+                              context,
+                              i,
+                              _nav[i].$1,
+                              _nav[i].$2,
+                              _nav[i].$3,
+                            ),
+                          ),
                       ],
                     ),
                   ),
                 ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 282, left: 8),
-                    child: Center(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          for (var i = 0; i < _nav.length; i++)
-                            SizedBox(
-                              width: 104,
-                              child: _navTab(
-                                context,
-                                i,
-                                _nav[i].$1,
-                                _nav[i].$2,
-                                _nav[i].$3,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
           Positioned(right: 8, top: 16, child: right),
         ],
@@ -511,25 +599,63 @@ class _HostShellState extends State<HostShell> {
     );
   }
 
+  Widget _windowKey(
+    WindowCaptionButtonKind kind,
+    String label,
+    VoidCallback action,
+  ) => _iconSquare(
+    key: ValueKey(kind),
+    tooltip: label,
+    onTap: action,
+    isClose: kind == WindowCaptionButtonKind.close,
+    glyph: (ink) => CustomPaint(
+      painter: WindowCaptionGlyphPainter(
+        kind: kind,
+        color: ink,
+        glowShadows: const [],
+        maximized: kind == WindowCaptionButtonKind.maximize && _maximized,
+        strokeWidth: 1.75,
+      ),
+    ),
+  );
+
   Widget _iconSquare({
-    required IconData icon,
+    Key? key,
+    required String tooltip,
+    required Widget Function(Color) glyph,
+    bool isClose = false,
     required VoidCallback onTap,
     Color? color,
+    bool? selected,
   }) {
     final p = GuiPalette.of(context);
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 30,
-        height: 30,
-        decoration: BoxDecoration(
-          border: Border.all(color: color?.withValues(alpha: 0.65) ?? p.line),
-          color: color != null && p.isLight ? color : p.bgPanel,
-        ),
-        child: Icon(
-          icon,
-          size: 18,
-          color: color != null && p.isLight ? p.bgPanel : color ?? p.fgStrong,
+    final active = selected == true;
+    final filled = active || (color != null && p.isLight);
+    final tint = active ? p.accent : color;
+    return Tooltip(
+      key: key,
+      message: tooltip,
+      waitDuration: const Duration(milliseconds: 450),
+      child: Semantics(
+        button: true,
+        toggled: selected,
+        child: Material(
+          color: filled ? tint : p.bgPanel,
+          shape: RoundedRectangleBorder(
+            side: BorderSide(color: tint ?? p.line),
+          ),
+          animationDuration: Duration.zero,
+          child: InkWell(
+            onTap: onTap,
+            hoverColor: (isClose ? p.stFault : p.accent).withValues(
+              alpha: 0.25,
+            ),
+            focusColor: p.accent.withValues(alpha: 0.25),
+            child: SizedBox.square(
+              dimension: 30,
+              child: glyph(filled ? p.bgPanel : tint ?? p.fgStrong),
+            ),
+          ),
         ),
       ),
     );
@@ -969,12 +1095,12 @@ class _HostShellState extends State<HostShell> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   Row(
                     children: <Widget>[
                       Text(
-                        'PHASE VECTOR',
+                        'G6618',
                         style: t.label.copyWith(fontSize: 11, color: p.fgMute),
                       ),
                       Expanded(
@@ -982,7 +1108,7 @@ class _HostShellState extends State<HostShell> {
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerRight,
                           child: Text(
-                            'U · V · W',
+                            'MOTOR',
                             style: t.label.copyWith(
                               fontSize: 11,
                               color: p.fgDim,
@@ -994,37 +1120,20 @@ class _HostShellState extends State<HostShell> {
                   ),
                   const SizedBox(height: 6),
                   Expanded(
-                    child: SizedBox.expand(
-                      child: RepaintBoundary(
-                        child: CustomPaint(
-                          painter: _PhaseMiniPainter(palette: p),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Row(
-                    children: <Widget>[
-                      Text(
-                        '相位示意',
-                        style: t.label.copyWith(
-                          fontSize: 11,
-                          color: p.valueCyan,
-                        ),
-                      ),
-                      Expanded(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerRight,
-                          child: Text(
-                            'SCHEMATIC',
-                            style: t.label.copyWith(
-                              fontSize: 11,
-                              color: p.valueGreen,
+                    child: RepaintBoundary(
+                      child: Semantics(
+                        label: 'G6618 电机线稿',
+                        child: Center(
+                          child: AspectRatio(
+                            aspectRatio: 1,
+                            child: CustomPaint(
+                              key: const ValueKey('hardware-motor'),
+                              painter: HardwarePainter(HardwarePart.motor, p),
                             ),
                           ),
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ],
               ),
@@ -1132,157 +1241,42 @@ class _HostShellState extends State<HostShell> {
   }
 }
 
-class _PhaseMiniPainter extends CustomPainter {
-  _PhaseMiniPainter({required this.palette});
-
-  final GuiPalette palette;
+/// Traced independently of the icon font, including the unpinned outline.
+class _PinGlyph extends CustomPainter {
+  const _PinGlyph(this.ink, this.pinned);
+  final Color ink;
+  final bool pinned;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    // Preserve the full set of tick marks even on the minimum-height window.
-    final hasPlate = size.height >= 166;
-    final plateScale = math.min(size.width / 159, size.height / 245);
-    final phaseHeight = size.height - (hasPlate ? 94 * plateScale : 0);
-    final c = Offset(size.width / 2, phaseHeight / 2);
-    final r = math.min(size.width, phaseHeight) * 0.38;
-    if (hasPlate) {
-      canvas.save();
-      canvas.translate(
-        (size.width - 159 * plateScale) / 2,
-        phaseHeight + 3 * plateScale,
-      );
-      canvas.scale(plateScale);
-      _motorPlate(canvas);
-      canvas.restore();
-    }
-    canvas.drawCircle(
-      c,
-      r + 6,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..color = palette.line,
-    );
-    for (var i = 0; i < 36; i++) {
-      final theta = i * math.pi / 18;
-      final axis = Offset(math.cos(theta), math.sin(theta));
-      canvas.drawLine(
-        c + axis * (r - 2),
-        c + axis * (r + (i % 3 == 0 ? 6 : 2)),
-        Paint()..color = palette.line,
-      );
-    }
-    canvas.drawCircle(
-      c,
-      r,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..color = palette.lineDim,
-    );
-    for (var i = 0; i < 3; i++) {
-      final a = -math.pi / 2 + i * math.pi * 2 / 3;
-      final color = <Color>[
-        palette.valueCyan,
-        palette.valueGreen,
-        palette.valueMagenta,
-      ][i];
-      final p = c + Offset(math.cos(a) * r, math.sin(a) * r);
-      canvas.drawLine(
-        c,
-        p,
-        Paint()
-          ..color = color.withValues(alpha: 0.82)
-          ..strokeWidth = 2,
-      );
-      canvas.drawCircle(p, 2.4, Paint()..color = color);
-    }
-    canvas.drawCircle(c, 3, Paint()..color = palette.fgDim);
-  }
-
-  // Decorative motor engraving, below the existing phase diagram. No hit area.
-  void _motorPlate(Canvas canvas) {
-    final p = palette;
-    final ink = p.isLight ? p.fgStrong : p.accent;
-    final paper = p.bgPanel;
-    final line = Paint()
-      ..color = ink
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.1;
-    final fill = Paint()..color = paper;
     canvas.save();
-    canvas.clipRect(const Rect.fromLTWH(0, 0, 159, 88));
-    if (p.isLight) {
-      canvas.drawCircle(const Offset(95, 43), 42, Paint()..color = p.accent);
-      canvas.drawPath(
-        Path()
-          ..moveTo(0, 76)
-          ..lineTo(159, 3)
-          ..lineTo(0, 87)
-          ..close(),
-        Paint()..color = ink,
-      );
-    } else {
-      for (var x = 5.0; x < 159; x += 10) {
-        for (var y = 4.0; y < 88; y += 10) {
-          canvas.drawCircle(Offset(x, y), 0.7, Paint()..color = p.line);
-        }
-      }
-    }
-    canvas.translate(78, 46);
-    canvas.rotate(-0.28);
-    void drum(double x, double length, double radius) {
-      final face = Rect.fromCenter(
-        center: Offset(x, 0),
-        width: radius * 1.18,
-        height: radius * 2,
-      );
-      canvas.drawOval(face.shift(Offset(length, 0)), fill);
-      canvas.drawOval(face.shift(Offset(length, 0)), line);
-      canvas.drawRect(Rect.fromLTRB(x, -radius, length + x, radius), fill);
-      for (final sign in [-1, 1]) {
-        canvas.drawLine(
-          Offset(x, radius * sign),
-          Offset(x + length, radius * sign),
-          line,
-        );
-      }
-      canvas.drawOval(face, fill);
-      canvas.drawOval(face, line);
-    }
-
-    drum(31, 17, 23);
-    drum(8, 28, 26);
-    for (var j = 0; j < 8; j++) {
-      final y = 7.0 + j * 2;
-      canvas.drawLine(Offset(24, y), Offset(49 - j * 1.2, y), line);
-    }
-    for (var i = 0; i < 7; i++) {
-      canvas.drawOval(
-        Rect.fromCenter(center: Offset(9 - i * 3.0, 0), width: 29, height: 45),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5
-          ..color = p.isLight ? p.accent : p.stFault,
-      );
-    }
-    drum(-26, 17, 28);
-    drum(-32, 6, 31);
-    drum(-39, 7, 17);
-    drum(-63, 25, 7);
-    for (var i = 0; i < 8; i++) {
-      final a = i * math.pi / 4;
-      canvas.drawCircle(
-        Offset(-32 + 14 * math.cos(a), 25 * math.sin(a)),
-        1.4,
-        Paint()..color = ink,
-      );
-    }
+    canvas.translate(size.width / 2, size.height / 2);
+    final pen = Paint()
+      ..color = ink
+      ..strokeWidth = 1.7
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    final head = Path()
+      ..moveTo(-4.5, -8)
+      ..lineTo(4.5, -8)
+      ..lineTo(3.5, -6)
+      ..lineTo(3.5, -1.5)
+      ..lineTo(6, 1)
+      ..lineTo(6, 2)
+      ..lineTo(-6, 2)
+      ..lineTo(-6, 1)
+      ..lineTo(-3.5, -1.5)
+      ..lineTo(-3.5, -6)
+      ..close();
+    if (pinned) canvas.drawPath(head, pen);
+    pen.style = PaintingStyle.stroke;
+    canvas.drawPath(head, pen);
+    canvas.drawLine(const Offset(0, 2), const Offset(0, 8), pen);
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _PhaseMiniPainter old) => old.palette != palette;
+  bool shouldRepaint(_PinGlyph old) => old.ink != ink || old.pinned != pinned;
 }
 
 class _TabMark extends CustomPainter {

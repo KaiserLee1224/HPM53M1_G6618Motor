@@ -17,6 +17,8 @@ import '../../widgets/trend_chart.dart';
 import '../../widgets/chart_history.dart';
 import '../param_zone.dart';
 import '../toast_overlay.dart';
+import 'hardware_geometry.dart';
+import 'hardware_painter.dart';
 import 'host_widgets.dart';
 import 'yaml_import.dart';
 
@@ -2855,6 +2857,28 @@ class _HostDfuPageState extends State<HostDfuPage> {
                                 ),
                               ),
                             ),
+                      ),
+                    ),
+                    Divider(height: 14, thickness: 1, color: p.lineDim),
+                    Text(
+                      'G6618 / DRIVER PCB',
+                      style: t.label.copyWith(fontSize: 11, color: p.accent),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: RepaintBoundary(
+                        child: Semantics(
+                          label: 'G6618 驱动板线稿',
+                          child: Center(
+                            child: AspectRatio(
+                              aspectRatio: 1,
+                              child: CustomPaint(
+                                key: const ValueKey('hardware-pcb'),
+                                painter: HardwarePainter(HardwarePart.pcb, p),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ],
