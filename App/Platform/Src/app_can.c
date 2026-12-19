@@ -11,6 +11,7 @@
 #include "app_software_params.h"
 
 #include "intf_can.h"
+#include "intf_clock.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -32,6 +33,7 @@ static inline void can_critical_exit(uint32_t state) { intf_sys_irq_restore(stat
 static app_can_rx_callback_t s_rx_callback;
 static app_can_rx_isr_hook_t s_rx_isr_hook; /**< ISR 上下文钩子（看门狗时间戳） */
 static bool s_initialized;
+static uint32_t s_rx_irq_cycle; /**< FIFO 未证实排空前，沿用突发起点 */
 static volatile bool s_rx_deferred; /**< FIFO0 IRQ 已确认但可能仍有余帧 */
 #define APP_CAN_IRQ_BUDGET  (4U)
 #define APP_CAN_POLL_BUDGET (8U)
@@ -254,8 +256,9 @@ static bool can_collect_one(void) {
         s_stats.rx_drop_count++;
         return true;
     }
-    if (s_rx_isr_hook != NULL && !frame.is_ext_id)
-        s_rx_isr_hook(frame.id, frame.data, frame.dlc);
+    if (s_rx_isr_hook != NULL && !frame.is_ext_id
+        && !s_rx_isr_hook(frame.id, frame.data, frame.dlc, s_rx_irq_cycle))
+        return true;
     if (s_rx_ring.count == APP_CAN_RX_BUF_SIZE) {
         s_stats.rx_drop_count++;
         s_stats.rx_overflow_count++;
@@ -266,6 +269,7 @@ static bool can_collect_one(void) {
     slot->is_ext_id = frame.is_ext_id;
     slot->dlc = frame.dlc;
     slot->timestamp = frame.timestamp;
+    slot->irq_cycle = s_rx_irq_cycle;
     memcpy(slot->data, frame.data, frame.dlc);
     s_rx_ring.head = (s_rx_ring.head + 1U) % APP_CAN_RX_BUF_SIZE;
     s_rx_ring.count++;
@@ -279,6 +283,8 @@ static void can_irq_handler(intf_can_inst_t inst, uint32_t event_flags, void* us
     s_stats.rx_irq_count++;
     app_can_note_event_flags(event_flags);
     if ((event_flags & INTF_CAN_EVENT_RX_FIFO0_NEW_MSG) != 0U) {
+        if (!s_rx_deferred)
+            s_rx_irq_cycle = intf_clock_get_cycle();
         unsigned n = 0U;
         while (n < APP_CAN_IRQ_BUDGET && can_collect_one())
             ++n;
@@ -367,6 +373,10 @@ void app_can_poll(void) {
         cb = s_rx_callback;
         if (cb != NULL && s_rx_deferred && s_rx_ring.count == 0U)
             s_rx_deferred = can_collect_one();
+        if (cb != NULL && s_rx_deferred && s_rx_ring.count == 0U) {
+            can_critical_exit(irq_state);
+            continue; /* 本帧被过滤，仍计入搬运预算 */
+        }
         if (cb == NULL || !app_can_ring_pop_locked(&msg)) {
             can_critical_exit(irq_state);
             return;

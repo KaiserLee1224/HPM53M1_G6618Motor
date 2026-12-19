@@ -120,6 +120,14 @@ const app_can_dm_scale_t* app_can_dm_default_scale(void);
  */
 bool app_can_dm_parse_id(uint32_t id, uint8_t* type, uint8_t* node);
 
+/** @brief 看门狗与解码器共用线格式检查，仅按字节判定，不做控制解算
+ * @param type 报文类型
+ * @param data 数据区
+ * @param len 字节数
+ * @return 长度、magic 和浮点位模式均合法
+ */
+bool app_can_dm_payload_valid(uint8_t type, const uint8_t* data, uint8_t len);
+
 /** @brief 构造控制帧 ID */
 uint32_t app_can_dm_make_id(uint8_t type, uint8_t node);
 

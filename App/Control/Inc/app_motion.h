@@ -240,6 +240,10 @@ typedef struct {
     float speed_rad_s;        /**< 轴端速度 */
     float output_direction;   /**< 用户方向 */
     bool valid;               /**< 角度有效且反馈新鲜 */
+    float shaft_continuous_rad; /**< 多圈行程 */
+    bool continuous_valid;    /**< 多圈基准有效 */
+    bool active;              /**< 运动指令活动中 */
+    app_motion_mode_t mode;   /**< 当前运动模式 */
 } app_motion_report_t;
 
 /** @brief 原子读取通讯反馈

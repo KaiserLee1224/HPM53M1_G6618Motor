@@ -106,6 +106,26 @@ float app_can_dm_uint_to_float(uint32_t x, float min, float max, uint32_t bits) 
     return (float)x * (max - min) / (float)max_raw + min;
 }
 
+/** @brief 小端 IEEE754 指数不得全 1；中断路径无浮点操作。 */
+static inline bool dm_wire_finite(const uint8_t* data) {
+    return ((data[3] & 0x7FU) != 0x7FU) || ((data[2] & 0x80U) == 0U);
+}
+
+bool app_can_dm_payload_valid(uint8_t type, const uint8_t* data, uint8_t len) {
+    if (data == NULL || len == 0U || len > 8U)
+        return false;
+    switch (type) {
+    case APP_CAN_DM_TYPE_MIT:       return len == 8U;
+    case APP_CAN_DM_TYPE_POS_VEL:   return len == 8U && dm_wire_finite(data) && dm_wire_finite(data + 4);
+    case APP_CAN_DM_TYPE_VEL:       return len >= 4U && dm_wire_finite(data);
+    case APP_CAN_DM_TYPE_FORCE_POS: return len == 8U && dm_wire_finite(data);
+    case APP_CAN_DM_TYPE_ENABLE:    return data[0] == APP_CAN_DM_MAGIC_ENABLE;
+    case APP_CAN_DM_TYPE_DISABLE:   return data[0] == APP_CAN_DM_MAGIC_DISABLE;
+    case APP_CAN_DM_TYPE_CLEAR:     return data[0] == APP_CAN_DM_MAGIC_CLEAR;
+    default:                        return false;
+    }
+}
+
 int app_can_dm_decode(uint32_t id, const uint8_t* data, uint8_t len, uint8_t node,
                       const app_can_dm_scale_t* scale, app_can_dm_frame_t* out) {
     uint8_t type = 0U;
@@ -128,11 +148,13 @@ int app_can_dm_decode(uint32_t id, const uint8_t* data, uint8_t len, uint8_t nod
         return 1; /* 非本机/未知类型 */
     }
 
+    if (type == APP_CAN_DM_TYPE_FEEDBACK)
+        return 1;
+    if (!app_can_dm_payload_valid(type, data, len))
+        return -1;
+
     switch (type) {
     case APP_CAN_DM_TYPE_MIT: {
-        if (len < 8U) {
-            return -1;
-        }
         uint32_t p_raw = ((uint32_t)data[0] << 8) | (uint32_t)data[1];
         uint32_t v_raw = ((uint32_t)data[2] << 4) | ((uint32_t)data[3] >> 4);
         uint32_t kp_raw = (((uint32_t)data[3] & 0x0FU) << 8) | (uint32_t)data[4];
@@ -148,44 +170,26 @@ int app_can_dm_decode(uint32_t id, const uint8_t* data, uint8_t len, uint8_t nod
         return 0;
     }
     case APP_CAN_DM_TYPE_POS_VEL: {
-        if (len < 8U) {
-            return -1;
-        }
         float p = get_f32(&data[0]);
         float v = get_f32(&data[4]);
 
-        if (!dm_finite(p) || !dm_finite(v)) {
-            return -1;
-        }
         out->kind = APP_CAN_DM_KIND_POS_VEL;
         out->p_des_rad = p;
         out->v_des_rad_s = v;
         return 0;
     }
     case APP_CAN_DM_TYPE_VEL: {
-        if (len < 4U) {
-            return -1;
-        }
         float v = get_f32(&data[0]);
 
-        if (!dm_finite(v)) {
-            return -1;
-        }
         out->kind = APP_CAN_DM_KIND_VEL;
         out->v_des_rad_s = v;
         return 0;
     }
     case APP_CAN_DM_TYPE_FORCE_POS: {
-        if (len < 8U) {
-            return -1;
-        }
         float p = get_f32(&data[0]);
         uint16_t v_raw = get_u16(&data[4]);
         uint16_t iq_raw = get_u16(&data[6]);
 
-        if (!dm_finite(p)) {
-            return -1;
-        }
         out->kind = APP_CAN_DM_KIND_FORCE_POS;
         out->p_des_rad = p;
         out->vel_limit_rad_s = (float)v_raw / 100.0f;
@@ -195,13 +199,6 @@ int app_can_dm_decode(uint32_t id, const uint8_t* data, uint8_t len, uint8_t nod
     case APP_CAN_DM_TYPE_ENABLE:
     case APP_CAN_DM_TYPE_DISABLE:
     case APP_CAN_DM_TYPE_CLEAR: {
-        uint8_t magic = (type == APP_CAN_DM_TYPE_ENABLE)  ? APP_CAN_DM_MAGIC_ENABLE
-                        : (type == APP_CAN_DM_TYPE_DISABLE) ? APP_CAN_DM_MAGIC_DISABLE
-                                                            : APP_CAN_DM_MAGIC_CLEAR;
-
-        if ((len < 1U) || (data[0] != magic)) {
-            return -1;
-        }
         out->kind = (type == APP_CAN_DM_TYPE_ENABLE)
                         ? APP_CAN_DM_KIND_ENABLE
                         : (type == APP_CAN_DM_TYPE_DISABLE) ? APP_CAN_DM_KIND_DISABLE

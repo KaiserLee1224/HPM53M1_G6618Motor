@@ -21,6 +21,7 @@
 #include "app_software_params.h"
 #include "foc_math.h"
 #include "intf_clock.h"
+#include "intf_sys.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -33,6 +34,7 @@
 /** @brief 队列项 */
 typedef struct {
     uint32_t id;
+    uint32_t irq_cycle;
     uint8_t len;
     uint8_t data[8];
 } can_rx_item_t;
@@ -49,38 +51,45 @@ static bool s_initialized;
 static volatile uint32_t s_last_control_cycles; /**< ISR 写入：最后有效控制帧 */
 static volatile bool s_wd_armed;                /**< 首个控制帧后置位 */
 static bool s_wd_suspended;
-static bool s_wd_fired;
+static volatile bool s_wd_fired;
 
 static app_can_service_stats_t s_stats;
 
 /* ── RX 入队 ───────────────────────────────────────────────────────── */
 
-/**
- * @brief RX 中断钩子：只记录看门狗时间戳
- *
- * 必须在真 ISR 上下文完成：`foc off` 自旋 3 s 期间不执行 poll，
- * 否则会把"有意的停机静默"误判为通信丢失。
- */
-static void can_rx_isr_hook(uint32_t id, const uint8_t* data, uint8_t len) {
+/** @brief 沿用 RX IRQ 时间，任务补取不能延长有效期。超时设为 0 时禁用。 */
+static inline bool can_expired(uint32_t age) {
+    return s_timeout_ms != 0U && age > (uint32_t)s_timeout_ms * s_cycles_per_ms;
+}
+
+/** @brief 在接收环前过滤异节点。只做字节门控和喂狗，解码与执行仍在任务。 */
+static bool can_rx_isr_hook(uint32_t id, const uint8_t* data, uint8_t len, uint32_t irq_cycle) {
     uint8_t type = 0U;
     uint8_t node = 0U;
-
-    (void)data;
-    (void)len;
-    if (!app_can_dm_parse_id(id, &type, &node) || (node != s_node_id)) {
-        return;
+    if (!app_can_dm_parse_id(id, &type, &node) || node != s_node_id
+        || type == APP_CAN_DM_TYPE_FEEDBACK) {
+        s_stats.foreign++;
+        return false;
     }
-    if (type <= APP_CAN_DM_TYPE_CLEAR) { /* 控制/使能/失能/清故障 */
-        s_last_control_cycles = intf_clock_get_cycle();
-        s_wd_armed = true;
-        s_wd_fired = false;
+    if (app_can_dm_payload_valid(type, data, len)) {
+        uint32_t now = intf_clock_get_cycle();
+        uint32_t age = now - irq_cycle;
+        /* 旧批次不可倒写更新的 CDC 喂狗时间。 */
+        if (!can_expired(age) && (!s_wd_armed || age <= now - s_last_control_cycles)) {
+            s_last_control_cycles = irq_cycle;
+            s_wd_armed = true;
+            s_wd_fired = false;
+        }
     }
+    return true;
 }
 
 void app_can_service_feed_watchdog(void) {
+    uint32_t state = intf_sys_irq_save();
     s_last_control_cycles = intf_clock_get_cycle();
     s_wd_armed = true;
     s_wd_fired = false;
+    intf_sys_irq_restore(state);
 }
 
 /** @brief RX 回调（任务上下文）：只入队 */
@@ -95,6 +104,7 @@ static void can_rx_callback(const app_can_msg_t* msg) {
         return;
     }
     s_rxq[s_rx_head].id = msg->id;
+    s_rxq[s_rx_head].irq_cycle = msg->irq_cycle;
     s_rxq[s_rx_head].len = (msg->dlc > 8U) ? 8U : msg->dlc;
     if (s_rxq[s_rx_head].len > 0U) {
         memcpy(s_rxq[s_rx_head].data, msg->data, s_rxq[s_rx_head].len);
@@ -192,11 +202,11 @@ static void can_exec_action(app_can_dm_action_t action, const app_can_dm_frame_t
         }
         break;
     case APP_CAN_DM_ACT_MIT: {
-        app_motion_snapshot_t snap;
+        app_motion_report_t snap;
         const app_software_params_t* sw = app_software_params_current();
 
-        app_motion_get_snapshot(&snap);
-        if (!snap.continuous_valid) {
+        app_motion_get_report(&snap);
+        if (!snap.valid || !snap.continuous_valid) {
             rc = APP_MOTION_CMD_NOT_CALIBRATED;
             break;
         }
@@ -276,13 +286,19 @@ static void can_process_rx(void) {
             s_stats.foreign++;
             continue;
         }
+        /* 迟到的给定、使能和清故障不回放；失能仍执行。 */
+        if (frame.kind != APP_CAN_DM_KIND_DISABLE
+            && can_expired(intf_clock_get_cycle() - item.irq_cycle)) {
+            s_stats.rejected++;
+            continue;
+        }
         s_stats.rx_frames++;
 
         /* 快照可能在上一帧执行后变化；每帧重新规划。 */
-        app_motion_snapshot_t snap;
+        app_motion_report_t snap;
         app_can_dm_action_t action;
 
-        app_motion_get_snapshot(&snap);
+        app_motion_get_report(&snap);
         uint8_t active_mode = snap.active ? (uint8_t)snap.mode : APP_CAN_DM_MOTION_NONE;
         uint8_t foc_state = (uint8_t)app_foc_get_state();
 
@@ -308,13 +324,15 @@ static void can_watchdog_step(void) {
     if (s_wd_suspended || !s_wd_armed || (s_timeout_ms == 0U)) {
         return;
     }
-    uint32_t timeout_cycles = (uint32_t)s_timeout_ms * s_cycles_per_ms;
-    uint32_t elapsed = (uint32_t)(intf_clock_get_cycle() - s_last_control_cycles);
-
-    if ((elapsed <= timeout_cycles) || s_wd_fired) {
+    /* 原子判定，避免 RX ISR 在取 now 与读最后时间之间喂狗造成无符号下溢。 */
+    uint32_t state = intf_sys_irq_save();
+    uint32_t elapsed = intf_clock_get_cycle() - s_last_control_cycles;
+    bool expired = can_expired(elapsed) && !s_wd_fired;
+    if (expired)
+        s_wd_fired = true;
+    intf_sys_irq_restore(state);
+    if (!expired)
         return;
-    }
-    s_wd_fired = true;
     app_fault_raise(APP_FAULT_COMM_TIMEOUT);
     if (app_fault_actions_enabled()
         && (app_fault_get_policy(APP_FAULT_COMM_TIMEOUT) == APP_FLT_ACT_STOP)) {
@@ -342,7 +360,6 @@ void app_can_service_init(uint8_t node_id) {
     s_last_control_cycles = intf_clock_get_cycle();
 
     app_can_set_rx_callback(can_rx_callback);
-    app_can_set_rx_isr_hook(can_rx_isr_hook);
     /* 丢弃 service 注册前积压的报文：启动早期无回调，驱动环里的陈旧帧不应在
      * 运行期被当作命令回放（spec：早到帧无人接收属预期）。 */
     {
@@ -351,7 +368,8 @@ void app_can_service_init(uint8_t node_id) {
         while (app_can_receive(&stale) == 0) {
         }
     }
-    /* 接受全部标准帧（节点过滤在软件层做，避免过滤器把调试帧一起吞掉） */
+    app_can_set_rx_isr_hook(can_rx_isr_hook);
+    /* 保持硬件调试入口，在软件入环前按节点过滤。 */
     (void)app_can_add_std_filter(0x000U, 0x000U);
     s_initialized = true;
 }

@@ -23,10 +23,13 @@ static bool s_valid;
 static app_software_params_t s_software;
 static app_motor_params_t s_motor;
 static uint32_t s_fault;
+static uint32_t s_now = 1U;
+static uint32_t s_rx_id = 0x131;
+static uint8_t s_dlc = 4;
 static intf_can_frame_t s_last_tx;
 uint32_t intf_sys_irq_save(void) { return 0; }
 void intf_sys_irq_restore(uint32_t state) { (void)state; }
-uint32_t intf_clock_get_cycle(void) { return 1; }
+uint32_t intf_clock_get_cycle(void) { return s_now; }
 uint32_t intf_clock_get_cpu_freq(void) { return 480000000U; }
 void hpm_can_driver_register(void) {}
 uint32_t hpm_can_get_clock_freq(uint8_t id) { (void)id; return 0; }
@@ -48,7 +51,7 @@ int intf_can_config_irq_callback(intf_can_inst_t id, intf_can_irq_callback_t cb,
 int intf_can_receive_nonblocking(intf_can_inst_t id, intf_can_frame_t* frame) {
     (void)id;
     if (!s_pending) return -1;
-    *frame = (intf_can_frame_t){.id = 0x131, .dlc = 4};
+    *frame = (intf_can_frame_t){.id = s_rx_id, .dlc = s_dlc};
     float value = (float)s_pending--;
     memcpy(frame->data, &value, sizeof(value));
     return 0;
@@ -64,7 +67,7 @@ const app_motor_params_t* app_motor_params_current(void) { return &s_motor; }
 uint32_t app_fault_get_latched(void) { return s_fault; }
 uint32_t app_fault_get_blocking_latched(void) { return 0; }
 int app_fault_clear(void) { return 0; }
-void app_fault_raise(uint32_t code) { (void)code; }
+void app_fault_raise(uint32_t code) { s_fault |= code; }
 bool app_fault_actions_enabled(void) { return false; }
 app_fault_action_t app_fault_get_policy(uint32_t code) { (void)code; return APP_FLT_ACT_WARN; }
 app_foc_state_t app_foc_get_state(void) { return APP_FOC_STATE_RUN; }
@@ -97,10 +100,23 @@ int app_motion_position_limited(float pos, float vel, float torque, float limit)
 /** @brief 单次 IRQ 后没有后续报文，余帧仍须按序送达。 */
 void test_can_service(void) {
     CHECK(app_can_init() == 0);
+    s_software.comm.comm_timeout_ms = 100;
     app_can_service_init(1);
+    s_dlc = 1;
+    s_pending = 1;
+    s_irq(3, INTF_CAN_EVENT_RX_FIFO0_NEW_MSG, NULL);
+    CHECK(!app_can_service_watchdog_armed());
+    app_can_service_step();
+    s_dlc = 4;
+    s_rx_id = 0x132;
+    s_pending = 4;
+    s_irq(3, INTF_CAN_EVENT_RX_FIFO0_NEW_MSG, NULL);
+    CHECK(!app_can_service_watchdog_armed());
+    s_rx_id = 0x131;
     s_pending = 13;
     s_irq(3, INTF_CAN_EVENT_RX_FIFO0_NEW_MSG, NULL);
     CHECK(s_pending == 9);
+    CHECK(app_can_service_watchdog_armed());
     CHECK(s_sent == 0);
     app_can_service_step();
     CHECK(s_sent == 8);
@@ -116,5 +132,26 @@ void test_can_service(void) {
     app_can_service_get_stats(&stats);
     CHECK(stats.invalid_feedback == 8 && stats.first_invalid_cycle == 1);
     CHECK(stats.first_invalid_data[0] == 0xF1);
+    CHECK(stats.foreign == 4 && stats.bad_frames == 1);
+    /* 同一 IRQ 的余帧在超时后才取出：不能按任务时间重新喂狗，也不能重放。 */
+    s_pending = 6;
+    s_irq(3, INTF_CAN_EVENT_RX_FIFO0_NEW_MSG, NULL);
+    s_now += 48000001U;
+    app_can_service_step();
+    CHECK((s_fault & APP_FAULT_COMM_TIMEOUT) != 0U);
+    CHECK(s_commands == 13 && !s_pending);
+    /* CDC 晚于 CAN，跨 32 位周期回绕；坏帧不能刷新 CDC 的时间戳。 */
+    s_now = UINT32_MAX - 1000U;
+    app_can_service_feed_watchdog();
+    s_fault = 0;
+    s_now += 47999999U;
+    s_rx_id = 0x151;
+    s_pending = 1; /* 1.0f 首字节 0，不是使能 magic */
+    s_irq(3, INTF_CAN_EVENT_RX_FIFO0_NEW_MSG, NULL);
+    app_can_service_step();
+    CHECK(!s_fault);
+    s_now += 2U;
+    app_can_service_step();
+    CHECK(s_fault == APP_FAULT_COMM_TIMEOUT);
     app_can_deinit();
 }
