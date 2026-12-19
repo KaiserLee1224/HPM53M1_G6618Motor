@@ -190,5 +190,14 @@ void test_output_cache(void) {
     g_mock_cycle=99U;
     CHECK(app_encoder_output_sample(&rotor,&raw)==0);
     CHECK(rotor.age_cycles==200U);
+    extern uint32_t g_mock_wait_cycles[2], g_mock_rotor_cost;
+    CHECK(g_mock_wait_cycles[1] == 480U);
+    g_mock_rotor_cost = 3800;
+    CHECK(app_encoder_sync_sample(99U, &rotor) == 0);
+    CHECK(g_mock_wait_cycles[1] == 40U);
+    g_mock_rotor_cost = 4000;
+    CHECK(app_encoder_sync_sample(3899U, &rotor) == 0);
+    CHECK(g_mock_wait_cycles[1] == 0U);
+    g_mock_rotor_cost = 0;
     g_mock_cycle = 0;
 }

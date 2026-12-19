@@ -73,6 +73,7 @@ static algo_encoder_snapshot_t
 static int32_t s_rotor_jump_limit; /**< 单步跳变上限 [count]（init 时按分辨率算） */
 static volatile bool s_rotor_sampler_claimed; /**< 运行期 SPI3 所有权已移交采样器 */
 static volatile bool s_rotor_sync_armed;      /**< 硬件同步采样已启用（ISR 门控，最后发布） */
+static uint32_t s_output_wait_cap; /**< 游标最多使用共享等待预算中的 1us */
 static uint32_t s_rotor_sync_wait_cycles;     /**< 取帧最长等待 [cycle]（start 时换算） */
 /** 同步取帧函数（start 时缓存到 RAM，热路径免读 flash 中的设备对象） */
 static int (*s_rotor_sync_fetch)(uint16_t* raw, uint32_t wait_cycles);
@@ -191,6 +192,7 @@ bool app_encoder_sampler_active(void) { return s_rotor_sampler_claimed; }
 volatile uint32_t g_encoder_isr_cycles __attribute__((section(".noncacheable.bss")));
 volatile uint32_t g_encoder_isr_cycles_max __attribute__((section(".noncacheable.bss")));
 volatile uint32_t g_encoder_sample_count __attribute__((section(".noncacheable.bss")));
+volatile uint32_t g_encoder_first_bad[6] __attribute__((section(".noncacheable.bss")));
 volatile uint32_t g_encoder_read_fail_count __attribute__((section(".noncacheable.bss")));
 volatile uint32_t g_encoder_output_sample_count __attribute__((section(".noncacheable.bss")));
 volatile uint32_t g_encoder_output_read_fail_count __attribute__((section(".noncacheable.bss")));
@@ -205,7 +207,8 @@ int app_encoder_sync_start(void) {
     if ((dev == NULL) || (dev->sync_arm == NULL) || (dev->sync_fetch == NULL)) {
         return -1;
     }
-    s_rotor_sync_wait_cycles = (intf_clock_get_cpu_freq() / 1000000U) * APP_ENCODER_SYNC_WAIT_US;
+    s_output_wait_cap = intf_clock_get_cpu_freq() / 1000000U;
+    s_rotor_sync_wait_cycles = s_output_wait_cap * APP_ENCODER_SYNC_WAIT_US;
 
     /* 先 arm（TX FIFO 预填 + DMA 就绪），再接通触发路由：首个触发即为完整帧 */
     app_encoder_sampler_claim();
@@ -355,7 +358,12 @@ int app_encoder_sync_sample(uint32_t now_cycles, app_encoder_rotor_snapshot_t* o
      * 转子电流路径不消费游标，仅发布给GPTMR外环；SPI1失败不改变转子rc。 */
     if (s_output_sync_armed) {
         uint16_t output_raw = 0U;
-        bool output_ok = s_output_fetch(&output_raw, 0U) == 0;
+        /* SPI3 优先，SPI1 仅使用本拍等待余量，不串联两个完整超时。 */
+        uint32_t elapsed = intf_clock_get_cycle() - t0;
+        uint32_t remaining = elapsed < s_rotor_sync_wait_cycles
+                           ? s_rotor_sync_wait_cycles - elapsed : 0U;
+        uint32_t budget = remaining < s_output_wait_cap ? remaining : s_output_wait_cap;
+        bool output_ok = s_output_fetch(&output_raw, budget) == 0;
         g_encoder_output_sample_count++;
         if (output_ok) {
             s_output_raw = output_raw;
@@ -366,8 +374,18 @@ int app_encoder_sync_sample(uint32_t now_cycles, app_encoder_rotor_snapshot_t* o
         s_encoder_pair.rotor = *out;
         s_encoder_pair.output_raw = output_raw;
         s_encoder_pair.valid = output_ok && rc == ALGO_ENC_PUSH_ACCEPTED;
-        if (s_encoder_pair.valid)
+        if (s_encoder_pair.valid) {
             g_encoder_pair_valid_count++;
+        } else if (g_encoder_first_bad[0] == 0U) {
+            /* 首个坏拍，最后发布原因位：转子读失败/跳变/游标失败。 */
+            g_encoder_first_bad[1] = now_cycles;
+            g_encoder_first_bad[2] = out->seq;
+            g_encoder_first_bad[3] = in.raw;
+            g_encoder_first_bad[4] = output_raw;
+            g_encoder_first_bad[5] = out->age_cycles;
+            g_encoder_first_bad[0] = (!in.ok ? 1U : 0U) | (out->jumped ? 2U : 0U)
+                                   | (!output_ok ? 4U : 0U);
+        }
     }
 
     cycles = intf_clock_get_cycle() - t0;

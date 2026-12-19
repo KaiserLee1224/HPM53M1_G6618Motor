@@ -286,6 +286,12 @@ static int cmd_can(int argc, char** argv) {
                (unsigned)proto.rx_frames, (unsigned)proto.rx_dropped, (unsigned)proto.bad_frames,
                (unsigned)proto.foreign, (unsigned)proto.mode_switch, (unsigned)proto.rejected,
                (unsigned)proto.tx_fail);
+    csh_printf(csh, "     budget=%u invalid=%u first@%u=",
+               (unsigned)bus.rx_budget_count, (unsigned)proto.invalid_feedback,
+               (unsigned)proto.first_invalid_cycle);
+    for (unsigned i = 0; i < 8; ++i)
+        csh_printf(csh, "%02X", (unsigned)proto.first_invalid_data[i]);
+    csh_printf(csh, "\r\n");
     return 0;
 }
 

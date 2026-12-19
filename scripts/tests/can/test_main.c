@@ -21,7 +21,10 @@ void test_can_dm_err_map(void);
 void test_can_dm_scaling(void);
 void test_can_dm_policy(void);
 
+void test_can_service(void);
+
 int main(void) {
+    test_can_service();
     test_can_dm_id();
     test_can_dm_mit();
     test_can_dm_control_float();

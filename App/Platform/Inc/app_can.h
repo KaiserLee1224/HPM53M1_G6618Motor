@@ -45,6 +45,7 @@ typedef void (*app_can_rx_callback_t)(const app_can_msg_t* msg);
 typedef struct {
     uint32_t rx_count;              /**< 接收报文计数 */
     uint32_t rx_irq_count;          /**< 接收中断计数 */
+    uint32_t rx_budget_count;       /**< IRQ 达到搬运预算次数（非丢帧） */
     uint32_t rx_drop_count;         /**< 接收丢弃计数 */
     uint32_t rx_overflow_count;     /**< 接收溢出计数 */
     uint32_t rx_fifo_full_count;    /**< RX FIFO 满计数 */
@@ -90,7 +91,7 @@ void app_can_set_rx_callback(app_can_rx_callback_t cb);
 /**
  * @brief 接收 ISR 钩子（**中断上下文**，在入队前调用）
  *
- * 用途：通信看门狗时间戳、帧级统计。实现方必须非阻塞、不得调用协议逻辑，
+ * 用途：通信看门狗时间戳、帧级统计。突发余帧也可由慢任务持中断锁搬运。实现方必须非阻塞、不得调用协议逻辑，
  * 典型实现只是记录时间戳/序号。这样看门狗不依赖 1kHz 任务是否被长操作阻塞。
  * @param hook 钩子（NULL = 清除）
  */

@@ -66,6 +66,9 @@ uint32_t app_can_service_get_dropped(void);
 
 /** @brief 协议/服务统计（诊断） */
 typedef struct {
+    uint32_t invalid_feedback; /**< 无效反馈帧累计 */
+    uint32_t first_invalid_cycle; /**< 首次无效反馈时戳 */
+    uint8_t first_invalid_data[8]; /**< 发送前的原始 8 字节 */
     uint32_t rx_frames;  /**< 通过校验的本机帧 */
     uint32_t rx_dropped; /**< 队列溢出丢帧 */
     uint32_t bad_frames; /**< 长度/magic/非有限值非法 */
