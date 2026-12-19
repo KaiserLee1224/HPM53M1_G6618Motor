@@ -5,10 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:g6618_gui/state/app_state.dart';
 import 'package:g6618_gui/theme/gui_theme.dart';
-import 'package:g6618_gui/ui/control_zone.dart';
-import 'package:g6618_gui/ui/limit_zone.dart';
-import 'package:g6618_gui/ui/scope_zone.dart';
-import 'package:g6618_gui/ui/status_zone.dart';
+import 'package:g6618_gui/legacy/ui/control_zone.dart';
+import 'package:g6618_gui/legacy/ui/limit_zone.dart';
+import 'package:g6618_gui/legacy/ui/scope_zone.dart';
+import 'package:g6618_gui/legacy/ui/status_zone.dart';
 import 'package:g6618_gui/widgets/glow_value.dart';
 import 'package:g6618_gui/widgets/gui_button.dart';
 import 'package:g6618_gui/widgets/hairline_frame.dart';

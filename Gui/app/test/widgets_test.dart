@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:g6618_gui/theme/gui_theme.dart';
-import 'package:g6618_gui/widgets/device_art_data.dart';
-import 'package:g6618_gui/widgets/device_ascii.dart';
+import 'package:g6618_gui/legacy/widgets/device_art_data.dart';
+import 'package:g6618_gui/legacy/widgets/device_ascii.dart';
 import 'package:g6618_gui/widgets/glow_value.dart';
-import 'package:g6618_gui/widgets/segment_bar.dart';
+import 'package:g6618_gui/legacy/widgets/segment_bar.dart';
 import 'package:g6618_gui/widgets/stale_gate.dart';
 import 'package:g6618_gui/widgets/status_badge.dart';
 import 'package:g6618_gui/widgets/vfd_bar_painter.dart';

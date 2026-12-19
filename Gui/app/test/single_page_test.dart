@@ -3,18 +3,18 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:g6618_gui/state/app_state.dart';
 import 'package:g6618_gui/theme/gui_theme.dart';
-import 'package:g6618_gui/ui/bottom_bar.dart';
-import 'package:g6618_gui/ui/control_zone.dart';
-import 'package:g6618_gui/ui/encoder_zone.dart';
-import 'package:g6618_gui/ui/limit_zone.dart';
-import 'package:g6618_gui/ui/motor_drive_zone.dart';
+import 'package:g6618_gui/legacy/ui/bottom_bar.dart';
+import 'package:g6618_gui/legacy/ui/control_zone.dart';
+import 'package:g6618_gui/legacy/ui/encoder_zone.dart';
+import 'package:g6618_gui/legacy/ui/limit_zone.dart';
+import 'package:g6618_gui/legacy/ui/motor_drive_zone.dart';
 import 'package:g6618_gui/ui/param_zone.dart';
-import 'package:g6618_gui/ui/pid_panel.dart';
-import 'package:g6618_gui/ui/single_page.dart';
-import 'package:g6618_gui/ui/start_adjust_zone.dart';
-import 'package:g6618_gui/ui/status_zone.dart';
-import 'package:g6618_gui/ui/top_bar.dart';
-import 'package:g6618_gui/widgets/crt_backdrop.dart';
+import 'package:g6618_gui/legacy/ui/pid_panel.dart';
+import 'package:g6618_gui/legacy/ui/single_page.dart';
+import 'package:g6618_gui/legacy/ui/start_adjust_zone.dart';
+import 'package:g6618_gui/legacy/ui/status_zone.dart';
+import 'package:g6618_gui/legacy/ui/top_bar.dart';
+import 'package:g6618_gui/legacy/widgets/crt_backdrop.dart';
 import 'package:g6618_gui/widgets/trend_chart.dart';
 
 /// The nav shell's information architecture: sidebar L1 only, each page lays

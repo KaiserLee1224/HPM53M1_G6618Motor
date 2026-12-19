@@ -34,7 +34,7 @@ Future<void> main() async {
 /// `TitleBarStyle.hidden` only custom-draws the title area away — it does not
 /// strip `WS_THICKFRAME`, so the native frame, drop shadow and edge resize stay
 /// intact; `setResizable(true)` makes that explicit. The caption cluster in
-/// [TopBar] replaces the hidden native buttons. A failure here (unsupported
+/// [HostShell] replaces the hidden native buttons. A failure here (unsupported
 /// platform) is non-fatal: the app still starts with its native chrome.
 Future<void> _configureWindow() async {
   try {
@@ -77,7 +77,7 @@ void _registerFontLicenses() {
 }
 
 /// Root widget. Owns the single [AppState] instance and builds the
-/// [SinglePage] (top bar + flat zones + status bar).
+/// [HostShell] desktop interface.
 class GuiApp extends StatefulWidget {
   const GuiApp({super.key});
 

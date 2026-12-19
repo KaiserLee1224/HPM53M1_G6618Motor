@@ -5,8 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:g6618_gui/state/app_state.dart';
 import 'package:g6618_gui/theme/gui_theme.dart';
-import 'package:g6618_gui/ui/panel_title.dart';
-import 'package:g6618_gui/ui/pid_panel.dart';
+import 'package:g6618_gui/legacy/ui/panel_title.dart';
+import 'package:g6618_gui/legacy/ui/pid_panel.dart';
 import 'package:g6618_gui/widgets/gui_button.dart';
 
 StatusDto makeStatus() => StatusDto(

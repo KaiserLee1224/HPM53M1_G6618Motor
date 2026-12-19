@@ -17,6 +17,8 @@
 
 ## 构建与核验
 
+[本地归档](../releases/README.md)：本版 fw304 的发布文件位于 `releases/v1.0.0/firmware/` 和 `releases/v1.0.0/windows/`，验证日志位于 `verification/`。下文的 `build/output/` 仅为新构建的输出目录。
+
 在 Alliance-HPM-Dev 工具链环境下使用干净工作区。沿用已验证的 -Og 优化档，Release 定义 NDEBUG；更换优化档须重跑 ILM 和时序检查。
 
 ```bash

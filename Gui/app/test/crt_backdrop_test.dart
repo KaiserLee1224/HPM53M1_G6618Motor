@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:g6618_gui/theme/gui_theme.dart';
-import 'package:g6618_gui/widgets/crt_backdrop.dart';
+import 'package:g6618_gui/legacy/widgets/crt_backdrop.dart';
 
 /// CRT 背景层：静止扫描线 + ~12Hz 动态噪点，且噪点重绘被 RepaintBoundary 隔离。
 void main() {

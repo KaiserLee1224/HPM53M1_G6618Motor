@@ -42,3 +42,7 @@ Gui/app/.dart_tool/
 Gui/app/windows/flutter/ephemeral/
 
 Gui/app/test/failures/
+
+# Local release archives are outside build/ and must not enter source history.
+/releases/*
+!/releases/README.md

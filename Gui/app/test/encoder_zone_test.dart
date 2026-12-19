@@ -6,9 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:g6618_gui/bridge/frb/api.dart' show FrbError;
 import 'package:g6618_gui/state/app_state.dart';
 import 'package:g6618_gui/theme/gui_theme.dart';
-import 'package:g6618_gui/ui/encoder_zone.dart';
-import 'package:g6618_gui/ui/panel_title.dart';
-import 'package:g6618_gui/widgets/encoder_schematic.dart';
+import 'package:g6618_gui/legacy/ui/encoder_zone.dart';
+import 'package:g6618_gui/legacy/ui/panel_title.dart';
+import 'package:g6618_gui/legacy/widgets/encoder_schematic.dart';
 import 'package:g6618_gui/widgets/hairline_frame.dart';
 import 'package:g6618_gui/widgets/status_badge.dart';
 

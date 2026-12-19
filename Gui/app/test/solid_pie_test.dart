@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:g6618_gui/theme/gui_palette.dart';
-import 'package:g6618_gui/widgets/solid_pie.dart';
+import 'package:g6618_gui/legacy/widgets/solid_pie.dart';
 
 void main() {
   group('phaseCurrentFractions', () {

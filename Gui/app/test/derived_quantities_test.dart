@@ -5,9 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:g6618_gui/state/app_state.dart';
 import 'package:g6618_gui/theme/gui_theme.dart';
-import 'package:g6618_gui/ui/encoder_zone.dart';
-import 'package:g6618_gui/ui/limit_zone.dart';
-import 'package:g6618_gui/ui/status_zone.dart';
+import 'package:g6618_gui/legacy/ui/encoder_zone.dart';
+import 'package:g6618_gui/legacy/ui/limit_zone.dart';
+import 'package:g6618_gui/legacy/ui/status_zone.dart';
 
 StatusDto makeStatus({
   int faultFlags = 0,

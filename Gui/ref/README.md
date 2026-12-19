@@ -1,5 +1,7 @@
 # Gui 视觉参考与设计资产
 
+图标与品牌修改见 [ICON_CUSTOMIZATION.md](ICON_CUSTOMIZATION.md)。
+
 本目录是 Gui 上位机的**视觉设计依据**：参考截图、设计规范、复现工具。
 
 > ### ★ 视觉的唯一事实源是 App 本身
@@ -96,7 +98,7 @@ powershell -NoProfile -File tools\sync-tokens-from-app.ps1        # App → toke
 
 ## 已知边界
 
-- **不改** `Gui/core`、`Gui/frb`、`Gui/sim` 与协议契约 —— 本目录只影响显示层。
+- **不改** `Gui/crates/core`、`Gui/crates/frb`、`Gui/crates/sim` 与协议契约 —— 本目录只影响显示层。
 - **字体**：全部 SIL OFL 1.1，可随产品分发、不限平台，唯一归属
   `Gui/app/assets/fonts/`。TNO 原用的方正系列为**商业字体，不可打包**，
   已替换为同为像素位图的 Fusion Pixel（OFL）。

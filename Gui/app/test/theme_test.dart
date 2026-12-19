@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:g6618_gui/theme/gui_theme.dart';
-import 'package:g6618_gui/ui/panel_title.dart';
+import 'package:g6618_gui/legacy/ui/panel_title.dart';
 import 'package:g6618_gui/widgets/glow_value.dart';
 import 'package:g6618_gui/widgets/hairline_frame.dart';
 import 'package:g6618_gui/widgets/section_title.dart';

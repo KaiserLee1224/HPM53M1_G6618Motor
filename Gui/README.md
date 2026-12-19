@@ -30,7 +30,7 @@ G6618Motor 上位机软件（产品名 **Gui**）：面向电机控制板的参�
 - **调谐页**新增自整定面板：电角度、电流环 Rs/Ld/PI、负载惯量、齿槽/传动表、摩擦；支持启动、中止、FOC 使能/停止、APPLY、SAVE、CLEAR 和 300 ms 状态/结果回读。
 - 自整定历史结果在当前上位机会话内缓存，按类型质量评分排序；可手动选择历史结果并 APPLY（齿槽表需当次运行后应用）。
 - **固件页**改为上位机内置 `nusb` DFU 1.1 实现，不依赖系统 `dfu-util`：
-  - 唯一用户升级产物为 `build/output/g6618_firmware.ota`，包内同时含 A/B linked payload，主机按真实 DFU 目标槽自动选择；
+  - 用户升级产物为 `g6618_firmware.ota`（归档后位于 `releases/v<版本>/firmware/`），包内同时含 A/B linked payload，主机按真实 DFU 目标槽自动选择；
   - 自动枚举 `34B7:6619` DFU 设备，并读取接口字符串中的真实目标槽 `G6618 DFU (A/B)`；
   - 「进入 DFU」可指定滚动更新目标或保留备份的原地更新目标；
   - 使用 Windows 文件选择器选 `.ota`/`.bin`，本地校验包目录、64B 镜像头、CRC32；
@@ -59,16 +59,21 @@ $env:G6618_SERIAL_AUTOCONNECT='1'     # 终端页自动打开首个 G6618 CDC
 
 ```text
 Gui/
-├── protocol/          # 协议契约（单一事实源，固件与上位机共用）
-│   ├── motor_proto.h      # 双端契约 C 头：帧格式/命令字/结构体/错误码
-│   ├── protocol_spec.md   # 人读协议规范 v1（字段表/状态码/传输映射）
-│   └── test_vectors.json  # 金测试向量（hex 帧 + 期望值）
-├── core/              # crate gui-core：通讯核（proto/codec/transport/session/params）
-├── frb/               # crate gui-frb：flutter_rust_bridge 绑定层（面向上层 Dart）
-├── sim/               # crate gui-sim：设备模拟器（bin gui-sim + lib）
-├── tests/             # crate gui-tests：跨 crate TCP 集成测试
-├── app/               # Flutter 桌面界面（g6618_gui），经 flutter_rust_bridge 调用 gui-frb
-└── Cargo.toml         # Rust workspace（成员：core / frb / sim / tests）
+├── app/                 # Flutter 桌面端（入口 lib/main.dart → ui/host/HostShell）
+│   ├── lib/legacy/      # 旧版 SinglePage、专属控件；仅供回归测试，保留行为
+│   └── test/            # 当前与历史界面测试
+├── crates/              # Rust 库、模拟器与跨包测试
+│   ├── core/            # gui-core：协议、编解码、传输、会话
+│   ├── frb/             # gui-frb：Dart 绑定、USB、DFU、串口
+│   ├── sim/             # gui-sim：设备模拟器
+│   └── tests/           # gui-tests：TCP 集成测试
+├── protocol/            # 固件共享契约 motor_proto.h、协议说明、金向量
+├── tools/usb-probe/     # 独立 USB 诊断工具
+├── scripts/             # Windows 构建与打包
+├── dist/                # 本机试包，正式归档在工程根目录 releases/
+├── ref/                 # 设计参考、图标说明与设计工具
+├── Cargo.toml           # 工作区入口，仍在 Gui/ 下执行 cargo 命令
+└── Cargo.lock
 ```
 
 ## 环境要求
@@ -104,7 +109,7 @@ export HPM_SDK_BASE=/workspace/sdk/hpm_sdk
 make PYTHON=python3 ota-package
 ```
 
-最终用户升级文件：
+本次构建输出（正式版另见[归档流程](../releases/README.md)）：
 
 ```text
 build/output/g6618_firmware.ota
@@ -117,7 +122,7 @@ build/output/g6618_firmware.ota
 在 `Gui/` 目录下执行：
 
 ```powershell
-cargo build --workspace     # 编译 core / sim / tests
+cargo build --workspace     # 编译 crates 与独立工具
 cargo test  --workspace     # 全量回归：协议金向量 / codec / session / sim / TCP 集成
 ```
 
@@ -149,7 +154,7 @@ cargo run -p gui-sim -- --port 9000 --config ../config
 > `PARAM_COMMIT` 会把全部参数写入**进程当前工作目录**下的 `sim_params.json`
 > （从 `Gui/` 运行时即 `Gui/sim_params.json`）。
 
-## 图形界面（A 阶段）
+## 图形界面（Flutter / Windows）
 
 Flutter 桌面端界面位于 `Gui/app/`，经 `flutter_rust_bridge` 调用 `gui-frb`（复用 `gui-core`
 通讯核）。当前实现 **连接管理 / 参数面板 / Dashboard** 三页 + 常驻状态栏。
@@ -160,11 +165,11 @@ Flutter 桌面端界面位于 `Gui/app/`，经 `flutter_rust_bridge` 调用 `gui
 
 ```powershell
 flutter pub get                              # 拉取依赖
-flutter_rust_bridge_codegen generate         # 仅当 gui/frb 的 Rust API 变更后才需要
+flutter_rust_bridge_codegen generate         # 仅当 Gui/crates/frb 的 Rust API 变更后才需要
 flutter build windows --release              # 生成 release 产物
 ```
 
-`flutter_rust_bridge_codegen generate` 依据 `Gui/frb/src/api.rs` 重新生成
+`flutter_rust_bridge_codegen generate` 依据 `Gui/crates/frb/src/api.rs` 重新生成
 `Gui/app/lib/bridge/frb/` 下的绑定；**只改 UI 时无需执行**。
 
 ### 产物
@@ -190,7 +195,7 @@ Gui/app/build/windows/x64/runner/Release/g6618_gui.exe
 ### 界面功能
 
 - **连接管理**：TCP 链路今期可用；`USB bulk` / `UART` 为 M2 禁用项（列表可见但不可选）。
-- **图标定制**：Windows exe/窗口图标替换 `windows/runner/resources/app_icon.ico`；应用内品牌图形/文字、Windows 文件属性修改见 [ICON_CUSTOMIZATION.md](ICON_CUSTOMIZATION.md)。
+- **图标定制**：Windows exe/窗口图标替换 `windows/runner/resources/app_icon.ico`；应用内品牌图形/文字、Windows 文件属性修改见 [ICON_CUSTOMIZATION.md](ref/ICON_CUSTOMIZATION.md)。
 - **参数页 YAML 导入**：支持选择统一 `G6618_cfg.yaml`，在应用前展示逐项 `当前值 → 导入值` 差异，确认后一键覆盖写入并提交；表达式按构建期同源规则在主机侧求值。
 - **参数面板**：由设备元数据驱动自动生成（按域分组 + 搜索过滤）；每项带 `live` / `reboot`
   生效徽标；写入仅标记 dirty，须 `COMMIT` 落盘（联锁：故障锁存或运行中拒绝提交）。

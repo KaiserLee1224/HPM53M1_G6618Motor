@@ -3,11 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:g6618_gui/state/app_state.dart';
 import 'package:g6618_gui/theme/gui_theme.dart';
-import 'package:g6618_gui/ui/control_zone.dart';
-import 'package:g6618_gui/ui/panel_title.dart';
-import 'package:g6618_gui/ui/pid_panel.dart';
-import 'package:g6618_gui/ui/start_adjust_zone.dart';
-import 'package:g6618_gui/ui/tuning_blocks.dart';
+import 'package:g6618_gui/legacy/ui/control_zone.dart';
+import 'package:g6618_gui/legacy/ui/panel_title.dart';
+import 'package:g6618_gui/legacy/ui/pid_panel.dart';
+import 'package:g6618_gui/legacy/ui/start_adjust_zone.dart';
+import 'package:g6618_gui/legacy/ui/tuning_blocks.dart';
 import 'package:g6618_gui/widgets/section_title.dart';
 
 /// v6 标题分色：渐变结构由色相参数派生，相邻标题相异。

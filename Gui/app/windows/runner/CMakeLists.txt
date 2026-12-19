@@ -50,7 +50,7 @@ if(NOT CARGO_EXECUTABLE)
 endif()
 
 set(GUI_FRB_WORKSPACE_DIR "${CMAKE_SOURCE_DIR}/../..")
-set(GUI_FRB_MANIFEST "${GUI_FRB_WORKSPACE_DIR}/frb/Cargo.toml")
+set(GUI_FRB_MANIFEST "${GUI_FRB_WORKSPACE_DIR}/crates/frb/Cargo.toml")
 set(GUI_FRB_CARGO_TARGET_DIR "${GUI_FRB_WORKSPACE_DIR}/target")
 set(GUI_FRB_CARGO_PROFILE "$<IF:$<CONFIG:Debug>,dev,release>")
 set(GUI_FRB_OUTPUT_DIR "$<IF:$<CONFIG:Debug>,debug,release>")

@@ -18,7 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:g6618_gui/state/app_state.dart';
 import 'package:g6618_gui/theme/gui_theme.dart';
-import 'package:g6618_gui/ui/single_page.dart';
+import 'package:g6618_gui/legacy/ui/single_page.dart';
 
 /// 把随包字体喂给测试渲染器。
 ///

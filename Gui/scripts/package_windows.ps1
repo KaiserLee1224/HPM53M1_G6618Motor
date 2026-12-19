@@ -1,5 +1,6 @@
 param(
     [switch]$SkipBuild,
+    [switch]$Publish,
     [uint32]$FirmwareVersion,
     [string]$OutputDirectory,
     [string]$FirmwareDirectory
@@ -10,6 +11,26 @@ $repo = (Resolve-Path (Join-Path $gui '..')).Path
 $app = Join-Path $gui 'app'
 $release = Join-Path $app 'build\windows\x64\runner\Release'
 $dist = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $gui 'dist' }
+# Keep local trial packages separate from versioned release archives.
+$pubspec = Get-Content -LiteralPath (Join-Path $app 'pubspec.yaml') -Raw
+if ($pubspec -notmatch '(?m)^version:\s*(\d+\.\d+\.\d+)(?:\+\d+)?\s*$') {
+    throw 'Expected a stable x.y.z[+build] version in pubspec.yaml'
+}
+$version = $Matches[1]
+if ($Publish) {
+    if ($OutputDirectory -or !$PSBoundParameters.ContainsKey('FirmwareVersion')) {
+        throw 'Use -Publish with -FirmwareVersion and without -OutputDirectory.'
+    }
+    $archive = Join-Path $repo 'releases'
+    if (!(Test-Path -LiteralPath $archive)) {
+        New-Item -ItemType Directory -Path $archive | Out-Null
+    }
+    if ((Get-Item -LiteralPath $archive -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing a linked releases directory: $archive"
+    }
+    $destination = Join-Path $archive "v$version"
+    if (Test-Path -LiteralPath $destination) { throw "Release already exists: $destination" }
+}
 $export = if ($FirmwareDirectory) {
     (Resolve-Path -LiteralPath $FirmwareDirectory).Path
 } else {
@@ -41,9 +62,35 @@ foreach ($required in 'gui_frb.dll','flutter_windows.dll','data\app.so') {
     }
 }
 
-$pubspec = Get-Content (Join-Path $app 'pubspec.yaml') -Raw
-$version = '1.0.0'
-if ($pubspec -match '(?m)^version:\s*([^+\s]+)') { $version = $Matches[1] }
+if ($Publish) {
+    $exeVersion = (Get-Item -LiteralPath (Join-Path $release 'g6618_gui.exe')).VersionInfo.ProductVersion
+    if (($exeVersion -split '\+')[0] -ne $version) { throw "Host version mismatch: $exeVersion" }
+
+    # Stage on the same volume. Never expose an incomplete version directory.
+    $stage = Join-Path $archive ('.staging-' + [guid]::NewGuid().ToString('N'))
+    $dist = Join-Path $stage 'windows'
+    $firmware = Join-Path $stage 'firmware'
+    New-Item -ItemType Directory -Path $stage,$dist,$firmware | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $firmware 'ota') | Out-Null
+    $files = @(
+        'HPM53M1_G6618Motor.elf','HPM53M1_G6618Motor.bin','FLASHING.txt',
+        'bootloader.bin','bootloader.elf','slot_active.bin','slot_active.elf',
+        'slot_backup.bin','slot_backup.elf','g6618_firmware.ota',
+        'ota\bootloader.bin','ota\slot_active.bin','ota\slot_backup.bin','ota\manifest.json'
+    )
+    foreach ($extra in 'HPM53M1_G6618Motor.asm','HPM53M1_G6618Motor.map') {
+        if (Test-Path -LiteralPath (Join-Path $export $extra)) { $files += $extra }
+    }
+    foreach ($file in $files) {
+        Copy-Item -LiteralPath (Join-Path $export $file) -Destination (Join-Path $firmware $file)
+    }
+    $checkArgs[0] = $firmware
+    $snapshot = & python -B (Join-Path $repo 'scripts\verify_host_firmware.py') @checkArgs
+    if ($LASTEXITCODE -ne 0 -or ($snapshot | ConvertFrom-Json).sha256 -ne $verified.sha256) {
+        throw "Inconsistent firmware in staging: $stage"
+    }
+    $ota = Join-Path $firmware 'g6618_firmware.ota'
+}
 $packageName = "Alice_Dynamic_v${version}_fw$($verified.version)"
 $zip = Join-Path $dist "$packageName.zip"
 $out = Join-Path $dist $packageName
@@ -116,5 +163,16 @@ Set-Content -Path (Join-Path $out 'VERSION.txt') -Value "Alice Dynamic Host Port
 Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -CompressionLevel Optimal
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
 Set-Content -Path (Join-Path $dist "$packageName.zip.sha256") -Value "$hash  $packageName.zip" -Encoding ASCII
+if ($Publish) {
+    $checksums = Get-ChildItem -LiteralPath $stage -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
+        $name = $_.FullName.Substring($stage.Length + 1).Replace('\','/')
+        $digest = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$digest  $name"
+    }
+    [IO.File]::WriteAllText((Join-Path $stage 'SHA256SUMS'), ($checksums -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+    [IO.Directory]::Move($stage, $destination)
+    $zip = Join-Path $destination "windows\$packageName.zip"
+    Write-Host "Release: $destination"
+}
 Write-Host "Portable package: $zip"
 Write-Host "SHA256: $hash"

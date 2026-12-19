@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:g6618_gui/theme/gui_theme.dart';
-import 'package:g6618_gui/widgets/encoder_schematic.dart';
+import 'package:g6618_gui/legacy/widgets/encoder_schematic.dart';
 
 Future<void> _pump(WidgetTester tester, Widget child) {
   tester.view.physicalSize = const Size(1400, 1000);
