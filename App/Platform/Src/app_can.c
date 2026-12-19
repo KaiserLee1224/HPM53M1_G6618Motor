@@ -242,12 +242,6 @@ static int app_can_add_filter_internal(uint32_t id, bool is_ext_id, uint32_t mas
     return ret;
 }
 
-/**
- * @brief CAN 中断处理：统计事件、收取 RX FIFO 报文、处理 Bus-Off
- * @param inst CAN 实例（未使用）
- * @param event_flags 事件标志位
- * @param user_data 用户上下文（未使用）
- */
 /** @brief 每次只搬一帧，调用方为 IRQ 或已持有中断锁的慢任务。 */
 static bool can_collect_one(void) {
     intf_can_frame_t frame;
