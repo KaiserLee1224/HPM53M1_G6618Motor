@@ -117,7 +117,8 @@ static float s_active_direction, s_active_kt, s_active_reducer;
 static float s_calibrated_direction;
 static uint32_t s_hold_samples;               /**< 当前连续坏拍数（active质量类保持窗口） */
 static bool s_velocity_gap;                   /**< 保持恢复后首拍跳过跨隙测速差分 */
-static float s_nearest_turn;                  /**< 最近解析的游标整数圈号（兜底测速基准） */
+static float s_fallback_angle; /**< 未应用方向的轴角，按转子最短增量外推 */
+static float s_fallback_rotor_turns; /**< 兜底的上拍转子相位 */
 static bool s_have_nearest;
 static uint32_t s_vernier_fallback_samples;   /**< 连续兜底样本数（超限判真失效） */
 #define APP_MOTION_VERNIER_FALLBACK_MAX_SAMPLES (7500U) /**< 兜底上限500ms@15kHz */
@@ -255,6 +256,7 @@ static void motion_clear_output(app_motion_reason_t reason) {
 /** @brief 硬撤销：反馈/参数失效终止活动并提交零请求，不自动恢复 */
 APP_ATTR_RAMFUNC
 static void motion_abort(app_motion_reason_t reason) {
+    s_motion.angle_valid = false;
     s_motion.feedback_valid = false;
     s_motion.calibrating = false;
     g_motion_shaft_angle_valid = 0;
@@ -268,6 +270,8 @@ static void motion_abort(app_motion_reason_t reason) {
 /** @brief 反馈拒绝：active期间质量类坏拍在保持窗口内零力矩容忍，超限/参数类硬撤销 */
 APP_ATTR_RAMFUNC
 static void motion_reject(app_motion_reason_t reason) {
+    s_motion.angle_valid = false;
+    s_have_nearest = false;
     bool holdable = reason == APP_MOTION_REASON_SAMPLE || reason == APP_MOTION_REASON_DUPLICATE
                  || reason == APP_MOTION_REASON_VERNIER || reason == APP_MOTION_REASON_TIMING;
     if (s_motion.active && holdable) {
@@ -326,7 +330,9 @@ void app_motion_init(void) {
     s_hold_samples = 0;
     s_velocity_gap = false;
     s_have_nearest = false;
-    s_nearest_turn = 0;
+    s_fallback_angle = 0;
+    s_fallback_rotor_turns = 0;
+    s_previous_angle = 0;
     s_vernier_fallback_samples = 0;
     s_zero_rad = 0;
     s_input_pos = 0;
@@ -450,6 +456,8 @@ int app_motion_calibrate(void) {
     }
     s_calibration_reducer = s_motion_motor_params->reducer_ratio;
     s_calibration_output_ratio = s_motion_motor_params->encoder.output_ratio;
+    s_motion.angle_valid = false;
+    s_motion.angle_known = false;
     s_motion.calibrating = true;
     s_motion.feedback_valid = false;
     g_motion_shaft_angle_valid = 0;
@@ -486,6 +494,8 @@ int app_motion_apply(void) {
         intf_sys_irq_restore(st);
         return -1;
     }
+    s_motion.angle_valid = false;
+    s_motion.angle_known = false;
     s_motion.phase_turns = s_calibration_phase;
     s_calibrated_direction = direction;
     s_motion.calibrated = true;
@@ -506,7 +516,7 @@ int app_motion_zero_at(float target_rad) {
     if (!foc_finite(target_rad) || app_foc_get_state() != APP_FOC_STATE_OFF
         || !s_motion.calibrated || !motion_feedback_fresh()
         || s_calibrated_direction != app_motor_params_current()->encoder.direction
-        || s_motion.calibrating) {
+        || s_motion.calibrating || !s_motion.angle_valid) {
         intf_sys_irq_restore(st);
         return -1;
     }
@@ -611,7 +621,7 @@ static int motion_command_ex(float target, float vel_ff, float torque_ff, app_mo
         intf_sys_irq_restore(st);
         return APP_MOTION_CMD_NOT_CALIBRATED;
     }
-    if (!motion_feedback_fresh()) {
+    if (!motion_feedback_fresh() || (mode == APP_MOTION_MODE_POSITION && !s_motion.angle_valid)) {
         intf_sys_irq_restore(st);
         return APP_MOTION_CMD_STALE_FEEDBACK;
     }
@@ -822,7 +832,7 @@ int app_motion_mit(float position_rad, float vel_rad_s, float kp_nm_per_rad,
         intf_sys_irq_restore(st);
         return APP_MOTION_CMD_NOT_CALIBRATED;
     }
-    if (!motion_feedback_fresh()) {
+    if (!motion_feedback_fresh() || !s_motion.angle_valid) {
         intf_sys_irq_restore(st);
         return APP_MOTION_CMD_STALE_FEEDBACK;
     }
@@ -965,17 +975,12 @@ void app_motion_step(void) {
     app_encoder_rotor_snapshot_t rotor;
     uint16_t raw;
     uint32_t now = intf_clock_get_cycle();
-    bool need_pair = s_motion.calibrating || s_report_tracking
-                     || (s_motion.active
-                         && ((s_motion.mode == APP_MOTION_MODE_POSITION)
-                             || (s_motion.mode == APP_MOTION_MODE_MIT) || s_output_tracking
-                             || s_cogging_output_required));
-    /* 速度/力矩模式只用转子/observer：不读游标 pair，也不做 vernier 解算。
-     * 位置模式、标定以及齿槽自整定的 output-tracking 窗口要求完整 rotor+vernier。 */
-    bool rotor_only = s_motion.active && !s_motion.calibrating
-                      && (s_motion.mode != APP_MOTION_MODE_POSITION)
-                      && (s_motion.mode != APP_MOTION_MODE_MIT) && !s_output_tracking
-                      && !s_cogging_output_required && !s_report_tracking;
+    /* 上报与输出齿槽表是可选消费者，不是速度/力矩闭环的配对硬依赖。 */
+    bool need_pair = s_motion.calibrating || s_output_tracking
+                     || (s_motion.active && (s_motion.mode == APP_MOTION_MODE_POSITION
+                                             || s_motion.mode == APP_MOTION_MODE_MIT));
+    bool rotor_only = s_motion.active && !need_pair && !s_cogging_output_required
+                      && !s_report_tracking;
     bool pair_ok = false;
     float reducer = s_motion_motor_params->reducer_ratio;
     float output_ratio = s_motion_motor_params->encoder.output_ratio;
@@ -1000,12 +1005,18 @@ void app_motion_step(void) {
         }
     }
 
+    if (!pair_ok && (rotor.jumped || rotor.read_failed
+                     || (float)rotor.age_cycles * s_seconds_per_cycle > 74.0e-6f)) {
+        s_motion.sample_failure_count++;
+        motion_reject(APP_MOTION_REASON_SAMPLE);
+        return;
+    }
     /* P0-B：速度环与 FOC 共用 30kHz observer 的轴端速度；无效时退回转子差分。
      * 直读 ISR 发布的 .noncacheable 快照，避免 15kHz 热路径调用 Flash 访问器。 */
     bool observer_speed_ok =
         g_foc_speed_out_valid && foc_finite(g_foc_speed_out_rad_s);
     if (rotor.seq == s_previous_sequence) {
-        if (!rotor_only) {
+        if (pair_ok || need_pair) {
             s_motion.duplicate_count++;
             motion_reject(APP_MOTION_REASON_DUPLICATE);
             return;
@@ -1094,12 +1105,15 @@ void app_motion_step(void) {
         return;
     }
     if (!pair_ok) {
-        angle = s_previous_angle; /* 速度/力矩：保持最后游标角，仅诊断；速度由 observer 提供 */
+        /* 跳过任意长度的配对空窗后，不可再从旧圈号推算。 */
+        s_have_nearest = false;
+        angle = s_motion.shaft_raw_rad;
     } else if (algo_motion_vernier(u, v, s_motion.phase_turns, reducer, output_ratio, &angle,
                                    &vernier_residual)
                == 0) {
         s_vernier_fallback_samples = 0;
-        s_nearest_turn = angle * (reducer / FOC_TWO_PI_F) - u;
+        s_fallback_angle = angle;
+        s_fallback_rotor_turns = u;
         s_have_nearest = true;
         vernier_decoded = true;
     } else {
@@ -1112,24 +1126,22 @@ void app_motion_step(void) {
          * （齿槽输出表自动停注入），速度环继续走 observer，不得阻断命令入口。
          * （2026-10-26 实测：静止落在游标失配区 → 旧逻辑每拍 VERNIER 拒绝 →
          *   feedback 永久 stale → 一切 motion 命令被拒，仅重启可恢复。） */
-        bool vernier_feedback = s_motion.calibrating
-                                || (s_motion.active
-                                    && (s_motion.mode == APP_MOTION_MODE_POSITION
-                                        || s_output_tracking));
-        bool fallback_ok = s_motion.calibrated && s_have_nearest
-                           && ++s_vernier_fallback_samples
-                                  <= APP_MOTION_VERNIER_FALLBACK_MAX_SAMPLES;
-        if (fallback_ok) {
+        if (s_have_nearest && s_vernier_fallback_samples < APP_MOTION_VERNIER_FALLBACK_MAX_SAMPLES) {
+            /* 用转子最短增量跨越 0/1 边界，避免固定圈号导致约 2π/reducer 的跳变。 */
+            s_vernier_fallback_samples++;
             s_motion.vernier_fallback_count++;
-            angle = (s_nearest_turn + u) * (FOC_TWO_PI_F / reducer);
-        } else if (vernier_feedback) {
+            float delta = motion_delta(u - s_fallback_rotor_turns);
+            angle = foc_wrap_2pi(s_fallback_angle + delta * (FOC_TWO_PI_F / reducer));
+            s_fallback_angle = angle;
+            s_fallback_rotor_turns = u;
+        } else if (need_pair) {
             motion_reject(APP_MOTION_REASON_VERNIER);
             return;
         } else {
             /* 非致命降级：角保持上一拍（仅诊断显示）并发布无效；
              * 未使用兜底（无基准或预算耗尽），不计入兜底样本统计 */
             s_vernier_fallback_samples = APP_MOTION_VERNIER_FALLBACK_MAX_SAMPLES;
-            angle = s_previous_angle;
+            angle = s_motion.shaft_raw_rad;
             angle_valid = false;
         }
     }
@@ -1172,8 +1184,10 @@ void app_motion_step(void) {
     s_previous_angle = angle;
     s_previous_cycle = now;
     s_previous_sample_cycle = rotor.timestamp_cycles;
-    s_motion.shaft_rad = foc_wrap_2pi(angle - (s_motion.zero_valid ? s_zero_rad : 0));
-    s_motion.shaft_raw_rad = output_angle_raw;
+    if (angle_valid) {
+        s_motion.shaft_rad = foc_wrap_2pi(angle - (s_motion.zero_valid ? s_zero_rad : 0));
+        s_motion.shaft_raw_rad = output_angle_raw;
+    }
     /* 连续角（行程坐标）：单圈角 unwrap 累积。
      * - 首拍/重基准：以当前单圈角为起点，不继承旧圈数（断电/重标定后绝对圈数无保证）
      * - 失配拍（angle_valid=0）：不更新，避免把兜底/保持角当作真实位移
@@ -1181,7 +1195,7 @@ void app_motion_step(void) {
     {
         float raw_angle = s_motion.shaft_rad;
 
-        if (!s_continuous_valid || angle_valid) {
+        if (angle_valid) {
             bool rebased = false;
 
             (void)algo_motion_continuous_step(
@@ -1190,11 +1204,18 @@ void app_motion_step(void) {
             if (rebased) {
                 s_continuous_rebase_count++;
             }
+            s_continuous_prev_raw = raw_angle;
         }
-        s_continuous_prev_raw = raw_angle;
         s_motion.shaft_continuous_rad = s_shaft_continuous_rad;
         s_motion.continuous_valid = s_continuous_valid;
         s_motion.continuous_rebase_count = s_continuous_rebase_count;
+    }
+    if (!s_continuous_valid && s_motion.active
+        && (s_motion.mode == APP_MOTION_MODE_MIT
+            || (s_motion.mode == APP_MOTION_MODE_POSITION && s_position_multi))) {
+        /* 行程发生跳变，不能将重基准后的单圈位置套入原多圈目标。 */
+        motion_abort(APP_MOTION_REASON_VERNIER);
+        return;
     }
     s_primed = true;
     g_motion_shaft_angle_rad = s_motion.shaft_rad;
@@ -1209,6 +1230,7 @@ void app_motion_step(void) {
     app_cogging_set_motion_active(s_motion.active);
     s_motion.feedback_valid = true;
     s_motion.angle_valid = angle_valid;
+    s_motion.angle_known |= angle_valid;
     s_motion.good_count++;
     s_hold_samples = 0;
     if (!s_motion.active)
@@ -1461,6 +1483,17 @@ void app_motion_set_cogging_output_required(bool required) {
 void app_motion_set_angle_report_required(bool required) {
     uint32_t state = intf_sys_irq_save();
     s_report_tracking = required;
+    intf_sys_irq_restore(state);
+}
+
+void app_motion_get_report(app_motion_report_t* out) {
+    if (out == NULL)
+        return;
+    uint32_t state = intf_sys_irq_save();
+    out->valid = s_motion.calibrated && s_motion.angle_valid && motion_feedback_fresh();
+    out->shaft_rad = s_motion.angle_known ? s_motion.shaft_rad : 0.0f;
+    out->speed_rad_s = s_motion.speed_rad_s;
+    out->output_direction = s_motion.output_direction;
     intf_sys_irq_restore(state);
 }
 

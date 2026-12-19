@@ -153,6 +153,28 @@ void test_motion_mit(void) {
     /* 模式互斥：MIT 运行中不得切到位置模式 */
     CHECK(app_motion_position(1.0f, 0, 0) == APP_MOTION_CMD_MODE_LOCKED);
 
+    /* 20:1，偏移 0.025 圈，连续游标失配，MIT 不得无限使用旧角。 */
+    extern bool g_mock_output_raw_override;
+    extern uint16_t g_mock_output_raw;
+    g_mock_output_raw_override = true;
+    g_mock_output_raw = 1638;
+    for (unsigned i = 0; i < 7500; ++i) {
+        mock_advance_cycle(32000);
+        app_motion_step();
+    }
+    app_motion_get_snapshot(&s);
+    CHECK(s.active && s.angle_valid);
+    mock_advance_cycle(32000);
+    app_motion_step();
+    app_motion_get_snapshot(&s);
+    CHECK(!s.angle_valid && !s.feedback_valid && s.reason == APP_MOTION_REASON_VERNIER);
+    for (unsigned i = 0; i < 300; ++i) {
+        mock_advance_cycle(32000);
+        app_motion_step();
+    }
+    app_motion_get_snapshot(&s);
+    CHECK(!s.active);
+    g_mock_output_raw_override = false;
     /* 退出 */
     CHECK(app_motion_stop() == 0);
     app_foc_disable();
