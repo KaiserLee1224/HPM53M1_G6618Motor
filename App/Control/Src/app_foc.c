@@ -49,6 +49,11 @@ static const app_motor_params_t* s_motor_params; /**< init 期缓存单例地址
 static bool s_speed_observer_ready;
 static bool s_speed_observer_enabled;
 static bool s_speed_observer_valid;
+static float s_observer_period_s;
+static uint32_t s_observer_timestamp;
+static uint32_t s_observer_sequence;
+static bool s_observer_primed;
+static volatile bool s_encoder_loss_latched; /**< 失去换相基准：重新使能前不再出矢量 */
 static float s_omega_m_observer;
 static float s_omega_e_observer;
 static app_foc_angle_source_t s_angle_src;
@@ -201,6 +206,7 @@ static void app_foc_speed_observer_init(void) {
         .max_speed_rad_s = max_speed_rad_s,
     };
 
+    s_observer_period_s = cfg.sample_time_s;
     algo_speed_observer_ctor(&s_speed_observer);
     s_speed_observer_ready = s_speed_observer.init(&s_speed_observer, &cfg) == 0;
     s_speed_observer_enabled = software->speed_observer.enable != 0U;
@@ -208,6 +214,7 @@ static void app_foc_speed_observer_init(void) {
     s_omega_m_observer = 0.0f;
     s_omega_e_observer = 0.0f;
     if (s_speed_observer_ready) {
+        s_observer_primed = false;
         s_speed_observer.reset(&s_speed_observer);
     }
 }
@@ -401,7 +408,9 @@ void app_foc_isr_step(void) {
     bool request_expired = false;
 
     /* 0) 编码器同步采样（唯一运行期 SPI3 读点；每拍执行，与 FOC 状态无关） */
-    (void)app_encoder_sync_sample(t_isr, &enc);
+    bool fresh = app_encoder_sync_sample(t_isr, &enc) == 0 && enc.valid
+                 && !enc.jumped && !enc.read_failed && enc.consecutive_fail == 0U
+                 && enc.age_cycles <= s_enc_max_age_cycles;
 
     if (!s_initialized || s_isr_disabled) {
         return; /* 已停用：无输出，无需计时 */
@@ -419,11 +428,20 @@ void app_foc_isr_step(void) {
 
     /* 0b) 速度/ωe 观测器：每拍用最新原始转子角；坏帧/超龄不更新，速度快照失效 */
     if (s_speed_observer_enabled && s_speed_observer_ready) {
-        bool enc_ok = enc.valid && (enc.consecutive_fail < APP_FOC_ENC_FAIL_TRIP)
-                      && (enc.age_cycles <= s_enc_max_age_cycles) && (isr_dt_s > 0.0f);
-
-        if (enc_ok) {
-            (void)s_speed_observer.step(&s_speed_observer, enc.rad, isr_dt_s, &s_omega_m_observer);
+        bool new_sample = fresh && (!s_observer_primed || enc.seq != s_observer_sequence);
+        if (new_sample) {
+            float dt = s_observer_primed
+                         ? (float)(enc.timestamp_cycles - s_observer_timestamp) * s_sec_per_cycle
+                         : s_observer_period_s;
+            if (dt > 5.0e-3f) {
+                s_observer_primed = false;
+                s_speed_observer.reset(&s_speed_observer);
+                dt = s_observer_period_s;
+            }
+            s_observer_timestamp = enc.timestamp_cycles;
+            s_observer_sequence = enc.seq;
+            s_observer_primed = true;
+            (void)s_speed_observer.step(&s_speed_observer, enc.rad, dt, &s_omega_m_observer);
             /* 参数地址/字段在 init 期已确定；速度/方向变更走既有重初始化路径 */
             float pp = (float)s_motor_params->pole_pairs;
             float dir = s_motor_params->encoder.direction;
@@ -457,62 +475,47 @@ void app_foc_isr_step(void) {
     }
 
     /* 角度：强制角（辨识/开环）或本拍同步采样（与电流同一触发点） */
-    if (s_angle_src == APP_FOC_ANGLE_FORCED) {
+    if (s_encoder_loss_latched) {
+        degraded = true; /* 包括强制角切换；只有 OFF 后重新使能才能恢复 */
+        fault = app_fault_actions_enabled();
+    } else if (s_angle_src == APP_FOC_ANGLE_FORCED) {
         theta_e = foc_wrap_2pi(s_forced_theta);
     } else {
-        bool is_new;
 
         g_foc_enc_age_cycles = enc.age_cycles;
         g_foc_enc_age_us = enc.age_cycles / s_cycles_per_us; /* 32 位硬件除法（非 __udivdi3） */
         g_foc_enc_seq = enc.seq;
 
-        /* age 守卫：同 ISR 采样时恒为 0（防御性保留——采样点若移出本 ISR 即生效） */
-        if (enc.valid && (enc.consecutive_fail < APP_FOC_ENC_FAIL_TRIP)
-            && (enc.age_cycles <= s_enc_max_age_cycles)) {
+        if (fresh && (!s_rotor_seq_primed || enc.seq != s_rotor_seq_last)) {
             s_enc_degraded_streak = 0U;
-            is_new = !s_rotor_seq_primed || (enc.seq != s_rotor_seq_last);
-            if (is_new) {
-                if (s_enc_ts_valid) {
-                    /* 速度 dt 用样本时间戳差（跳变保持/丢样后仍正确） */
-                    frame_dt_s = (float)(enc.timestamp_cycles - s_enc_ts_last) * s_sec_per_cycle;
-                }
-                s_enc_ts_last = enc.timestamp_cycles;
-                s_enc_ts_valid = true;
-                s_rotor_seq_last = enc.seq;
-                s_rotor_seq_primed = true;
-
-                theta_e = s_angle.step(&s_angle, enc.rad, frame_dt_s, &omega_e);
-                s_theta_held = theta_e;
-                s_omega_held = omega_e;
-                s_theta_held_valid = true;
-            } else if (s_theta_held_valid) {
-                theta_e = s_theta_held; /* 跳变保持拍：复用上拍角度，不重复 step */
+            if (s_enc_ts_valid) {
+                frame_dt_s = (float)(enc.timestamp_cycles - s_enc_ts_last) * s_sec_per_cycle;
+            }
+            s_enc_ts_last = enc.timestamp_cycles;
+            s_enc_ts_valid = true;
+            s_rotor_seq_last = enc.seq;
+            s_rotor_seq_primed = true;
+            theta_e = s_angle.step(&s_angle, enc.rad, frame_dt_s, &omega_e);
+            s_theta_held = theta_e;
+            s_omega_held = omega_e;
+            s_theta_held_valid = true;
+        } else {
+            /* 最多保持两拍，且以最后一次真实换相样本的年龄为硬上限。
+             * 之后只给零矢量；持续丢失锁住输出，不因计数回绕或信号恢复自行重启。 */
+            if (s_enc_degraded_streak < APP_FOC_ENC_DEG_TRIP_STREAK
+                && ++s_enc_degraded_streak == APP_FOC_ENC_DEG_TRIP_STREAK) {
+                s_encoder_loss_latched = true;
+                app_foc_current_protect_reason(APP_FOC_PROT_ENC);
+                app_fault_raise(APP_FAULT_ENC_READ);
+            }
+            if (s_theta_held_valid && !s_encoder_loss_latched
+                && s_enc_degraded_streak < APP_FOC_ENC_FAIL_TRIP
+                && (uint32_t)(t_isr - s_enc_ts_last) <= s_enc_max_age_cycles) {
+                theta_e = s_theta_held;
                 omega_e = s_omega_held;
             } else {
-                fault = true;           /* 尚无可用角度 */
-            }
-        } else if (s_theta_held_valid) {
-            /* 时序/质量类不可用（坏帧丢样、超龄、连续失败）：复用保持角继续出矢量
-             * （33µs 级误差可忽略）；连续 ENC_DEG_TRIP_STREAK 拍判定"真失效"事件。
-             * M1（动作全关）：判定只计数、不升级 fault —— 控制输出保持连续。 */
-            theta_e = s_theta_held;
-            omega_e = s_omega_held;
-            s_enc_degraded_streak++;
-            if (s_enc_degraded_streak == APP_FOC_ENC_DEG_TRIP_STREAK) {
-                app_foc_current_protect_reason(APP_FOC_PROT_ENC); /* 判定事件：计数一次 */
-            }
-            if (app_fault_actions_enabled() && (s_enc_degraded_streak >= APP_FOC_ENC_DEG_TRIP_STREAK)) {
-                fault = true;                                     /* 动作开：确认真失效 → 停机 */
-            }
-        } else {
-            /* 尚无可用角度（冷启动首拍/坏帧窗口）：本拍零矢量等待，不停机 */
-            s_enc_degraded_streak++;
-            degraded = true;
-            if (s_enc_degraded_streak == APP_FOC_ENC_DEG_TRIP_STREAK) {
-                app_foc_current_protect_reason(APP_FOC_PROT_ENC);
-            }
-            if (app_fault_actions_enabled() && (s_enc_degraded_streak >= APP_FOC_ENC_DEG_TRIP_STREAK)) {
-                fault = true;
+                degraded = true;
+                fault = s_encoder_loss_latched && app_fault_actions_enabled();
             }
         }
     }
@@ -633,7 +636,7 @@ isr_exit:
     s_execution.sample_sequence++;
     s_execution.timestamp_cycles = t_isr;
     s_execution.epoch = s_current_epoch;
-    s_execution.normal_owner = (s_state == APP_FOC_STATE_READY || s_state == APP_FOC_STATE_RUN)
+    s_execution.normal_owner = !s_encoder_loss_latched && (s_state == APP_FOC_STATE_READY || s_state == APP_FOC_STATE_RUN)
                             && !s_stop_pending && !app_foc_current_vtest_active()
                             && !s_isr_inhibited;
     s_execution.request_expired = request_expired;
@@ -766,8 +769,7 @@ int app_foc_enable(void) {
         return -1;
     const app_motor_params_t* motor = app_motor_params_current();
     const app_software_params_t* software = app_software_params_current();
-    uint16_t raw;
-    bool valid;
+    app_encoder_rotor_snapshot_t rotor;
 
     if (!s_initialized) {
         return -1;
@@ -777,6 +779,9 @@ int app_foc_enable(void) {
     }
     if (s_state == APP_FOC_STATE_FAULT) {
         return -1; /* 需先 app_foc_disable() 回 OFF */
+    }
+    if (s_encoder_loss_latched) {
+        return -4;
     }
     if (s_state != APP_FOC_STATE_OFF) {
         return 0;  /* 已使能：幂等 */
@@ -789,7 +794,8 @@ int app_foc_enable(void) {
     if (!app_adc_is_valid()) {
         return -3; /* ADC 采样链无效 */
     }
-    if ((app_encoder_get_rotor_raw(&raw, &valid, NULL) != 0) || !valid) {
+    if (app_encoder_get_rotor_snapshot(&rotor) != 0 || !rotor.valid || rotor.jumped
+        || rotor.read_failed || rotor.age_cycles > s_enc_max_age_cycles) {
         return -4; /* 编码器无效 */
     }
     if ((motor->pole_pairs == 0U) || (software->control.limits.duty_max <= 0.5f)
@@ -832,6 +838,7 @@ int app_foc_enable(void) {
     app_foc_current_reset();
     s_angle.reset(&s_angle);
     if (s_speed_observer_ready) {
+        s_observer_primed = false;
         s_speed_observer.reset(&s_speed_observer);
     }
     s_speed_observer_valid = false;
@@ -882,6 +889,7 @@ void app_foc_disable(void) {
     s_i_q_ref_cmd = 0.0f;
     s_i_q_ref = 0.0f;
     s_state = APP_FOC_STATE_OFF;
+    s_encoder_loss_latched = false;
     app_foc_revoke_current();
     s_isr_inhibited = false;
     s_emergency_active = false;
@@ -909,6 +917,7 @@ void app_foc_disable(void) {
     app_foc_current_zero_vector(); /* 输出已停：只同步诊断/下次使能占空比 */
     app_foc_current_reset();
     if (s_speed_observer_ready) {
+        s_observer_primed = false;
         s_speed_observer.reset(&s_speed_observer);
     }
     s_speed_observer_valid = false;
@@ -1003,7 +1012,8 @@ int app_foc_submit_current(const app_foc_current_request_t* request) {
         || !foc_finite(request->iq_ref_a))
         return -1;
     uint32_t st = intf_sys_irq_save();
-    if (s_current_source != APP_FOC_CURRENT_SOURCE_MOTION || s_stop_pending || s_isr_inhibited
+    if (s_encoder_loss_latched || s_current_source != APP_FOC_CURRENT_SOURCE_MOTION
+        || s_stop_pending || s_isr_inhibited
         || app_foc_current_vtest_active()
         || (s_state != APP_FOC_STATE_READY && s_state != APP_FOC_STATE_RUN)
         || request->epoch != s_current_epoch) {
@@ -1151,6 +1161,7 @@ void app_foc_get_snapshot(app_foc_current_snapshot_t* out) { app_foc_current_get
 void app_foc_set_speed_observer_enable(bool enable) {
     uint32_t st = intf_sys_irq_save();
     s_speed_observer_enabled = enable;
+    s_observer_primed = false;
     if (!enable) {
         s_speed_observer_valid = false;
     }
@@ -1187,6 +1198,7 @@ int app_foc_calib_begin(void) {
     }
     app_foc_current_reset();                 /* 临界区内：与 ISR 电流环互斥（仅清零积分器） */
     if (s_speed_observer_ready) {
+        s_observer_primed = false;
         s_speed_observer.reset(&s_speed_observer);
     }
     s_speed_observer_valid = false;
@@ -1252,6 +1264,7 @@ void app_foc_calib_end(void) {
         app_foc_angle_history_reset();
         app_foc_current_reset();
         if (s_speed_observer_ready) {
+            s_observer_primed = false;
             s_speed_observer.reset(&s_speed_observer);
         }
         s_speed_observer_valid = false;

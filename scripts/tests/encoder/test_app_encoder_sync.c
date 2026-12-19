@@ -107,6 +107,9 @@ void test_app_encoder_sync(void) {
     CHECK(out.raw == 2010U);
     CHECK(out.seq == 3U);
     CHECK(out.jumped == true);
+    CHECK(out.age_cycles == 20000U);
+    CHECK(app_encoder_sync_sample(140200U, &out) == 1);
+    CHECK(out.age_cycles == 40000U);
 
     /* 计数：每次 sync_sample（已 arm）恰好一次 fetch */
     CHECK(g_encoder_sample_count >= 7U);

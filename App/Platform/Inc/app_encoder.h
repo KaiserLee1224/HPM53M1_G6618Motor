@@ -110,7 +110,7 @@ void app_encoder_get_pair_stats(app_encoder_pair_stats_t* out);
 /**
  * @brief ADC0 ISR唯一取帧点：转子快照 + 游标取帧 + 完整配对发布。
  * @param now_cycles 本拍时刻 [cycle]（样本时间戳；同拍常量偏移不影响速度 dt）
- * @param out 输出本拍快照（age_cycles = 0）
+ * @param out 输出本拍快照（仅新样本 age_cycles = 0）
  * @return 0 = 接受；1 = 跳变保持（发布值不变）；-1 = 读失败/连续失败/未启用（out->valid 视策略）
  * @note 转子保持原有有界等待；游标零等待，失败只令配对无效，不改变转子返回值。
  */

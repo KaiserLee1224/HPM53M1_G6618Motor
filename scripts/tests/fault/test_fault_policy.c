@@ -46,6 +46,21 @@ static void setup(void) {
 }
 
 void test_fault_policy_defaults(void) {
+    extern void mock_enc_set_error_count(uint32_t);
+    extern void mock_set_sequence(uint32_t);
+    mock_enc_set_error_count(0);
+    setup();
+    /* 两路 mock 各 +1，单窗共 2，不得将不同 tick 或启动静默期累加到 3。 */
+    for (uint32_t i = 1; i <= APP_FAULT_SETTLE_TICKS_DEFAULT + 3; ++i) {
+        mock_set_sequence(i);
+        mock_enc_set_error_count(i);
+        app_fault_tick();
+        CHECK(!(app_fault_get_latched() & APP_FAULT_ENC_READ));
+    }
+    mock_enc_set_error_count(APP_FAULT_SETTLE_TICKS_DEFAULT + 5);
+    app_fault_tick();
+    CHECK(app_fault_get_latched() & APP_FAULT_ENC_READ);
+    mock_enc_set_error_count(0);
     setup();
 
     /* ① 设计表（不随台架开关变化） */

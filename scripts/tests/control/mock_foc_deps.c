@@ -63,8 +63,16 @@ static void mock_fill_rotor(app_encoder_rotor_snapshot_t* out) {
     out->valid = true;
 }
 int g_mock_rotor_fail;
+int g_mock_rotor_held;
 int app_encoder_sync_sample(uint32_t now_cycles, app_encoder_rotor_snapshot_t* out) {
-    (void)now_cycles;
+    if (g_mock_rotor_held) {
+        mock_fill_rotor(out);
+        out->jumped = true;
+        out->consecutive_fail = 1U;
+        out->age_cycles = 16000U;
+        out->timestamp_cycles = now_cycles - out->age_cycles;
+        return 1;
+    }
     if (g_mock_rotor_fail) {
         memset(out, 0, sizeof(*out));
         out->valid = false;
@@ -72,6 +80,7 @@ int app_encoder_sync_sample(uint32_t now_cycles, app_encoder_rotor_snapshot_t* o
     }
     s_rotor_seq++;
     mock_fill_rotor(out);
+    out->timestamp_cycles = now_cycles;
     return 0;
 }
 int app_encoder_get_rotor_snapshot(app_encoder_rotor_snapshot_t* out) {
