@@ -25,6 +25,7 @@ void test_motion_stall_hold_cmd(void) {
     CHECK(app_motion_speed(1.0f) != APP_MOTION_CMD_HOLD);
 
     g_mock_fault_latched = APP_FAULT_STALL;
+    CHECK(app_motion_prepare_mode_switch() == APP_MOTION_CMD_HOLD);
     CHECK(app_motion_speed(1.0f) == APP_MOTION_CMD_HOLD);
     CHECK(app_motion_torque(0.1f) == APP_MOTION_CMD_HOLD);
     CHECK(app_motion_position(0.1f, 0.0f, 0.0f) == APP_MOTION_CMD_HOLD);
@@ -33,6 +34,7 @@ void test_motion_stall_hold_cmd(void) {
 
     /* warn-only：policy=WARN → 不冻结、不返回 HOLD */
     g_mock_fault_stall_policy = APP_FLT_ACT_WARN;
+    CHECK(app_motion_prepare_mode_switch() == APP_MOTION_CMD_OK);
     CHECK(app_motion_speed(1.0f) != APP_MOTION_CMD_HOLD);
 
     g_mock_fault_latched = 0U;

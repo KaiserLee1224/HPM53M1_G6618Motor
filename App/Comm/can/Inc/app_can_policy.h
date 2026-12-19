@@ -31,7 +31,7 @@ typedef enum {
     APP_CAN_DM_ACT_POSITION,     /**< app_motion_position_limited()（位置速度模式） */
     APP_CAN_DM_ACT_VELOCITY,     /**< app_motion_speed() */
     APP_CAN_DM_ACT_FORCE_POS,    /**< app_motion_position_limited()（力位混控） */
-    APP_CAN_DM_ACT_RELEASE_OUTPUT, /**< app_motion_release_output()，本帧不执行 */
+    APP_CAN_DM_ACT_RELEASE_OUTPUT, /**< app_motion_prepare_mode_switch()，HOLD 时拒绝 */
 } app_can_dm_action_t;
 
 /** @brief FOC 状态数值（与 app_foc_state_t 对齐，避免策略层依赖 Control） */

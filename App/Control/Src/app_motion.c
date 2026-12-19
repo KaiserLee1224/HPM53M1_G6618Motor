@@ -574,14 +574,30 @@ int app_motion_save(void) {
     intf_sys_irq_restore(st);
     return app_param_store(APP_PARAM_KEY_MOTION, &record, sizeof(record));
 }
-int app_motion_release_output(void) {
-    uint32_t st = intf_sys_irq_save();
+/** @brief 撤销当前运动输出；调用者持有临界区。 */
+static void motion_release_locked(void) {
     motion_clear_output(APP_MOTION_REASON_NONE);
     app_foc_current_request_t request = {0, 0, ++s_request_sequence, s_epoch, true};
     (void)app_foc_submit_current(&request);
-    intf_sys_irq_restore(st);
+}
+
+int app_motion_release_output(void) {
+    uint32_t state = intf_sys_irq_save();
+    motion_release_locked();
+    intf_sys_irq_restore(state);
     return 0;
 }
+
+int app_motion_prepare_mode_switch(void) {
+    uint32_t state = intf_sys_irq_save();
+    bool hold = motion_hold_latched();
+    if (!hold) {
+        motion_release_locked();
+    }
+    intf_sys_irq_restore(state);
+    return hold ? APP_MOTION_CMD_HOLD : APP_MOTION_CMD_OK;
+}
+
 int app_motion_gains(float kp, float ki, float coulomb_nm, float viscous_nm_per_rad_s) {
     /* Kv 允许负值：Stribeck 拟合斜率（摩擦随速度下降）是合法物理量 */
     if (!foc_finite(kp) || !foc_finite(ki) || !foc_finite(coulomb_nm)

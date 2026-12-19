@@ -310,8 +310,11 @@ static void can_process_rx(void) {
         }
 
         if (action == APP_CAN_DM_ACT_RELEASE_OUTPUT) {
-            (void)app_motion_release_output();
-            s_stats.mode_switch++;
+            if (app_motion_prepare_mode_switch() == APP_MOTION_CMD_OK) {
+                s_stats.mode_switch++;
+            } else {
+                s_stats.rejected++;
+            }
         } else if (action != APP_CAN_DM_ACT_DROP) {
             can_exec_action(action, &frame);
         } else {

@@ -28,7 +28,7 @@ volatile uint32_t g_fault_state __attribute__((section(".noncacheable.bss")));
 volatile uint32_t g_fault_codes __attribute__((section(".noncacheable.bss")));
 volatile uint32_t g_fault_latched __attribute__((section(".noncacheable.bss")));
 
-#define APP_FAULT_EVENT_COUNT (14U) /* bit0..13 事件计数 */
+#define APP_FAULT_EVENT_COUNT APP_FAULT_CODE_COUNT
 #define APP_FAULT_OC_COUNT    (3U)
 
 /**

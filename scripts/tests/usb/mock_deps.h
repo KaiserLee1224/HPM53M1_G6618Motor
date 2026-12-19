@@ -45,7 +45,7 @@ typedef struct {
     int motion_rc;
     int motion_call;    /**< 0=无, 1=torque, 2=speed, 3=position */
     float motion_arg;   /**< 最近一次设定值（已换算为设备单位） */
-    int release_count;  /**< app_motion_release_output 调用次数 */
+    int release_count;  /**< 成功释放输出的次数 */
 
     /* 快照 */
     app_foc_current_snapshot_t foc_snap;

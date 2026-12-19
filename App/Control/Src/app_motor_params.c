@@ -31,7 +31,7 @@ int app_motor_params_load(app_motor_params_t* out) {
         return -1;
     }
     *out = g_motor_params_factory;
-    /* load_inertia 追加在结构体末尾：旧记录按前缀迁移，新字段保持 YAML 出厂默认。 */
+    /* load_inertia 和 protection 依次追加在结构体末尾：旧记录按前缀迁移，新字段保持 YAML 出厂默认。 */
     return app_param_record_load_prefix(
         APP_PARAM_KEY_MOTOR_PARAMS, out, sizeof(*out), APP_MOTOR_PARAMS_V1_SIZE, 1U);
 }

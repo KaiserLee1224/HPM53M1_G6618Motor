@@ -14,10 +14,12 @@
 
 #include <stddef.h>
 
-static const char* const s_action_names[] = {"warn", "derate", "stop", "trip"};
+static const char* const s_action_names[] = {"warn", "derate", "hold", "stop", "trip"};
+_Static_assert(sizeof(s_action_names) / sizeof(s_action_names[0]) == APP_FLT_ACT_TRIP + 1U,
+               "RTT fault action labels must match the action enum");
 
 static const char* app_debug_fault_action_name(app_fault_action_t act) {
-    return (act <= APP_FLT_ACT_TRIP) ? s_action_names[(uint8_t)act] : "?";
+    return ((unsigned)act <= APP_FLT_ACT_TRIP) ? s_action_names[(uint8_t)act] : "?";
 }
 
 static const char* const s_state_names[] = {
@@ -28,7 +30,7 @@ static const char* const s_state_names[] = {
 };
 
 void app_debug_fault_dump(void) {
-    uint16_t cnt[10] = {0};
+    uint16_t cnt[APP_FAULT_CODE_COUNT] = {0};
     uint16_t wdog_lo = 0U;
     uint16_t wdog_hi = 0U;
 
@@ -41,11 +43,14 @@ void app_debug_fault_dump(void) {
         (state < 4U) ? s_state_names[state] : "?", (unsigned)app_fault_get_codes(),
         (unsigned)app_fault_get_latched(), (unsigned)app_fault_get_first());
 
-    app_fault_get_event_counts(cnt, 10U);
+    app_fault_get_event_counts(cnt, APP_FAULT_CODE_COUNT);
     app_debug_printf(
         "[FLT] cnt: F_U=%u F_V=%u F_W=%u S_U=%u S_V=%u S_W=%u OV=%u UV=%u TO=%u ENC=%u\r\n",
         (unsigned)cnt[0], (unsigned)cnt[1], (unsigned)cnt[2], (unsigned)cnt[3], (unsigned)cnt[4],
         (unsigned)cnt[5], (unsigned)cnt[6], (unsigned)cnt[7], (unsigned)cnt[8], (unsigned)cnt[9]);
+
+    app_debug_printf("[FLT] cnt: OC_TRIP=%u COMM_TIMEOUT=%u STALL=%u THERMAL=%u\r\n",
+                     (unsigned)cnt[10], (unsigned)cnt[11], (unsigned)cnt[12], (unsigned)cnt[13]);
 
     /* 自动重臂次数：命中后驱动会关该通道中断，重臂是否真的执行过只能从计数判断 */
     app_debug_printf("[FLT] wdog rearm: U=%u V=%u W=%u | raw win=[%u,%u]\r\n",

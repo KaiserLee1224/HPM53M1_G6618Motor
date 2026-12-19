@@ -536,6 +536,15 @@ static void test_ctrl_mode(void) {
                    &rlen) == MP_STATUS_OK);
     CHECK(g_mock.release_count == 2);
 
+    /* HOLD 生效时，跨模式不能通过 SET_MODE 撤掉已有保持转矩。 */
+    g_mock.motion_rc = APP_MOTION_CMD_HOLD;
+    CHECK(transact(MP_CMD_CTRL_CMD, 37U, req, ctrl_req(MP_CTRL_SET_MODE, bits.f, req), &resp,
+                   &rlen) == MP_STATUS_LOCKED);
+    CHECK(g_mock.release_count == 2);
+    CHECK(transact(MP_CMD_CTRL_CMD, 38U, req, ctrl_req(MP_CTRL_STOP, 0.0f, req), &resp,
+                   &rlen) == MP_STATUS_OK);
+    g_mock.motion_rc = 0;
+
     /* 数值 2.0 不是合法编码 */
     CHECK(transact(MP_CMD_CTRL_CMD, 35U, req, ctrl_req(MP_CTRL_SET_MODE, 2.0f, req), &resp,
                    &rlen) == MP_STATUS_BAD_PARAM);

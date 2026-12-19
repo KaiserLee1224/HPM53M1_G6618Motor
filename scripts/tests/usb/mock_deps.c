@@ -195,7 +195,9 @@ int app_motion_position(float position_rad, float vel_ff_rad_s, float torque_ff_
     return g_mock.motion_rc;
 }
 
-int app_motion_release_output(void) {
+int app_motion_prepare_mode_switch(void) {
+    if (g_mock.motion_rc != APP_MOTION_CMD_OK)
+        return g_mock.motion_rc;
     g_mock.release_count++;
     return 0;
 }

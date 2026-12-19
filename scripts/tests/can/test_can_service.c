@@ -19,7 +19,8 @@
 
 static intf_can_irq_callback_t s_irq;
 static unsigned s_pending, s_sent, s_commands;
-static bool s_valid;
+static bool s_valid, s_hold;
+static unsigned s_release_count;
 static app_software_params_t s_software;
 static app_motor_params_t s_motor;
 static uint32_t s_fault;
@@ -81,7 +82,8 @@ bool app_analog_signal_ntc_temp_c(adc_channel_t ch, float* value) {
 }
 void app_motion_get_snapshot(app_motion_snapshot_t* out) { *out = (app_motion_snapshot_t){0}; }
 void app_motion_get_report(app_motion_report_t* out) {
-    *out = (app_motion_report_t){.valid=s_valid, .shaft_rad=1, .output_direction=1, .speed_rad_s=2};
+    *out = (app_motion_report_t){.valid=s_valid, .active=s_hold,
+                                  .mode=APP_MOTION_MODE_POSITION, .shaft_rad=1, .output_direction=1, .speed_rad_s=2};
 }
 int app_motion_speed(float value) {
     CHECK(value == (float)(13U - s_commands));
@@ -89,7 +91,10 @@ int app_motion_speed(float value) {
     return 0;
 }
 int app_motion_stop(void) { return 0; }
-int app_motion_release_output(void) { return 0; }
+int app_motion_release_output(void) { ++s_release_count; return 0; }
+int app_motion_prepare_mode_switch(void) {
+    return s_hold ? APP_MOTION_CMD_HOLD : app_motion_release_output();
+}
 int app_motion_mit(float pos, float vel, float kp, float kd, float torque) {
     (void)pos; (void)vel; (void)kp; (void)kd; (void)torque; return 0;
 }
@@ -153,5 +158,16 @@ void test_can_service(void) {
     s_now += 2U;
     app_can_service_step();
     CHECK(s_fault == APP_FAULT_COMM_TIMEOUT);
+    /* HOLD 生效时从位置切换速度：保留原输出，不计为成功切换。 */
+    s_hold = true;
+    s_rx_id = 0x131;
+    s_pending = 1;
+    app_can_service_get_stats(&stats);
+    uint32_t before = stats.rejected;
+    s_irq(3, INTF_CAN_EVENT_RX_FIFO0_NEW_MSG, NULL);
+    app_can_service_step();
+    app_can_service_get_stats(&stats);
+    CHECK(s_release_count == 0 && stats.mode_switch == 0);
+    CHECK(stats.rejected == before + 1U);
     app_can_deinit();
 }

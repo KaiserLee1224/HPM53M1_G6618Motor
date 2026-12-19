@@ -139,6 +139,10 @@ int app_motion_zero_at(float target_rad);
 int app_motion_save(void);
 /** @brief 释放motion输出（零力矩请求并退出驱动）；不改变FOC状态/桥 */
 int app_motion_release_output(void);
+/** @brief 通信切换模式前释放输出；与 HOLD 判定在同一临界区，停机不走此入口。
+ * @return 0 成功，APP_MOTION_CMD_HOLD 表示保持现有输出并拒绝切换。
+ */
+int app_motion_prepare_mode_switch(void);
 /** @brief 配置速度增益kp/ki与摩擦前馈Tc/Kv（轴端），不驱动时可改，写透参数单例 */
 int app_motion_gains(float kp, float ki, float coulomb_nm, float viscous_nm_per_rad_s);
 /** @brief 轴端模型转矩Nm（用户坐标；正=出轴正方向），电流硬限制 */

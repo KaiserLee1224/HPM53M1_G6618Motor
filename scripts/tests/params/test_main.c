@@ -204,10 +204,23 @@ static void test_motor_params_load_inertia_migration(void) {
     CHECK(out.reducer_ratio == 25.0f);
     CHECK(out.load_inertia_kgm2 == def->load_inertia_kgm2);
 
+    /* v0.1.2 host-tool 有负载惯量，无 protection。升级不得丢失前缀或清空保护阈值。 */
+    legacy.load_inertia_kgm2 = 0.033f;
+    legacy.protection.thermal_tau_s = 1.0f;
+    CHECK(app_param_record_store(APP_PARAM_KEY_MOTOR_PARAMS, &legacy,
+                                 offsetof(app_motor_params_t, protection), 1U) == 0);
+    CHECK(app_motor_params_load(&out) == 0);
+    CHECK(out.reducer_ratio == 25.0f && out.load_inertia_kgm2 == legacy.load_inertia_kgm2);
+    CHECK(out.protection.thermal_tau_s == def->protection.thermal_tau_s);
+    CHECK(out.protection.stall_ms == def->protection.stall_ms && out.protection.stall_ms > 0U);
+    CHECK(out.protection.regen_i_max_a == def->protection.regen_i_max_a);
+
+    app_motor_params_mutable()->protection.stall_ms = 550U;
     app_motor_params_mutable()->load_inertia_kgm2 = 0.02f;
     CHECK(app_motor_params_store() == 0);
     CHECK(app_motor_params_load(&out) == 0);
     CHECK(out.load_inertia_kgm2 == 0.02f);
+    CHECK(out.protection.stall_ms == 550U);
 }
 
 int main(void) {

@@ -748,7 +748,7 @@ static uint16_t proto_ctrl(const uint8_t *payload, uint16_t len, uint8_t *out) {
         }
         app_motion_get_snapshot(&snap);
         if (snap.mode != (app_motion_mode_t) (mode - 1U)) {
-            (void) app_motion_release_output();
+            return proto_status_only(out, proto_motion_status(app_motion_prepare_mode_switch()));
         }
         return proto_status_only(out, MP_STATUS_OK);
     }
