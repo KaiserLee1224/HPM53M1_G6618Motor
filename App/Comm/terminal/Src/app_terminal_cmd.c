@@ -156,7 +156,8 @@ static const app_terminal_fault_bit_t s_fault_bits[] = {
     {APP_FAULT_OC_SLOW_V, "OC_SLOW_V"}, {APP_FAULT_OC_SLOW_W, "OC_SLOW_W"},
     {APP_FAULT_VBUS_OV, "VBUS_OV"},     {APP_FAULT_VBUS_UV, "VBUS_UV"},
     {APP_FAULT_ADC_TIMEOUT, "ADC_TMO"}, {APP_FAULT_ENC_READ, "ENC_ERR"},
-    {APP_FAULT_OC_TRIP, "OC_TRIP"},
+    {APP_FAULT_OC_TRIP, "OC_TRIP"},     {APP_FAULT_COMM_TIMEOUT, "COMM_TMO"},
+    {APP_FAULT_STALL, "STALL"},         {APP_FAULT_THERMAL, "THERMAL"},
 };
 
 void app_terminal_cmd_fault_codes_text(uint32_t codes, char* out, size_t out_size) {
@@ -223,10 +224,11 @@ static const app_terminal_fault_code_t s_fault_code_names[] = {
     {"OC_SLOW_V", APP_FAULT_OC_SLOW_V},   {"OC_SLOW_W", APP_FAULT_OC_SLOW_W},
     {"VBUS_OV", APP_FAULT_VBUS_OV},       {"VBUS_UV", APP_FAULT_VBUS_UV},
     {"ADC_TMO", APP_FAULT_ADC_TIMEOUT},   {"ENC_ERR", APP_FAULT_ENC_READ},
-    {"OC_TRIP", APP_FAULT_OC_TRIP},
+    {"OC_TRIP", APP_FAULT_OC_TRIP},       {"COMM_TIMEOUT", APP_FAULT_COMM_TIMEOUT},
+    {"STALL", APP_FAULT_STALL},           {"THERMAL", APP_FAULT_THERMAL},
 };
 
-static const char* const s_action_names[] = {"warn", "derate", "stop", "trip"};
+static const char* const s_action_names[] = {"warn", "derate", "hold", "stop", "trip"};
 
 const char* app_terminal_cmd_fault_action_name(uint8_t act) {
     return (act <= (uint8_t)APP_FLT_ACT_TRIP) ? s_action_names[act] : "?";
@@ -283,7 +285,7 @@ static int fault_code_parse(const char* text, uint32_t* code) {
 }
 
 static int fault_action_parse(const char* text, app_fault_action_t* act) {
-    for (uint8_t i = 0U; i < 4U; i++) {
+    for (uint8_t i = 0U; i < (uint8_t)(sizeof(s_action_names) / sizeof(s_action_names[0])); i++) {
         if (strcmp(text, s_action_names[i]) == 0) {
             *act = (app_fault_action_t)i;
             return 0;
@@ -293,7 +295,7 @@ static int fault_action_parse(const char* text, app_fault_action_t* act) {
 }
 
 /**
- * @brief fault policy show | <code> <warn|derate|stop|trip> ；fault inject <code> on|off
+ * @brief fault policy show | <code> <warn|derate|hold|stop|trip> ；fault inject <code> on|off
  */
 int app_terminal_cmd_fault_action_cmd(chry_shell_t* csh, int argc, char** argv) {
     if (strcmp(argv[1], "protect") == 0) {
@@ -343,7 +345,7 @@ int app_terminal_cmd_fault_action_cmd(chry_shell_t* csh, int argc, char** argv) 
 
             if ((fault_code_parse(argv[2], &code) != 0) || (argc < 4)
                 || (fault_action_parse(argv[3], &act) != 0)) {
-                return app_terminal_cmd_usage(csh, "fault policy <code> <warn|derate|stop|trip>");
+                return app_terminal_cmd_usage(csh, "fault policy <code> <warn|derate|hold|stop|trip>");
             }
             app_fault_set_policy(code, act);
             csh_printf(csh, "OK: policy 0x%08X = %s (RAM)\r\n", (unsigned)code,

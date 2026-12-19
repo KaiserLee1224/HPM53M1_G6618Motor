@@ -3,14 +3,14 @@
 | 项目     | 内容                                                                                         |
 | :------- | :------------------------------------------------------------------------------------------- |
 | 适用对象 | HPM53M1 + G6618 电机（50:1 减速器）                                                          |
-| 适用固件 | `HPM53M1_G6618Motor`，按 `feat/host-tool@7dd24cd` 核对 |
+| 适用固件 | `HPM53M1_G6618Motor`，按 `v1.0.0` 核对 |
 | 物理通道 | USB0 复合设备 `34B7:6618` 的 CDC ACM（接口 1/2），CherrySH 文本命令 |
 | 提示符   | `G6618@G6618:/$`（旧版截图的用户名为 `HPM53M1`） |
 | 角色     | 调试、标定、参数整定；**CAN 运行时控制见 [can-protocol_v0.1.1.md](can-protocol_v0.1.1.md)** |
 
 ![1793715482879](image/usb-terminal_v0.1.1/1793715482879.png)
 
-> 接口 0 是上位机使用的 [WinUSB bulk 二进制协议](../Gui/protocol/protocol_spec.md)，不解析下列命令。本文依据 [终端实现](../App/Comm/terminal/Src/)；旧 `feat/foc-v1@0359371` 的保护扩展未合入当前分支，不能混用两版命令表。
+> 接口 0 是上位机使用的 [WinUSB bulk 二进制协议](../Gui/protocol/protocol_spec.md)，不解析下列命令。本文依据 [终端实现](../App/Comm/terminal/Src/)。
 
 ---
 
@@ -192,7 +192,7 @@ fault show                          # 故障快照与策略
 fault clear                         # 条件满足时清锁存
 fault protect [on|off]              # 动作总开关（运行期 RAM）
 fault policy [show]                 # design/live 动作表
-fault policy <code> <warn|derate|stop|trip>
+fault policy <code> <warn|derate|hold|stop|trip>
 fault inject <code> on|off          # 台架注入（不经物理阈值）
 ```
 
@@ -203,10 +203,11 @@ OC_FAST_U / OC_FAST_V / OC_FAST_W
 OC_SLOW_U / OC_SLOW_V / OC_SLOW_W
 VBUS_OV / VBUS_UV
 ADC_TMO / ENC_ERR / OC_TRIP
+COMM_TIMEOUT / STALL / THERMAL
 ```
 
-- 当前版 `fault policy` / `fault inject` 的名称表不含 `COMM_TIMEOUT`；可从故障位图和 `can` 观察超时。旧 `0359371` 才将 `COMM_TIMEOUT`、`STALL`、`THERMAL` 加入名称表，并提供 HOLD 策略。
-- `fault clear` 经 `app_debug_fault_clear()` 调用 `app_fault_clear()` 复检故障条件，不会代替停机；当前 CAN 清故障另有 FOC OFF 检查。
+动作级别：`warn | derate | hold | stop | trip`。`hold` 只对 STALL 有意义：冻结当前指令并
+拒绝新运动命令，**不卸力**。清故障前先排除触发原因，清除 HOLD 后原目标可能继续执行。
 
 ### 4.6 `profiler dump`
 
@@ -363,6 +364,7 @@ position: sp vel_cmd err
 travel: pos sp valid rebase
 diag: now cur tgt vff gain
 mit: kp kd err tq sat gsat eclamp
+protect: hold regen p_allow t_mod i_lim speed_tgt
 reject: sample duplicate vernier timing margin
 ```
 
@@ -472,6 +474,10 @@ param save
 - CDC `param reset`：FOC OFF；只改 RAM，**不写 flash**。重置全部或 motor 会清编码器标定标志。注意：bulk 的 `PARAM_RESET` 会立即尝试写入 motor 和 software，两者不等价。
 - `software.storage` 是编译期策略：`keep` 用 flash；`reset` 忽略已存参数、SPRM/MPRM 回 YAML 并写回、清 FCUR；`override` 仅 SPRM 本次用 YAML，不写回 SPRM。
 - 单改某一项（例如 MIT 增益）建议 `param set` + `param save`，不要整体 `reset software`。
+- 保护模型参数在 `motor.protection.*`（热降额 / 堵转 / 再生，MPRM 持久化）：
+  `thermal_t_lower_c`、`thermal_t_upper_c`、`thermal_t_trip_c`、`thermal_tau_s`、
+  `stall_vel_rad_s`、`stall_vel_floor_rad_s`、`stall_iq_ratio`、`stall_ms`、
+  `regen_i_max_a`、`regen_vbus_start_v`、`regen_vbus_stop_v`、`regen_omega_min_rad_s`。
 
 ---
 
@@ -538,7 +544,8 @@ fault show           # 确认已解除，再决定是否重新使能
 5. **`motion off` 与 `foc off` 都会走到 OFF + 关 +12V**；`motion off` 额外先撤销运动输出，
    `foc off` 直接对 FOC 发起软停。高速时两者都可能需要数秒。
 6. **`motor iq/id` 需要 DIRECT 电流源**；跑过 motion 后先 `motion off`，必要时 `foc off` + `motion direct`。
-7. **`COMM_TIMEOUT` 不在 `fault policy/inject` 名称表**；通信看门狗只能由实际超时触发。
+7. **`COMM_TIMEOUT` / `STALL` / `THERMAL` 已加入 `fault policy/inject` 名称表**；
+   `STALL` 的默认动作是 `hold`，`THERMAL` 是 `trip`。
 8. **`storage: keep` 时 flash 覆盖 YAML**；改参数后必须 `param save`，否则重启回旧值。
 9. **MIT 默认开启**，但需要已标定、FOC READY/RUN、位置误差 ≤90°。
 10. **`adc diag` 需连续两次、间隔 <8.9 s**（32 位 cycle 回绕）。

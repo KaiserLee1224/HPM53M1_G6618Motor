@@ -54,6 +54,22 @@ motor:
     direction: 1.0                # FOC/编码器方向（仅 ±1；cal encoder 覆盖）；出轴方向见 software.motion.output_direction
     electrical_offset_valid: false # 0=未确认标定（仅告警，不拒绝命令）；cal encoder apply/FENC 恢复置 1
 
+  # ── 驱动保护模型（热降额 / 堵转 / 再生）─────────────────────────────────────
+  # 追加在 MPRM 末尾：旧记录按前缀迁移，本段未保存时使用以下出厂值。
+  protection:
+    thermal_t_lower_c: 100.0        # [℃] 热降额起点（低于此值不改变电流上限）
+    thermal_t_upper_c: 130.0        # [℃] 热降额终点（此后保持 i_rated_a）
+    thermal_t_trip_c: 150.0         # [℃] 热 TRIP（0 = 关闭；唯一允许卸力的例外）
+    thermal_tau_s: 115.0            # [s] 一阶热模型时间常数（由 10s/2s 手册点拟合）
+    stall_vel_rad_s: 1.0            # [rad/s] 堵转判据：命令速度下限（轴端）
+    stall_vel_floor_rad_s: 0.1      # [rad/s] 堵转判据：反馈速度上限（轴端）
+    stall_iq_ratio: 0.9             # [0,1] 堵转判据：iq / i_limit 下限
+    stall_ms: 300                   # [ms] 堵转判据：持续时间
+    regen_i_max_a: 4.0              # [A] 再生母线电流上限（0 = 关闭）
+    regen_vbus_start_v: 30.0        # [V] 再生限幅起点（24V 系统；须 < 35V）
+    regen_vbus_stop_v: 35.0         # [V] 再生限幅终点（转矩→0；须 < vbus_ov_v）
+    regen_omega_min_rad_s: 1.0      # [rad/s] 再生功率换算的最小 |ω|
+
 hardware:
   # ============================================================================
   # hardware.yaml — 硬件电路参数（出厂默认初值）

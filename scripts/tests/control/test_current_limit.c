@@ -52,3 +52,40 @@ void test_current_limit(void) {
     app_foc_current_init();
     CHECK_NEAR(app_foc_current_get_i_limit(), 24.3f, 1e-5f);
 }
+
+/**
+ * @brief 热模型限值与 boost/连续限幅取 min
+ */
+void test_current_limit_thermal(void) {
+    extern float g_mock_thermal_limit_a;
+    app_software_params_t* sw = app_software_params_mutable();
+
+    mock_params_reset();
+    sw->control.limits.i_q_max_a = 30.0f;
+    sw->i_q_continuous_a = 24.3f;
+    sw->i_q_boost_time_s = 2.0f;
+    sw->i_q_boost_recover_time_s = 10.0f;
+    sw->i_q_boost_recover_ratio = 0.9f;
+    g_mock_thermal_limit_a = 0.0f;
+    app_foc_current_init();
+    CHECK_NEAR(app_foc_current_get_i_limit(), 30.0f, 1e-5f);
+
+    /* 热限值低于 boost → 取热限值 */
+    g_mock_thermal_limit_a = 12.0f;
+    CHECK_NEAR(app_foc_current_get_i_limit(), 12.0f, 1e-5f);
+
+    /* 热限值更高 → 不改变原限幅 */
+    g_mock_thermal_limit_a = 100.0f;
+    CHECK_NEAR(app_foc_current_get_i_limit(), 30.0f, 1e-5f);
+
+    /* 0 = 未初始化/关闭 → 不限制 */
+    g_mock_thermal_limit_a = 0.0f;
+    CHECK_NEAR(app_foc_current_get_i_limit(), 30.0f, 1e-5f);
+
+    /* boost 关闭时同样与连续限幅取 min */
+    sw->i_q_boost_time_s = 0.0f;
+    g_mock_thermal_limit_a = 20.0f;
+    app_foc_current_init();
+    CHECK_NEAR(app_foc_current_get_i_limit(), 20.0f, 1e-5f);
+    g_mock_thermal_limit_a = 0.0f;
+}

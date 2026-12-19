@@ -10,6 +10,7 @@
 #include "app_fault.h"
 #include "app_foc_current.h"
 #include "app_foc.h"
+#include "app_thermal.h"
 
 #include "app_3phase_inverter.h"
 #include "intf_clock.h"
@@ -383,8 +384,11 @@ void app_foc_current_limit_update(float current_a, float dt_s) {
 APP_ATTR_RAMFUNC
 float app_foc_current_get_i_limit(void) {
     /* 保护动作层的 DERATE 倍率在此乘入 → 经既有路径自动传播到 FOC 电流矢量限幅
-     * 与 motion 转矩上限（两者都读本函数），无需各自改动。无 DERATE 时 = 1.0。 */
+     * 与 motion 转矩上限（两者都读本函数），无需各自改动。无 DERATE 时 = 1.0。
+     * 热模型限值同样在此取 min：30 kHz 电流环与 15 kHz motion 共用同一口径。 */
     float scale;
+    float limit;
+    float thermal;
 
     if (!s_i_limit_ready) {
         return 0.0f;
@@ -392,9 +396,15 @@ float app_foc_current_get_i_limit(void) {
     scale = app_fault_get_limit_scale();
     if ((s_i_limit_boost_time_s > 0.0f) && (s_i_limit_boost_a > s_i_limit_continuous_a)
         && (s_i_limit_credit > 0.0f)) {
-        return s_i_limit_boost_a * scale;
+        limit = s_i_limit_boost_a * scale;
+    } else {
+        limit = s_i_limit_continuous_a * scale;
     }
-    return s_i_limit_continuous_a * scale;
+    thermal = app_thermal_get_limit_a();
+    if ((thermal > 0.0f) && (thermal < limit)) {
+        limit = thermal;
+    }
+    return limit;
 }
 
 void app_foc_current_reset(void) {

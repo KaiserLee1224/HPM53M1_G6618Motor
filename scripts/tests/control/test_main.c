@@ -13,6 +13,7 @@ int g_checks = 0;
 int g_fails = 0;
 
 void test_current_limit(void);
+void test_current_limit_thermal(void);
 void test_foc_current_integration(void);
 void test_foc_model_apply(void);
 void test_foc_model_apply_enable(void);
@@ -67,6 +68,7 @@ void test_motion_sample_time(void);
 void test_motion_restore_validation(void);
 void test_motion_wrap_direction(void);
 void test_motion_hold(void);
+void test_motion_stall_hold_cmd(void);
 void test_motion_anti_windup(void);
 void test_motion_cmd_status(void);
 void test_motion_friction_feedforward(void);
@@ -98,6 +100,7 @@ void test_friction_identify_diagnostics(void);
 int main(void) {
     printf("Control host tests\n");
     test_current_limit();
+    test_current_limit_thermal();
     test_foc_current_integration();
     test_foc_model_apply();
     test_foc_model_apply_enable();
@@ -152,6 +155,7 @@ int main(void) {
     test_motion_restore_validation();
     test_motion_wrap_direction();
     test_motion_hold();
+    test_motion_stall_hold_cmd();
     test_motion_anti_windup();
     test_motion_cmd_status();
     test_motion_friction_feedforward();

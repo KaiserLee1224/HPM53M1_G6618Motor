@@ -7,17 +7,17 @@
 | 物理层 | 经典 CAN（非 FD），默认 **1 Mbps**，**11 位标准帧** |
 | 字节序 | MIT 控制与反馈的位域高位在前；位置速度、速度、力位混控的 float32 / uint16 小端 |
 | 坐标 | **输出轴（减速器后）** 用户坐标，正方向由 `software.motion.output_direction` 定义 |
-| 反馈 | **问询式**：本节点请求解码通过后尝试回一帧；有反馈不代表命令执行成功 |
+| 反馈 | **问询式**：本节点有效、未过期请求尝试回一帧；有反馈不代表命令执行成功 |
 | 兼容性 | 控制帧载荷兼容 DM-J8009P-2EC 手册；**反馈 T 为本电机扩展量程 ±200 Nm**（§1.4） |
 
 ### 适用版本与旧分支差异
 
-本文按 `feat/host-tool@7dd24cd` 的 [编解码](../App/Comm/can/Src/app_can_protocol.c)、[动作与 ERR 策略](../App/Comm/can/Src/app_can_policy.c) 和 [收发服务](../App/Comm/can/Src/app_can_service.c) 核对。参数示例取自 [G6618_cfg.yaml](../config/G6618_cfg.yaml)，实机以已加载的参数为准。
+本文按 `v1.0.0` 的 [编解码](../App/Comm/can/Src/app_can_protocol.c)、[动作与 ERR 策略](../App/Comm/can/Src/app_can_policy.c) 和 [收发服务](../App/Comm/can/Src/app_can_service.c) 核对。参数示例取自 [G6618_cfg.yaml](../config/G6618_cfg.yaml)，实机以已加载的参数为准。
 
 | 代码快照 | `0x17N FE` 清锁存 | 反馈 ERR |
 | :--- | :--- | :--- |
-| `1e8f656`、`main@622fc55`、`feat/usb-bulk@c98c6b6`、当前分支 | 仅 FOC OFF，仍需通过故障条件复检 | 按 §5.1，无 STALL 特判 |
-| `feat/foc-v1@0359371`（未合入当前分支） | 无阻塞锁存时允许非 OFF 清 WARN / HOLD；有 STOP / TRIP 阻塞锁存仍需 OFF | STALL 仅告警不单独触发 F；STALL HOLD 映射为 F，A/8/9/D 仍优先 |
+| `1e8f656`、`main@622fc55`、`feat/usb-bulk@c98c6b6` | 仅 FOC OFF，仍需通过故障条件复检 | 按 §5.1，无 STALL 特判 |
+| `feat/foc-v1@0359371`、`v1.0.0` | 无阻塞锁存时允许非 OFF 清 WARN / HOLD；有 STOP / TRIP 阻塞锁存仍需 OFF | STALL 仅告警不单独触发 F；STALL HOLD 映射为 F，A/8/9/D 仍优先 |
 
 ---
 
@@ -94,7 +94,7 @@ id = 0x100 | (type << 4) | node          // 0x110 .. 0x18F
 | :--- | :--- | :--- | :--- | :--- |
 | 使能 | `0x15N` | ≥1 | `0xFC` | 使能 FOC；失败只计数，不置故障 |
 | 失能 | `0x16N` | ≥1 | `0xFD` | 受控软停（电流归零 → 减速 → 关栅极供电） |
-| 清故障 | `0x17N` | ≥1 | `0xFE` | 仅 FOC OFF 时清锁存；FAULT 态需先失能 |
+| 清故障 | `0x17N` | ≥1 | `0xFE` | FOC OFF 时可清全部锁存；使能态仅可清非阻塞锁存（WARN/HOLD，如 STALL）；STOP/TRIP 需先失能 |
 
 - D1..D7 可为 0；建议 DLC=8。
 - **magic 错误 → 丢帧，不回帧**（只计 `bad`）。
@@ -228,7 +228,7 @@ torque_nm = T_raw/4095    × 400 − 200     // kt × 实测 iq × 减速比，�
 | C | 线圈过温 | **未接入**（温度字节与故障码独立） |
 | D | 通讯丢失 | `COMM_TIMEOUT` |
 | E | 过载 | 预留 |
-| F | 其他 | 反馈无效、未标定或其余锁存（如 ADC/编码器故障） |
+| F | 其他 | ADC/编码器/热模型/反馈无效或未标定；STALL 且 HOLD 生效时也映射 F（warn-only 不映射） |
 
 多故障优先级：**A > 8 > 9 > D > F > 1/0**（B/C 未接入）。
 

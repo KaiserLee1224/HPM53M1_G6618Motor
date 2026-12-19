@@ -41,6 +41,7 @@
 #include "app_debug_uart.h"
 #include "app_encoder.h"
 #include "app_fault.h"
+#include "app_thermal.h"
 #include "app_foc.h"
 #include "app_friction_identify.h"
 #include "app_cogging.h"
@@ -178,6 +179,8 @@ void app_init(void) {
 
     /* 10. 故障保护（在 ADC 之前：提供 WDOG 阈值与回调） */
     app_fault_init(NULL);
+    /* 10b. 热模型（参数已就绪；1 kHz 推进，向 FOC/motion 提供降额后的电流上限） */
+    app_thermal_init();
 
     /* 11. ADC 采样链（PWM1 CMP10 触发 → TRGM → 双 ADC PMT：三相电流 + 母线/NTC；
      *     ADC0 电流通道启用 WDOG；ADC1 序列完成回调接入故障 tick @1kHz） */
@@ -399,6 +402,7 @@ void app_io_step(void) {
      * 该中断已移除）；两者必须在同一上下文相邻调用，否则判断会读到未更新的 RMS。 */
     app_fault_process();
     app_fault_tick();
+    app_thermal_step(0.001f);
 
     /* L1 WDOG 自动重臂服务（1kHz；消除"命中后该相硬件保护长期失效"） */
     app_fault_wdog_service();

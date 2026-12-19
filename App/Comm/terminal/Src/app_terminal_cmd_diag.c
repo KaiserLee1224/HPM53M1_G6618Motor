@@ -173,7 +173,7 @@ static int cmd_fault(int argc, char** argv) {
     if (argc < 2) {
         return app_terminal_cmd_usage(
             csh,
-            "fault show|clear|protect [on|off]|policy [show|<code> <warn|derate|stop|trip>]|"
+            "fault show|clear|protect [on|off]|policy [show|<code> <warn|derate|hold|stop|trip>]|"
             "inject <code> on|off");
     }
 
