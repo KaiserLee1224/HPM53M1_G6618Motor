@@ -113,6 +113,11 @@ fn parse_response(raw: &[u8], expect_cmd: u8, expect_seq: u8) -> Result<&[u8], S
     if crc != got {
         return Err(format!("CRC mismatch: {:04X} != {:04X}", crc, got));
     }
+    if expect_cmd == CMD_BOOT_INFO
+        && !matches!((raw[7], len), (0, 12 | 22) | (1..=255, 1))
+    {
+        return Err(format!("not a BOOT_INFO response: len={len}"));
+    }
     Ok(&raw[7..7 + len])
 }
 

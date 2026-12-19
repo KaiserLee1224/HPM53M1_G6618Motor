@@ -29,6 +29,18 @@ pub mod cmd {
     pub const PARAM_RESET: u8 = 0x0D;
 }
 
+/// 0x8E 同时是 BOOT_INFO 的响应字。流帧不含 status，按完整线格式识别。
+pub fn stream_header(seq: u8, payload: &[u8]) -> Option<u32> {
+    if payload.len() < 8 || payload[0] != seq || payload[6] != 72 {
+        return None;
+    }
+    let count = u16::from_le_bytes([payload[4], payload[5]]) as usize;
+    if !(1..=7).contains(&count) || payload.len() != 8 + 72 * count {
+        return None;
+    }
+    Some(u32::from_le_bytes(payload[..4].try_into().ok()?))
+}
+
 pub mod status {
     pub const OK: u8 = 0x00;
     pub const BAD_CMD: u8 = 0x01;

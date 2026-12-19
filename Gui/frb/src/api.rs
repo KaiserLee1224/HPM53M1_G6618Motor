@@ -236,8 +236,8 @@ pub struct BootInfoDto {
 /// v1.6 boot metadata: active slot, pending slot, boot attempts and version.
 pub async fn boot_info() -> Result<BootInfoDto, FrbError> {
     let b = on_tokio(request(cmd::BOOT_INFO, vec![], RequestKind::Read)).await??;
-    if b.len() < 11 {
-        return Err(FrbError { code: 0x104, message: format!("BOOT_INFO short: {} bytes", b.len()) });
+    if !matches!(b.len(), 11 | 21) {
+        return Err(FrbError { code: 0x104, message: format!("BOOT_INFO length: {} bytes", b.len()) });
     }
     Ok(BootInfoDto {
         running_slot: b[0],

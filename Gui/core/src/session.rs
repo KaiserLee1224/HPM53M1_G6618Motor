@@ -1,8 +1,9 @@
 //! 会话层：SEQ 配对、超时/重试、响应状态剥离。
 
 use crate::codec::{encode, Decoder, Frame};
-use std::collections::VecDeque;
+use crate::proto::{cmd, stream_header};
 use crate::transport::{Transport, TransportError};
+use std::collections::VecDeque;
 
 const RESPONSE_BIT: u8 = 0x80;
 const REQUEST_TIMEOUT_MS: u64 = 500;
@@ -68,7 +69,7 @@ impl<T: Transport> Session<T> {
         &mut self.transport
     }
 
-    /// 取走等待响应期间收到的非匹配帧（主要是 1 kHz 遥测流）。
+    /// 取走等待响应期间收到的遥测流；过期的同步响应直接丢弃。
     pub fn drain_events(&mut self) -> Vec<Frame> {
         self.events.drain(..).collect()
     }
@@ -138,23 +139,38 @@ impl<T: Transport> Session<T> {
                 Err(_) => return Err(SessionError::Timeout),
             };
             self.decoder.feed(&buf[..n]);
+            let mut response = None;
+            // 一次 USB 读可能收到响应前后的多个事件；处理完当前缓冲再返回。
             while let Some(f) = self.decoder.next_frame() {
-                if f.seq == seq && f.cmd == (cmd | RESPONSE_BIT) {
-                    if f.payload.is_empty() {
-                        return Err(SessionError::Status(0xFF)); // 协议违例，视为失败
+                if f.cmd == cmd::STREAM_DATA {
+                    if stream_header(f.seq, &f.payload).is_some() {
+                        if self.events.len() >= 32 {
+                            self.events.pop_front();
+                        }
+                        self.events.push_back(f);
+                        continue;
                     }
-                    let status = f.payload[0];
-                    return if status == 0 {
-                        Ok(f.payload[1..].to_vec())
-                    } else {
-                        Err(SessionError::Status(status))
-                    };
+                    // 当前与旧版 BOOT_INFO 含 status 为 22 / 12 字节；出错只含 status。
+                    if !matches!((f.payload.first(), f.payload.len()),
+                        (Some(0), 12 | 22) | (Some(1..=255), 1)) {
+                        continue;
+                    }
                 }
-                // 非匹配帧（含遥测流）：暂存给上层；限制内存上限。
-                if self.events.len() >= 4096 {
-                    self.events.pop_front();
+                if response.is_some() || f.seq != seq || f.cmd != (cmd | RESPONSE_BIT) {
+                    continue;
                 }
-                self.events.push_back(f);
+                let status = f.payload.first().copied().unwrap_or(0xff);
+                response = Some(if status == 0 {
+                    if matches!(cmd, cmd::STREAM_SUB | cmd::STREAM_UNSUB) {
+                        self.events.clear(); // 订阅 ACK 划分两代样本序号
+                    }
+                    Ok(f.payload[1..].to_vec())
+                } else {
+                    Err(SessionError::Status(status))
+                });
+            }
+            if let Some(result) = response {
+                return result;
             }
         }
     }
@@ -205,6 +221,40 @@ mod tests {
                 }
             }
         })
+    }
+
+    #[tokio::test]
+    async fn boot_info_ignores_same_seq_stream_and_drains_coalesced_events() {
+        let (client, mut server) = loopback_pair();
+        let mut session = Session::new(client);
+        session.next_seq = 255;
+        for (seq, size) in [(255u8, 12), (0, 22), (1, 1)] {
+            let wire = |payload: Vec<u8>| encode(&Frame {
+                ver: crate::codec::VER,
+                cmd: crate::proto::cmd::STREAM_DATA,
+                seq,
+                payload,
+            }).unwrap();
+            let mut stream = vec![0; 8 + 72];
+            stream[0] = seq;
+            stream[4] = 1;
+            stream[6] = 72;
+            let mut boot = vec![0; size];
+            if size == 1 { boot[0] = 4; }
+            let mut bytes = wire(stream.clone());
+            bytes.extend(wire(boot.clone()));
+            bytes.extend(wire(stream.clone()));
+            server.write_all(&bytes).await.unwrap();
+            let res = session.request(crate::proto::cmd::BOOT_INFO, &[], RequestKind::Read).await;
+            if size == 1 {
+                assert!(matches!(res, Err(SessionError::Status(4))));
+            } else {
+                assert_eq!(res.unwrap(), boot[1..]);
+            }
+            let events = session.drain_events();
+            assert_eq!(events.len(), 2);
+            assert!(events.iter().all(|frame| frame.payload == stream));
+        }
     }
 
     #[tokio::test]

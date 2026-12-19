@@ -705,7 +705,7 @@ CRC `0x1C86`，线序 `86 1C`。）
 enc_rotor_deg, enc_output_deg, i_d/i_q, speed_rad_s, torque_nm, pos_rad,
 fault_flags, enc_rotor_raw, enc_output_raw`。
 
-**与启动信息应答区分**：`BOOT_INFO` 响应也是 `0x8E`（`0x0E | 0x80`）。不能只看 CMD 或 SEQ。启动信息应答匹配未决请求且 LEN 为 22（成功）或 1（错误）；流帧须满足 `LEN = 8 + 72 × count`、`count=1..7`、`sample_size=72`，最短 80 字节。
+**与启动信息应答区分**：`BOOT_INFO` 响应也是 `0x8E`（`0x0E | 0x80`）。不能只看 CMD 或 SEQ。启动信息应答匹配未决请求且 LEN 为 22（成功，旧版兼容 12）或 1（错误）；流帧须满足 `LEN = 8 + 72 × count`、`count=1..7`、`sample_size=72`，最短 80 字节。
 
 约束：
 
