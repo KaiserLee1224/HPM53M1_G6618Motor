@@ -4,7 +4,7 @@
 //! 以便用闭包作为批次出口进行可测试的采样；公开的 frb API 在 `crate::api`
 //! 中以 [`crate::api::start_status_watch`] / [`crate::api::stop_status_watch`] 暴露。
 
-use crate::api::{FrbError, StatusBatchDto, StatusDto};
+use crate::api::{FrbError, StatusBatchDto};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -12,13 +12,9 @@ use tokio::time::MissedTickBehavior;
 
 const RATE_MIN: u32 = 1;
 const RATE_MAX: u32 = 5000;
-/// Samples per emitted batch. `1` means each 1 ms tick is pushed on its own,
-/// so a 1 kHz watch produces ~1000 events/s with `batch.samples.len() == 1`,
-/// keeping the newest sample one tick from the UI instead of one 20 ms window.
-const FLUSH_EVERY_SAMPLES: usize = 1;
-/// Initial capacity of the (per-tick, hence size-[FLUSH_EVERY_SAMPLES]) batch
-/// buffer; a small constant avoids a realloc on the hot path.
-const BATCH_CAPACITY: usize = FLUSH_EVERY_SAMPLES;
+// 固件每 7 ms 发送一批；STATUS 仍驱动读泵。健康时降低轮询，断流时恢复原频率。
+const STREAM_POLL: Duration = Duration::from_millis(4);
+const STREAM_TIMEOUT: Duration = Duration::from_millis(25);
 const MAX_CONSECUTIVE_FAILURES: u32 = 3;
 
 struct WatchHandle {
@@ -109,45 +105,62 @@ where
     let mut interval = tokio::time::interval(period);
     interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
-    let mut samples: Vec<StatusDto> = Vec::with_capacity(BATCH_CAPACITY);
     let mut seq: u64 = 0;
     let mut consecutive_failures: u32 = 0;
-
-    // Subscribe before entering the 1 kHz loop so the first samples can carry
-    // NTC1 / dq / motion even on firmware without STATUS_EXT. Some devices
-    // reject the first subscribe while an old session is still tearing down,
-    // so retry a few times if no stream frame has ever arrived.
-    let _ = crate::api::subscribe_stream().await;
-    let mut stream_seen = false;
+    let want_stream = rate_hz == 1000;
+    let mut subscribed = want_stream && crate::api::subscribe_stream().await.is_ok();
+    let mut last_index = None;
+    let mut last_batch = None;
+    let mut last_state = None;
     let mut last_resub = Instant::now();
     let mut resub_attempts = 0u32;
+    let mut polling_stream = false;
 
     loop {
         interval.tick().await;
         match crate::api::status_sample().await {
             Ok(base) => {
                 consecutive_failures = 0;
-                let streamed = crate::api::latest_stream_sample(&base).await;
-                if streamed.is_some() {
-                    stream_seen = true;
-                } else if !stream_seen
-                    && resub_attempts < 8
+                let mut samples = if subscribed {
+                    crate::api::stream_batch(&base, &mut last_index).await
+                } else {
+                    Vec::new()
+                };
+                let now = Instant::now();
+                if !samples.is_empty() {
+                    last_batch = Some(now);
+                    last_resub = now;
+                    resub_attempts = 0;
+                }
+                let healthy = last_batch.is_some_and(|t| now.duration_since(t) < STREAM_TIMEOUT);
+                if healthy != polling_stream {
+                    polling_stream = healthy;
+                    let step = if healthy { STREAM_POLL } else { period };
+                    interval = tokio::time::interval_at(tokio::time::Instant::now() + step, step);
+                    interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+                }
+                let state = (base.motor_running, base.motor_state, base.fault_flags);
+                if samples.is_empty() {
+                    if healthy && last_state == Some(state) {
+                        continue; // 两批之间不重放上批数据；停机、故障变化立即推送
+                    }
+                    samples.push(base);
+                }
+                last_state = Some(state);
+                let batch = StatusBatchDto { samples, seq };
+                seq = seq.wrapping_add(1);
+                if !emit(batch) {
+                    break;
+                }
+                if want_stream && !healthy && resub_attempts < 8
                     && last_resub.elapsed() >= Duration::from_millis(500)
                 {
-                    let _ = crate::api::subscribe_stream().await;
+                    subscribed = crate::api::subscribe_stream().await.is_ok();
+                    if subscribed {
+                        last_index = None;
+                    }
                     last_resub = Instant::now();
                     resub_attempts += 1;
-                }
-                samples.push(streamed.unwrap_or(base));
-                if samples.len() >= FLUSH_EVERY_SAMPLES {
-                    let batch = StatusBatchDto {
-                        samples: std::mem::take(&mut samples),
-                        seq,
-                    };
-                    seq = seq.wrapping_add(1);
-                    if !emit(batch) {
-                        break;
-                    }
                 }
             }
             Err(_) => {

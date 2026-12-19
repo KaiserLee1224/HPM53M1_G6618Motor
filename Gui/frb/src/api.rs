@@ -255,26 +255,6 @@ pub async fn boot_info() -> Result<BootInfoDto, FrbError> {
     })
 }
 
-#[derive(Debug, Clone, Copy)]
-struct StreamFields {
-    fault_flags: u32,
-    i_u: f32,
-    i_v: f32,
-    i_w: f32,
-    vbus: f32,
-    ntc_temp: f32,
-    enc_rotor_deg: f32,
-    enc_output_deg: f32,
-    ntc1_temp: f32,
-    i_d: f32,
-    i_q: f32,
-    speed_rad_s: f32,
-    torque_nm: f32,
-    pos_rad: f32,
-}
-
-static LAST_STREAM: std::sync::Mutex<Option<StreamFields>> = std::sync::Mutex::new(None);
-
 pub(crate) fn runtime() -> &'static tokio::runtime::Runtime {
     RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().expect("tokio runtime"))
 }
@@ -465,7 +445,6 @@ pub async fn connect(addr: String) -> Result<(), FrbError> {
         // the whole host application is restarted.
         crate::watch::stop()?;
         EXT_STATUS.store(0, Ordering::Relaxed);
-        *LAST_STREAM.lock().unwrap_or_else(|p| p.into_inner()) = None;
         {
             let mut old = client().lock().await;
             *old = None;
@@ -505,7 +484,6 @@ pub async fn connect(addr: String) -> Result<(), FrbError> {
                 .map_err(map_err)?
         };
         EXT_STATUS.store(0, Ordering::Relaxed);
-        *LAST_STREAM.lock().unwrap_or_else(|p| p.into_inner()) = None;
         if body.is_empty() || body[0] != 1 {
             *guard = None;
             CONNECTED.store(false, Ordering::SeqCst);
@@ -524,7 +502,6 @@ pub async fn disconnect() -> Result<(), FrbError> {
         // 先隐式停止采样任务，避免断连后野任务继续打请求。
         crate::watch::stop()?;
         EXT_STATUS.store(0, Ordering::Relaxed);
-        *LAST_STREAM.lock().unwrap_or_else(|p| p.into_inner()) = None;
         *client().lock().await = None;
         CONNECTED.store(false, Ordering::SeqCst);
         Ok(())
@@ -820,73 +797,119 @@ pub(crate) async fn subscribe_stream() -> Result<(), FrbError> {
 }
 
 pub(crate) async fn unsubscribe_stream() {
-    let _ = request(cmd::STREAM_UNSUB, vec![], RequestKind::Read).await;
-}
-
-/// Drain queued telemetry frames and merge the newest sample into the status
-/// base. The stream sample has NTC1 / dq / motion fields even on firmware that
-/// does not implement STATUS_EXT.
-pub(crate) async fn latest_stream_sample(base: &StatusDto) -> Option<StatusDto> {
-    {
-        let mut guard = client().lock().await;
-        let session = guard.as_mut()?;
-        let events = session.drain_events();
-        let mut stream_guard = LAST_STREAM.lock().unwrap_or_else(|p| p.into_inner());
-        for frame in events {
-            if frame.cmd != cmd::STREAM_DATA || frame.payload.len() < 8 {
-                continue;
-            }
-            let count = u16::from_le_bytes([frame.payload[4], frame.payload[5]]) as usize;
-            let sample_size = frame.payload[6] as usize;
-            if sample_size != 72 || frame.payload.len() < 8 + count.saturating_mul(sample_size) {
-                continue;
-            }
-            for i in 0..count {
-                let off = 8 + i * sample_size;
-                let b = &frame.payload[off..off + sample_size];
-                let u32_at = |p: usize| u32::from_le_bytes(b[p..p + 4].try_into().unwrap());
-                *stream_guard = Some(StreamFields {
-                    fault_flags: u32_at(64),
-                    i_u: f32_at(b, 4),
-                    i_v: f32_at(b, 8),
-                    i_w: f32_at(b, 12),
-                    vbus: f32_at(b, 16),
-                    ntc_temp: f32_at(b, 20),
-                    ntc1_temp: f32_at(b, 24),
-                    enc_rotor_deg: f32_at(b, 36),
-                    enc_output_deg: f32_at(b, 40),
-                    i_d: f32_at(b, 44),
-                    i_q: f32_at(b, 48),
-                    speed_rad_s: f32_at(b, 52),
-                    torque_nm: f32_at(b, 56),
-                    pos_rad: f32_at(b, 60),
-                });
-            }
+    let mut guard = client().lock().await;
+    // A delayed stop must not cancel a newly started watch. Check under the request lock.
+    if !crate::watch::is_active() {
+        if let Some(session) = guard.as_mut() {
+            let _ = session.request(cmd::STREAM_UNSUB, &[], RequestKind::Read).await;
         }
     }
-    let stream = *LAST_STREAM.lock().unwrap_or_else(|p| p.into_inner());
-    let s = stream?;
-    Some(StatusDto {
-        fault_flags: s.fault_flags,
-        motor_running: base.motor_running,
-        motor_state: base.motor_state,
-        freq_hz: base.freq_hz,
-        mod_pct: base.mod_pct,
-        i_u: s.i_u,
-        i_v: s.i_v,
-        i_w: s.i_w,
-        vbus: s.vbus,
-        ntc_temp: s.ntc_temp,
-        enc_rotor_deg: s.enc_rotor_deg,
-        enc_output_deg: s.enc_output_deg,
-        ntc1_temp: Some(s.ntc1_temp),
-        i_d: Some(s.i_d),
-        i_q: Some(s.i_q),
-        speed_rad_s: Some(s.speed_rad_s),
-        torque_nm: Some(s.torque_nm),
-        pos_rad: Some(s.pos_rad),
-    })
 }
+
+/// Decode each batch once. The cursor belongs to one watch/subscription, not the connection.
+fn decode_stream(
+    base: &StatusDto,
+    frames: Vec<gui_core::codec::Frame>,
+    last_index: &mut Option<u32>,
+) -> Vec<StatusDto> {
+    let mut samples = Vec::new();
+    for frame in frames {
+        if frame.cmd != cmd::STREAM_DATA {
+            continue;
+        }
+        let Some(start) = gui_core::proto::stream_header(frame.seq, &frame.payload) else {
+            continue;
+        };
+        for (i, b) in frame.payload[8..].chunks_exact(72).enumerate() {
+            let index = start.wrapping_add(i as u32);
+            if let Some(last) = *last_index {
+                if !matches!(index.wrapping_sub(last), 1..=0x7fff_ffff) {
+                    continue;
+                }
+            }
+            *last_index = Some(index);
+            samples.push(StatusDto {
+                fault_flags: u32::from_le_bytes(b[64..68].try_into().unwrap()),
+                i_u: f32_at(b, 4),
+                i_v: f32_at(b, 8),
+                i_w: f32_at(b, 12),
+                vbus: f32_at(b, 16),
+                ntc_temp: f32_at(b, 20),
+                ntc1_temp: Some(f32_at(b, 24)),
+                enc_rotor_deg: f32_at(b, 36),
+                enc_output_deg: f32_at(b, 40),
+                i_d: Some(f32_at(b, 44)),
+                i_q: Some(f32_at(b, 48)),
+                speed_rad_s: Some(f32_at(b, 52)),
+                torque_nm: Some(f32_at(b, 56)),
+                pos_rad: Some(f32_at(b, 60)),
+                ..base.clone()
+            });
+        }
+    }
+    if let Some(latest) = samples.last_mut() {
+        // UI 使用最后一项显示当前故障，不允许旧批次清掉 STATUS 刚返回的保护位。
+        latest.fault_flags = base.fault_flags;
+    }
+    samples
+}
+
+pub(crate) async fn stream_batch(base: &StatusDto, last_index: &mut Option<u32>) -> Vec<StatusDto> {
+    let events = {
+        let mut guard = client().lock().await;
+        let Some(session) = guard.as_mut() else { return Vec::new() };
+        session.drain_events()
+    };
+    decode_stream(base, events, last_index)
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use gui_core::codec::Frame;
+
+    fn batch(start: u32, count: u8) -> Frame {
+        let mut payload = vec![0; 8 + 72 * count as usize];
+        payload[..4].copy_from_slice(&start.to_le_bytes());
+        payload[4] = count;
+        payload[6] = 72;
+        for (i, b) in payload[8..].chunks_exact_mut(72).enumerate() {
+            b[60..64].copy_from_slice(&(i as f32 + 1.0).to_le_bytes());
+        }
+        Frame { ver: 1, cmd: cmd::STREAM_DATA, seq: start as u8, payload }
+    }
+
+    #[test]
+    fn all_samples_once_even_across_wrap_and_no_stale_replay() {
+        let mut base = parse_status(&[0; 66]).unwrap();
+        base.fault_flags = 0x200;
+        let mut cursor = None;
+        let frames = vec![batch(u32::MAX - 4, 7), batch(1, 2)];
+        let samples = decode_stream(&base, frames, &mut cursor);
+        assert_eq!(samples.len(), 8);
+        assert_eq!(samples[6].pos_rad, Some(7.0));
+        assert_eq!(samples.last().unwrap().pos_rad, Some(2.0));
+        assert_eq!(samples.last().unwrap().fault_flags, 0x200);
+        assert_eq!(cursor, Some(2));
+        assert!(decode_stream(&base, vec![], &mut cursor).is_empty());
+        assert!(decode_stream(&base, vec![batch(0, 3)], &mut cursor).is_empty());
+        assert_eq!(decode_stream(&base, vec![batch(0, 1)], &mut None).len(), 1);
+    }
+
+    #[test]
+    fn malformed_batches_do_not_advance_cursor() {
+        let base = parse_status(&[0; 42]).unwrap();
+        let mut cursor = None;
+        let mut short = batch(0, 2);
+        short.payload.pop();
+        let mut bad_seq = batch(1, 1);
+        bad_seq.seq = 0;
+        let frames = vec![short, batch(0, 0), batch(0, 8), bad_seq];
+        assert!(decode_stream(&base, frames, &mut cursor).is_empty());
+        assert_eq!(cursor, None);
+    }
+}
+
 pub async fn status_get() -> Result<StatusDto, FrbError> {
     on_tokio(status_sample()).await?
 }
@@ -899,7 +922,7 @@ pub struct StatusBatchDto {
 }
 
 /// 启动 1 kHz 状态采样任务（`rate_hz` 钳位 1..=5000），
-/// 每 20 ms 或 16 个样本（先到为准）向 `sink` 推送一批。
+/// 有遥测时按设备批次推送，断流或旧固件回退到逐次状态采样。
 /// 重复调用 = 停旧启新；断连或连续失败 3 次自动停并结束流。
 pub fn start_status_watch(
     rate_hz: u32,
@@ -910,10 +933,9 @@ pub fn start_status_watch(
 
 /// 停止状态采样任务（幂等）；`disconnect()` 亦隐式调用。
 pub fn stop_status_watch() -> Result<(), FrbError> {
-    let _ = runtime().spawn(async {
-        unsubscribe_stream().await;
-    });
-    crate::watch::stop()
+    crate::watch::stop()?;
+    runtime().spawn(unsubscribe_stream());
+    Ok(())
 }
 
 async fn ctrl_op(opcode: u8, value: f32) -> Result<(), FrbError> {
