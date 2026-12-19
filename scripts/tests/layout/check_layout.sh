@@ -74,6 +74,11 @@ SYMBOLS=(
     get_gpio_base
     get_gpio_port_index
     adc_wdog_reenable
+    app_foc_isr_step
+    app_motion_step
+    flash_read_impl
+    flash_program_impl
+    flash_erase_sector_impl
     flash_addr_in_range
     flash_dcache_invalidate_aligned
     ntc_resistance_from_volts
@@ -91,6 +96,16 @@ fi
 TMP="$(mktemp)"
 trap 'rm -f "$TMP"' EXIT
 "$NM" "$ELF" > "$TMP" 2>/dev/null || { echo "FAIL: nm 读取失败" >&2; exit 2; }
+
+# 仅独立 XIP 镜像带 NOR 配置区。槽镜像由镜像头测试校验。
+nor_addr=$(awk '$3=="__nor_cfg_option_load_addr__" {print "0x"$1}' "$TMP")
+if [[ -n "$nor_addr" ]]; then
+    jlink_addr=$(awk '$1=="JLINK_FLASH_ADDR" {print $3}' "$ROOT/Makefile")
+    if [[ "$nor_addr" != "$jlink_addr" ]]; then
+        echo "FAIL: J-Link BIN=$jlink_addr, ELF NOR=$nor_addr" >&2
+        exit 1
+    fi
+fi
 
 bad=0
 ok=0

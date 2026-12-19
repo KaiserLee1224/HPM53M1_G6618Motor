@@ -88,7 +88,7 @@ JLINK_SPEED ?= 1000
 # 镜像最低加载地址 = .nor_cfg_option 的 LMA（= flash base + 0x400）。
 # 修改 linker script 的 flash 布局后需同步更新（可用
 # `riscv32-unknown-elf-objdump -h build/app/output/demo.elf | sort` 复核）。
-JLINK_FLASH_ADDR ?= 0x8000400
+JLINK_FLASH_ADDR ?= 0x80000400
 
 # ============================================================================
 # Scripts (relative paths)
@@ -208,12 +208,15 @@ flash-jlink: artifacts
 # OTA Targets（A/B 槽 + DFU bootloader）
 # ============================================================================
 # build/output 内的烧录索引（随时可重新生成）
-flash-info:
-	@mkdir -p $(OUTPUT_DIR)
+# $(file ...) 在展开 recipe 时执行；目录必须在先决目标中创建。
+$(OUTPUT_DIR):
+	@mkdir -p "$@"
+
+flash-info: | $(OUTPUT_DIR)
 	$(file >$(OUTPUT_DIR)/FLASHING.txt,G6618 flash artifacts (build/output))
 	$(file >>$(OUTPUT_DIR)/FLASHING.txt,)
-	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  legacy full image : HPM53M1_G6618Motor.elf/.bin  @ 0x8000400)
-	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  bootloader        : bootloader.elf/.bin          @ 0x8000400)
+	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  legacy full image : HPM53M1_G6618Motor.elf/.bin  @ $(JLINK_FLASH_ADDR))
+	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  bootloader        : bootloader.elf/.bin          @ $(JLINK_FLASH_ADDR))
 	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  slot ACTIVE       : slot_active.elf/.bin         @ 0x80020000)
 	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  slot BACKUP       : slot_backup.elf/.bin         @ 0x8008F000)
 	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  OTA package       : ota/{bootloader,slot_active,slot_backup,manifest.json})
@@ -274,13 +277,13 @@ ota-package: bootloader slot-active slot-backup flash-info firmware-package
 
 # 首次落地：J-Link 整片擦除后烧 bootloader + slot ACTIVE（参数/齿槽表一并清空）
 flash-ota: ota-package
-	@echo "[FLASH-OTA] J-Link: erase + bootloader@0x8000400 + slot ACTIVE@0x80020000"
+	@echo "[FLASH-OTA] J-Link: erase + bootloader@$(JLINK_FLASH_ADDR) + slot ACTIVE@0x80020000"
 	@echo "WARN: 整片擦除会清空参数区与齿槽表（需重新 cal / param 配置）"
 	@echo "device $(JLINK_DEVICE)" > /tmp/jlink_flash_ota.jlink
 	@echo "if $(JLINK_IF)" >> /tmp/jlink_flash_ota.jlink
 	@echo "speed $(JLINK_SPEED)" >> /tmp/jlink_flash_ota.jlink
 	@echo "erase" >> /tmp/jlink_flash_ota.jlink
-	@echo "loadfile $(OUTPUT_DIR)/bootloader.bin 0x8000400" >> /tmp/jlink_flash_ota.jlink
+	@echo "loadfile $(OUTPUT_DIR)/bootloader.bin $(JLINK_FLASH_ADDR)" >> /tmp/jlink_flash_ota.jlink
 	@echo "loadfile $(OUTPUT_DIR)/slot_active.bin 0x80020000" >> /tmp/jlink_flash_ota.jlink
 	@echo "r" >> /tmp/jlink_flash_ota.jlink
 	@echo "q" >> /tmp/jlink_flash_ota.jlink
