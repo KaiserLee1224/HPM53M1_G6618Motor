@@ -300,6 +300,8 @@ v1.2 增量 `MP_CTRL_SET_TORQUE=0x08`、`MP_CTRL_SET_SPEED=0x09`、
 | 1–4 | `fault_flags` | u32 LE | 实时故障位 |
 | 5–8 | `latched_flags` | u32 LE | 锁存故障位 |
 
+v1.0.0：bit 10..13 分别为 OC_TRIP、COMM_TIMEOUT、STALL、THERMAL。位图是诊断信息；STALL 位单独置位不代表 HOLD 已生效，需核对实际保护策略。
+
 ### 3.10 `MP_CMD_FAULT_CLEAR = 0x0A`（清除故障锁存）
 
 **请求载荷**：空。
@@ -435,7 +437,7 @@ v1.1 不新增命令字、不改变帧格式与 `STATUS_GET` 布局，仅在 `MP
 要点：
 
 - 固件先调用 `app_motion_zero_at` 更新机械坐标，再设置输出编码器软件零点并 `app_motion_save()`。这会写 flash，不是仅修改显示；不修改转子电角度零点。各步依次执行，失败不保证撤销前面的操作。
-- `SET_MODE` 比较 `snap.mode` 与 `mode - 1`，不同时请求释放输出。它不写入待启动模式、不使能电机，也不检查释放返回值；实际模式由下一条成功的运动命令决定。`STATUS_GET` 无模式回读字段。
+- `SET_MODE` 比较 `snap.mode` 与 `mode - 1`，不同时请求释放输出。它不写入待启动模式、不使能电机；v1.0.0 在 STALL HOLD 期间拒绝跨模式释放并返回 LOCKED；实际模式由下一条成功的运动命令决定。`STATUS_GET` 无模式回读字段。
 
 ### 7.2 状态码与联锁语义
 
@@ -445,7 +447,8 @@ v1.1 不新增命令字、不改变帧格式与 `STATUS_GET` 布局，仅在 `MP
 | `SET_OUTPUT_ZERO_ABS` 的 `value` 非有限（先于停机检查） | `RANGE_ERR` |
 | 机械标定/方向/反馈未满足置零条件，或任一写入步骤失败 | `BUSY` |
 | 零点操作全部完成 | `OK` |
-| `SET_MODE` 低字节为 1/2/3；无单独的 OFF 检查 | `OK` |
+| `SET_MODE` 低字节为 1/2/3，未被 HOLD 拒绝；无单独的 OFF 检查 | `OK` |
+| STALL HOLD 期间跨模式切换 | `LOCKED` |
 | `SET_MODE` 低字节非法 | `BAD_PARAM` |
 | 未知控制 opcode | `UNSUPPORTED` |
 
@@ -751,7 +754,7 @@ v1.4 起 `caps` bit2 = `CAP_STREAM` 置 1。
 | :--- | :--- |
 | `START` | `app_foc_enable()`；失败 → `LOCKED`。含约 10ms 栅极供电稳定阻塞（桥未使能） |
 | `STOP` | `app_foc_request_stop()`，失败返回 `LOCKED`；正常软停异步完成 |
-| `SET_MODE` | 1=力矩 / 2=速度 / 3=角度；跨模式先 `release_output`，下一设定值进入新模式 |
+| `SET_MODE` | 1=力矩 / 2=速度 / 3=角度；非 HOLD 时跨模式先释放，下一设定值进入新模式 |
 | `SET_TORQUE` | `app_motion_torque(Nm)` |
 | `SET_SPEED` | `app_motion_speed(rpm × 2π/60)`；`\|rpm\| > 20000` → `RANGE_ERR` |
 | `SET_ANGLE` | `app_motion_position(deg × π/180, 0, 0)` |

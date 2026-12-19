@@ -10,7 +10,7 @@ import 'panel_title.dart';
 import 'toast_overlay.dart';
 
 /// Semantic label for a single fault bit, extracted read-only from
-/// `App/Control/Inc/app_fault.h` (bit0..bit9). Unknown bits fall back to
+/// `App/Control/Inc/app_fault.h` (bit0..bit13). Unknown bits fall back to
 /// `bit N (0x…)` so an undecoded condition is still shown honestly.
 String faultBitLabel(int bit) => switch (bit) {
   0 => '过流 L1 · U 相',
@@ -23,6 +23,10 @@ String faultBitLabel(int bit) => switch (bit) {
   7 => '母线欠压',
   8 => 'ADC 采集超时',
   9 => '编码器读取错误',
+  10 => '电流环过流保护',
+  11 => 'CAN 通信超时',
+  12 => '堵转 / 失速',
+  13 => '热模型超温',
   _ =>
     'bit $bit (0x${(1 << bit).toRadixString(16).toUpperCase().padLeft(8, '0')})',
 };

@@ -8,7 +8,7 @@ powershell -ExecutionPolicy Bypass -File Gui/scripts/package_windows.ps1
 
 包内包含 Flutter release 运行文件、MSVC 运行库、`config/G6618_cfg.yaml` 和配套 OTA 固件。
 
-打包前先用同一次 `make artifacts ota-package` 导出到工程的 `build/output/`。脚本用 Python 3.10+ 核对清单、A/B 槽版本、载荷 CRC 和 OTA 全包字节，任一不匹配即停止。发布时建议传入 `-FirmwareVersion <预期固件版本号>`，防止整套产物虽一致但版本过旧。默认输出名为 `Alice_Dynamic_v<软件版本>_fw<固件版本>.zip`，已有同名输出时用 `-OutputDirectory <新目录>`，不覆盖旧文件。
+打包前先用同一次 `make artifacts ota-package` 导出到工程的 `build/output/`。脚本用 Python 3.10+ 核对清单、A/B 槽版本、载荷 CRC 和 OTA 全包字节，任一不匹配即停止。发布时建议传入 `-FirmwareVersion <预期固件版本号>`，防止整套产物虽一致但版本过旧。可用 `-FirmwareDirectory <目录>` 指定独立版本目录下的 output，避免拿到旧固件。默认输出名为 `Alice_Dynamic_v<软件版本>_fw<固件版本>.zip`，已有同名输出时用 `-OutputDirectory <新目录>`，不覆盖旧文件。
 
 解压后运行 `g6618_gui.exe`。上位机的「停止并锁定」请求设备受控停止，并锁定当前进程的运动控制；不代替硬件急停，也不能拦截独立串口或其他控制器。断线不代表已停机，解锁不会自动恢复运动。固件写入完成后，手动重连同一台设备，在固件页刷新，核对运行槽、版本和启动确认状态。
 

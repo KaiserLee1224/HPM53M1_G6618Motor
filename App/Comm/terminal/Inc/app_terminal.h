@@ -21,6 +21,9 @@
 #ifndef APP_TERMINAL_H
 #define APP_TERMINAL_H
 
+/** @brief 固件版本，启动横幅和 ver 命令共用。 */
+#define APP_TERMINAL_FW_VERSION "1.0.0"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

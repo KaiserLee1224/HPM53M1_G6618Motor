@@ -433,6 +433,10 @@ void main() {
     test('已知位返回中文语义，未知位返回 hex 回退', () {
       expect(faultBitLabel(0), '过流 L1 · U 相');
       expect(faultBitLabel(6), '母线过压');
+      expect(faultBitLabel(10), '电流环过流保护');
+      expect(faultBitLabel(11), 'CAN 通信超时');
+      expect(faultBitLabel(12), '堵转 / 失速');
+      expect(faultBitLabel(13), '热模型超温');
       expect(faultBitLabel(20), 'bit 20 (0x00100000)');
     });
   });

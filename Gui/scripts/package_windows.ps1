@@ -1,7 +1,8 @@
 param(
     [switch]$SkipBuild,
     [uint32]$FirmwareVersion,
-    [string]$OutputDirectory
+    [string]$OutputDirectory,
+    [string]$FirmwareDirectory
 )
 $ErrorActionPreference = 'Stop'
 $gui = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -9,7 +10,11 @@ $repo = (Resolve-Path (Join-Path $gui '..')).Path
 $app = Join-Path $gui 'app'
 $release = Join-Path $app 'build\windows\x64\runner\Release'
 $dist = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $gui 'dist' }
-$export = Join-Path $repo 'build\output'
+$export = if ($FirmwareDirectory) {
+    (Resolve-Path -LiteralPath $FirmwareDirectory).Path
+} else {
+    Join-Path $repo 'build\output'
+}
 $ota = Join-Path $export 'g6618_firmware.ota'
 $checkArgs = @($export)
 if ($PSBoundParameters.ContainsKey('FirmwareVersion')) { $checkArgs += @('--version', $FirmwareVersion) }
@@ -29,6 +34,11 @@ if (-not $SkipBuild) {
 
 if (-not (Test-Path (Join-Path $release 'g6618_gui.exe'))) {
     throw "Release build not found: $release"
+}
+foreach ($required in 'gui_frb.dll','flutter_windows.dll','data\app.so') {
+    if (-not (Test-Path -LiteralPath (Join-Path $release $required) -PathType Leaf)) {
+        throw "Incomplete release: $required"
+    }
 }
 
 $pubspec = Get-Content (Join-Path $app 'pubspec.yaml') -Raw
