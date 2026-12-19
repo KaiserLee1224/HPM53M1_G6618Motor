@@ -1,27 +1,14 @@
-# Gui ↔ 电机控制板 通讯协议规范 v1.6
+# Gui ↔ 电机控制板 USB bulk 通讯协议规范 v1.10
 
-本文件是 `motor_proto.h` 的配套说明，两者共同构成 Gui 上位机与电机控制板之间的
-**线格式契约**。任何一端实现编解码、传输解析、会话状态机时，都以本规范为准；
-一旦与 `motor_proto.h` 冲突，以 `motor_proto.h` 的宏/枚举定义为准。
+本文按 `feat/host-tool@7dd24cd` 的 [协议常量](motor_proto.h)、[固件分发与编解码](../../App/Comm/usb/Src/app_usb_proto.c) 和 [USB 描述符](../../Driver/hpm_impl/drv_usb_cdc.c) 核对。命令号以宏和枚举为准，载荷、状态码和副作用以处理函数为准。
 
-> **v1.1 为 v1 的增量（additive）**：不改变既有帧格式、`VER`、状态码与金向量，
-> 仅在 `CTRL_CMD` 内新增 3 个 opcode（见 §7）。固件侧实现待 M2；当前 sim / 主机
-> 已按本规范实现。旧端对未知 opcode 的降级约定见 §7.4。
->
-> **v1.2 亦为增量（additive，叠加在 v1.1 之上）**：不改变帧格式、`VER`、状态码与金
-> 向量，仅在 `CTRL_CMD` 内再新增 3 个设定值 opcode（见 §8）。联锁与响应语义与 v1.1
-> 同族（停机窗口）。固件侧实现待 M2；sim / 主机已实现。
->
-> **v1.3 为增量（additive，叠加在 v1.2 之上）**：不改变帧格式、`VER`、状态码与金
-> 向量，新增**独立命令字** `MP_CMD_PARAM_RESET = 0x0D`（非 `CTRL_CMD` 内 opcode）——
-> 按名单/全部恢复出厂默认值（见 §9）。固件侧实现待 M2；sim / 主机已实现。
->
-> **v1.6 为增量（additive，叠加在 v1.5 之上）**：不改变帧格式、`VER` 与状态码，
-> 新增独立命令字 `MP_CMD_BOOT_INFO = 0x0E`、`CTRL_CMD` opcode
-> `MP_CTRL_ENTER_DFU = 0x0B`，`caps` 增加 `CAP_DFU`（见 §12）。
+**文档修订号不等于设备上报的次版本。** `feat/usb-bulk@c98c6b6`、`main@622fc55` 的命令表到 `BOOT_INFO`（0x0E）；当前固件还支持 `STATUS_EXT`、`MOTION_EX`、`BOOT_CTRL` 和 `TUNE_CTRL`（0x0F..0x12）以及出轴零点写入。不能单凭 `CAP_CONTROL` 或 `CAP_DFU` 判断这些扩展是否存在。
+
+- 当前实机 `PROTO_INFO` 成功载荷（含状态）：`00 01 00 0F 00 00 00 05 47 36 36 31 38`，即版本 1.0、`caps=0x0000000F`、设备名 `G6618`。§2 的 `gui-sim` 是测试向量，不是实机应答。
+- 下文偏移默认从 **PAYLOAD[0]** 起算。同步响应含首字节 `status`；失败通常仅有这 1 字节。主动遥测帧无此字节，`0x8E` 的区分方法见 §10.2。
 
 - 传输层字节序：**全部小端（little-endian）**。
-- 版本：`MP_VERSION = 0x01`（v1.1 复用，线格式不变）。
+- 帧版本：`MP_VERSION = 0x01`（所有下述扩展沿用）。
 - 最大载荷：`MP_MAX_PAYLOAD = 512` 字节。
 - 单帧最大线长：`2(SOF) + 5(hdr) + 512(payload) + 2(CRC) = 521` 字节。
 
@@ -84,7 +71,7 @@ CRC 为 16-bit 无符号整数，**小端放置**：偏移 `7+LEN` 存低字节�
 - 响应 `CMD = 请求 CMD | MP_RESPONSE_BIT (0x80)`。
 - 响应 `PAYLOAD` 首字节恒为 `mp_status_t`，其后为对应命令的响应体。
 - 响应 `SEQ` 必须与请求 `SEQ` 相同（u8 回绕）。
-- 请求（`CMD < 0x80`）的 `PAYLOAD` 首字节为命令体，不含状态码。
+- 请求（`CMD < 0x80`）不含状态码；无参数命令可为空载荷。主动遥测不属于请求/响应对。
 
 ---
 
@@ -171,7 +158,9 @@ A5 5A  01  84  01  0100  02  A0 81
 ## 3. 命令表
 
 `CMD` 值来自 `mp_cmd_t`。所有多字节字段小端；`f32` 为 IEEE-754 单精度小端；
-`value u32` 为原始位型（按 `type` 重解释）。
+`value u32` 为原始位型（按 `type` 重解释）。按名读、写及恢复的 `name_len` 必须为 1..63 字节。固件按各命令检查最短长度，部分处理函数会忽略尾部字节；发送端应严格按表组帧。
+
+§3 列出基础命令及状态、运动扩展；启动和整定命令见 §12（`0x0E`、`0x11`、`0x12`）。
 
 ### 3.1 `MP_CMD_PROTO_INFO = 0x01`（版本协商/能力位/设备名）
 
@@ -220,7 +209,9 @@ A5 5A  01  84  01  0100  02  A0 81
 | 13 | `name_len` | u8 | 名称长度 |
 | 14.. | `name` | u8[] | ASCII 参数名 |
 | +0 | `unit_len` | u8 | 单位串长度（可为 0） |
-| +1.. | `unit` | u8[] | ASCII 单位 |
+| +1.. | `unit` | u8[] | 单位字符串字节 |
+
+固件将 F32 映射为 `MP_TYPE_F32=0`，整数（含开关）映射为 `MP_TYPE_U32=1`。只有 live 映射为 `MP_APPLY_LIVE=0`；foc_off 和 reboot 都上报 `MP_APPLY_REBOOT=1`。不能凭这个位区分二者，写入联锁仍使用固件内部元数据。
 
 ### 3.4 `MP_CMD_PARAM_READ = 0x04`（按名读参数）
 
@@ -256,46 +247,46 @@ A5 5A  01  84  01  0100  02  A0 81
 
 **请求载荷**：空。
 
-**响应载荷**：`status`（u8）。未停机或故障锁存时返回 `MP_STATUS_LOCKED`。
+**响应载荷**：`status`（u8）。FOC 非 OFF 或停机挂起返回 `LOCKED`，存储失败返回 `BUSY`。不单独检查故障锁存位，详见 §11.2。
 
 ### 3.7 `MP_CMD_STATUS_GET = 0x07`（运行状态快照）
 
 **请求载荷**：空。
 
-**响应载荷**：
+**成功响应载荷**：43 字节（`status` + 42 字节状态体）。
 
 | 序号 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- | :--- |
 | 0 | `status` | u8 | `mp_status_t` |
 | 1–4 | `fault_flags` | u32 LE | 实时故障位 |
-| 5 | `motor_running` | u8 | `0`/`1` |
-| 6 | `motor_state` | u8 | `MP_MOTOR_STOP` / `MP_MOTOR_RUN` |
-| 7–10 | `freq_hz` | f32 LE | 电频率（Hz） |
-| 11–14 | `mod_pct` | f32 LE | 调制比（%） |
+| 5 | `motor_running` | u8 | READY / RUN / CALIB 为 1，其余为 0；不代表轴在转动 |
+| 6 | `motor_state` | u8 | 与上一字段同值：STOP=0 / RUN=1，不是 FOC 枚举 |
+| 7–10 | `freq_hz` | f32 LE | 运行时 `omega_e_rad_s / (2π)`，否则 0 |
+| 11–14 | `mod_pct` | f32 LE | `voltage_utilization × 100`（%） |
 | 15–18 | `i_u` | f32 LE | U 相电流 |
 | 19–22 | `i_v` | f32 LE | V 相电流 |
 | 23–26 | `i_w` | f32 LE | W 相电流 |
 | 27–30 | `vbus` | f32 LE | 母线电压 |
-| 31–34 | `ntc_temp` | f32 LE | NTC 温度 |
+| 31–34 | `ntc_temp` | f32 LE | NTC0 温度 [℃] |
 | 35–38 | `enc_rotor_deg` | f32 LE | 转子角（度） |
 | 39–42 | `enc_output_deg` | f32 LE | 输出轴角（度） |
 
-### 3.8 `MP_CMD_CTRL_CMD = 0x08`（电机控制，联锁同固件 terminal）
+### 3.8 `MP_CMD_CTRL_CMD = 0x08`（电机控制）
 
 **请求载荷**：
 
 | 序号 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- | :--- |
 | 0 | `opcode` | u8 | `mp_ctrl_opcode_t` |
-| 1–4 | `value` | f32 LE | 参数值；`START`/`STOP` 忽略 |
+| 1–4 | `value` | 4 字节 LE | 通常 f32；`SET_MODE` 取原始低字节；忽略值时也补足 4 字节 |
 
 `opcode`：`MP_CTRL_START=0x01`、`MP_CTRL_STOP=0x02`、`MP_CTRL_SET_FREQ=0x03`、
 `MP_CTRL_SET_MOD=0x04`；v1.1 增量 `MP_CTRL_SET_OUTPUT_ZERO_NOW=0x05`、
 `MP_CTRL_SET_OUTPUT_ZERO_ABS=0x06`、`MP_CTRL_SET_MODE=0x07`（详见 §7）；
 v1.2 增量 `MP_CTRL_SET_TORQUE=0x08`、`MP_CTRL_SET_SPEED=0x09`、
-`MP_CTRL_SET_ANGLE=0x0A`（详见 §8）。
+`MP_CTRL_SET_ANGLE=0x0A`（详见 §8）；`MP_CTRL_ENTER_DFU=0x0B`（§12.2）。
 
-**响应载荷**：`status`（u8）。联锁拒绝返回 `MP_STATUS_LOCKED`。
+**响应载荷**：`status`（u8）。请求短于 5 字节返回 `BAD_PARAM`；`SET_FREQ`、`SET_MOD` 及未知控制 opcode 返回 `UNSUPPORTED`。各操作的实际联锁不同，见 §11.4。
 
 ### 3.9 `MP_CMD_FAULT_GET = 0x09`（故障与锁存）
 
@@ -313,11 +304,11 @@ v1.2 增量 `MP_CTRL_SET_TORQUE=0x08`、`MP_CTRL_SET_SPEED=0x09`、
 
 **请求载荷**：空。
 
-**响应载荷**：`status`（u8）。
+**响应载荷**：`status`（u8）。直接调用 `app_fault_clear()` 复检，成功返回 `OK`，失败返回 `LOCKED`。此入口不附加 CAN `0x17N` 的 OFF 检查，也不会执行停机。
 
-### 3.11 `MP_CMD_STREAM_SUB = 0x0B` / `MP_CMD_STREAM_UNSUB = 0x0C`（v1 预留）
+### 3.11 `MP_CMD_STREAM_SUB = 0x0B` / `MP_CMD_STREAM_UNSUB = 0x0C`
 
-请求载荷：空。响应载荷：`status = MP_STATUS_UNSUPPORTED`。v1 不实现一级流。
+订阅请求为 `rate_hz u16 LE | batch u16 LE`，不足 4 字节返回 `BAD_PARAM`；退订为空。响应为 `status`，支持的采样率及批量见 §10。
 
 ### 3.12 `MP_CMD_PARAM_RESET = 0x0D`（v1.3：按名单/全部恢复出厂默认）
 **请求载荷**：
@@ -333,19 +324,18 @@ v1.2 增量 `MP_CTRL_SET_TORQUE=0x08`、`MP_CTRL_SET_SPEED=0x09`、
 
 ### 3.13 `MP_CMD_STATUS_EXT = 0x0F`（v1.7：扩展状态快照）
 
-请求载荷为空。响应载荷为 42 字节标准 `STATUS_GET` 状态体，后接 6 个 f32 LE：
+请求载荷为空。成功响应共 **67 字节**，前 43 字节与 §3.7 完全相同，后接 6 个 f32 LE。若上层已剥离 `status`，以下偏移均减 1。
 
 | 偏移 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- | :--- |
-| 42–45 | `ntc1_temp` | f32 | NTC1/驱动侧温度 [°C] |
-| 46–49 | `i_d` | f32 | d 轴反馈电流 [A] |
-| 50–53 | `i_q` | f32 | q 轴反馈电流 [A] |
-| 54–57 | `speed_rad_s` | f32 | observer 轴端速度 [rad/s] |
-| 58–61 | `torque_nm` | f32 | motion 模型转矩请求 [Nm] |
-| 62–65 | `pos_rad` | f32 | motion 内部输出轴位置 [rad] |
+| 43–46 | `ntc1_temp` | f32 | NTC1 温度 [°C] |
+| 47–50 | `i_d` | f32 | d 轴反馈电流 [A] |
+| 51–54 | `i_q` | f32 | q 轴反馈电流 [A] |
+| 55–58 | `speed_rad_s` | f32 | `foc.speed_out_rad_s` [rad/s] |
+| 59–62 | `torque_nm` | f32 | `motion.torque_nm` [Nm]，不是 CAN 实测 iq 换算值 |
+| 63–66 | `pos_rad` | f32 | `motion.shaft_rad`，内部单圈坐标 [rad] |
 
-旧固件返回 `BAD_CMD` 时主机自动回退到 `STATUS_GET`；新固件保留
-标准 42 字节前缀，旧主机仍可忽略尾部字段。
+旧固件不认识 `0x0F` 时，可回退到 `STATUS_GET`。
 
 ### 3.14 `MP_CMD_MOTION_EX = 0x10`（v1.8：多圈 / 力位混控位置命令）
 
@@ -361,7 +351,8 @@ v1.2 增量 `MP_CTRL_SET_TORQUE=0x08`、`MP_CTRL_SET_SPEED=0x09`、
 
 响应载荷：`status`。所有 op 走固件 `app_motion_*` 同一联锁：
 需 FOC READY/RUN、已标定、反馈新鲜；多圈还要求连续行程基准。
-单圈位置目标范围 `[0, 360]°`。
+单圈位置目标范围 `[0, 360]°`；多圈要求可用的梯形轨迹并检查单次、绝对及可选软行程限位。
+op 1..5 的最短载荷依次为 5、5、5、13、17 字节；缺字段返回 `BAD_PARAM`，未知 op 返回 `BAD_CMD`。`POS_LIMITED` 的两个限值必须非负，0 表示不附加该限制。
 
 ---
 
@@ -370,11 +361,11 @@ v1.2 增量 `MP_CTRL_SET_TORQUE=0x08`、`MP_CTRL_SET_SPEED=0x09`、
 | 值 | 名称 | 语义 |
 | :--- | :--- | :--- |
 | `0x00` | `MP_STATUS_OK` | 成功 |
-| `0x01` | `MP_STATUS_BAD_CMD` | 未知命令字 / 命令体长度不符 |
-| `0x02` | `MP_STATUS_BAD_PARAM` | 参数名不存在或类型不符 |
-| `0x03` | `MP_STATUS_BUSY` | 目标暂时忙，可重试 |
-| `0x04` | `MP_STATUS_LOCKED` | 联锁拒绝，满足以下任一：**① 存在未清除的故障锁存**；**② 需要停机窗口的操作（如 `PARAM_COMMIT`）在电机未停机时下发** |
-| `0x05` | `MP_STATUS_UNSUPPORTED` | 命令/能力在当前版本或当前设备不可用（v1 的流命令恒返回此值） |
+| `0x01` | `MP_STATUS_BAD_CMD` | 未知命令字，或 MOTION_EX / BOOT_CTRL / TUNE_CTRL 的未知 op |
+| `0x02` | `MP_STATUS_BAD_PARAM` | 缺必需字段、无效参数名、类型或模式不符等 |
+| `0x03` | `MP_STATUS_BUSY` | 资源、存储或操作失败；不保证已经回滚 |
+| `0x04` | `MP_STATUS_LOCKED` | 当前动作被拒，具体取决于命令和底层状态，不等价于有故障锁存 |
+| `0x05` | `MP_STATUS_UNSUPPORTED` | 不支持的控制 opcode 或整定操作与类型组合 |
 | `0x06` | `MP_STATUS_RANGE_ERR` | 数值越界（如 meta 序号越界、写入超 `[min,max]`） |
 
 ---
@@ -383,7 +374,9 @@ v1.2 增量 `MP_CTRL_SET_TORQUE=0x08`、`MP_CTRL_SET_SPEED=0x09`、
 
 协议帧本身是面向字节流的、无转义的自同步格式；不同物理链路只负责把字节送达。
 
-### 5.1 bulk / USB CDC / UART（直载）
+### 5.1 USB bulk（当前固件）
+
+应用设备 `34B7:6618`，接口 0，主机 OUT `0x02`、IN `0x82`。接口 1/2 是 [CDC 文本终端](../../docs/usb-terminal_v0.1.1.md)，不是本协议的备用端点；当前 UART 也未接入此解析器。
 
 - 帧字节原样写入/读出，无转义、无二次封装。
 - 接收端使用 §1.2 的 SOF 扫描 + §1.3 CRC 校验完成分帧。
@@ -391,21 +384,12 @@ v1.2 增量 `MP_CTRL_SET_TORQUE=0x08`、`MP_CTRL_SET_SPEED=0x09`、
   1. 扫描到 `A5 5A`；
   2. 读取 5 字节头（`VER/CMD/SEQ/LEN`），校验 `VER == 0x01` 且 `LEN <= 512`；
   3. 读取 `LEN + 2` 字节（载荷 + CRC）；
-  4. 校验 CRC；失败则丢弃首字节、回到步骤 1 重同步。
-- 无状态、可乱序到达无关帧；请求/响应通过 `SEQ` 配对。
+   4. 版本、长度或 CRC 错误时固件复位解析状态，静默丢弃，从后续字节寻找新 SOF，不回扫已消耗的帧体。
+- 同步响应按 CMD 和 SEQ 配对，同时区分主动遥测（§10.2）。
 
-### 5.2 CAN 适配器（分片承载）
+### 5.2 CAN 是独立协议
 
-CAN 经典帧单帧数据 ≤ 8 字节，无法容纳最大 521 字节的协议帧，因此在 CAN 与协议
-解析之间引入一个**适配器层**做分片/重组：
-
-- 每个 CAN 数据帧载荷布局：`[frag_index u8][frag_total u8][data 0..6 bytes]`。
-- 同一协议帧的所有分片使用同一 CAN ID；`frag_index` 从 `0` 递增，`frag_total` 为分片总数。
-- 重组端按 `frag_index` 收集，直到 `frag_total` 片齐全，拼接成完整协议帧后再交给 §5.1 解析器。
-- 分片/重组属于**适配器职责**，不改变协议线格式；`motor_proto.h` 不感知分片。
-- 丢片超时：若在 `T_reasm`（由适配器定义）内未收齐，丢弃该组并复位重组缓冲。
-
-> v1 仅要求适配器无损搬运；具体 CAN ID 分配与超时值由 CAN 命令模块单独规定。
+当前驱动使用 [DM 风格 CAN 控制与反馈帧](../../docs/can-protocol_v0.1.1.md)，按 ID 选模式，不对上述 USB 帧做分片或重组。
 
 ---
 
@@ -419,8 +403,7 @@ CAN 经典帧单帧数据 ≤ 8 字节，无法容纳最大 521 字节的协议�
    - **`proto_major != 0x01` → 主机必须拒绝连接并报告错误**（主版本不兼容，禁止继续通讯）。
    - `proto_major == 0x01` 且 `proto_minor` 不同 → 允许连接；次版本差异视为向后兼容，
      未知的次版本特性由能力位约束，主机忽略不认识的能力位。
-4. 若设备不支持某能力（对应 `caps` 位为 `0`），主机**不得**下发该命令；
-   若仍下发，设备返回 `MP_STATUS_UNSUPPORTED`。
+4. 未声明的能力不主动使用。旧端对未知命令字可返回 `BAD_CMD`，对未知控制 opcode 可返回 `UNSUPPORTED`。探测优先使用只读请求；不要用零点写入、运动或复位命令探测。
 
 ### 6.2 `caps` 位定义
 
@@ -445,30 +428,26 @@ v1.1 不新增命令字、不改变帧格式与 `STATUS_GET` 布局，仅在 `MP
 
 | opcode | 名称 | `value` 语义 |
 | :--- | :--- | :--- |
-| `0x05` | `MP_CTRL_SET_OUTPUT_ZERO_NOW` | 忽略（传 `0.0`）。把**当前出轴角**设为零点，`enc_output_deg` 显示自此偏移归零 |
-| `0x06` | `MP_CTRL_SET_OUTPUT_ZERO_ABS` | 指定角度（度），把该角度设为出轴零点 |
+| `0x05` | `MP_CTRL_SET_OUTPUT_ZERO_NOW` | 忽略（传 0）。把当前位置的输出轴读数与 motion 坐标设为 0 |
+| `0x06` | `MP_CTRL_SET_OUTPUT_ZERO_ABS` | 指定**当前位置应显示的角度**（度，按一圈折返）；例如传 90，当前位置成为 90°，不是减去 90° |
 | `0x07` | `MP_CTRL_SET_MODE` | 以 f32 位型低字节承载 u8：`1`=力矩 / `2`=速度 / `3`=角度 |
 
 要点：
 
-- **仅出轴**：零点命令作用于 `enc_output_deg` 合成显示，**不**改变 `enc_rotor_deg`。
-  转子零点属电机·驱动域，不在本协议命令内。
-- `MP_CTRL_SET_MODE` 的模式**仅存设备状态**：`STATUS_GET` 布局不变、无回读字段
-  （UI 侧自行记录当前模式）。
-- 显示角合成关系（sim 参考实现）：`enc_output_deg = (tick_raw − zero) mod 360`，
-  其中 `NOW` 令 `zero = 当前 tick_raw`，`ABS` 令 `zero = value mod 360`。
+- 固件先调用 `app_motion_zero_at` 更新机械坐标，再设置输出编码器软件零点并 `app_motion_save()`。这会写 flash，不是仅修改显示；不修改转子电角度零点。各步依次执行，失败不保证撤销前面的操作。
+- `SET_MODE` 比较 `snap.mode` 与 `mode - 1`，不同时请求释放输出。它不写入待启动模式、不使能电机，也不检查释放返回值；实际模式由下一条成功的运动命令决定。`STATUS_GET` 无模式回读字段。
 
 ### 7.2 状态码与联锁语义
 
 | 场景 | 返回 `status` |
 | :--- | :--- |
-| 停机且无故障锁存，零点写入 / 模式切换 | `MP_STATUS_OK (0x00)` |
-| 运行中或存在未清除故障锁存，下发零点 / 模式 | `MP_STATUS_LOCKED (0x04)` |
-| `MP_CTRL_SET_OUTPUT_ZERO_ABS` 的 `value` 为 `NaN`/`±Inf` | `MP_STATUS_RANGE_ERR (0x06)` |
-| `MP_CTRL_SET_MODE` 模式非 `1/2/3` | `MP_STATUS_BAD_CMD (0x01)` |
-| 未知 opcode | `MP_STATUS_BAD_CMD (0x01)` |
-
-零点写入与模式切换均属**停机窗口操作**，联锁语义同 `PARAM_COMMIT`（§3.6）。
+| 零点写入：FOC 非 OFF 或停机挂起 | `LOCKED` |
+| `SET_OUTPUT_ZERO_ABS` 的 `value` 非有限（先于停机检查） | `RANGE_ERR` |
+| 机械标定/方向/反馈未满足置零条件，或任一写入步骤失败 | `BUSY` |
+| 零点操作全部完成 | `OK` |
+| `SET_MODE` 低字节为 1/2/3；无单独的 OFF 检查 | `OK` |
+| `SET_MODE` 低字节非法 | `BAD_PARAM` |
+| 未知控制 opcode | `UNSUPPORTED` |
 
 ### 7.3 帧示例
 
@@ -520,8 +499,7 @@ A5 5A  01  08  02  0500  07 02 00 00 00  3E DB
 - **主机容错约定**：v1.1 不新增 `caps` 位（仍沿用 `CAP_CONTROL`）。主机下发新 opcode
   时，须同时容忍 `BAD_CMD` 与 `UNSUPPORTED` 两种拒绝，并将两者视为“设备不支持”，
   据此降级隐藏对应 UI；不得因拒绝而断开连接或视为协议违例。
-- **探测**：主机可在停机时以 `MP_CTRL_SET_MODE`（或 `NOW`）探活；`OK`/`LOCKED` 表示
-  设备已实现，`BAD_CMD`/`UNSUPPORTED` 表示未实现。
+- `SET_MODE` 可能释放输出，`NOW` 会改写零点，均不可用作无副作用的探活指令。
 
 ---
 
@@ -537,28 +515,24 @@ v1.2 叠加在 v1.1 之上，不新增命令字、不改变帧格式、`VER`、�
 | :--- | :--- | :--- | :--- | :--- |
 | `0x08` | `MP_CTRL_SET_TORQUE` | N·m | 力矩设定；负值允许（回馈/反转语义） | 非有限值（NaN/±Inf）→ `RANGE_ERR` |
 | `0x09` | `MP_CTRL_SET_SPEED` | rpm | 转速设定；负值允许（反转） | `\|value\| > 20000` 或非有限值 → `RANGE_ERR` |
-| `0x0A` | `MP_CTRL_SET_ANGLE` | ° | 角度设定；负值允许 | 非有限值 → `RANGE_ERR` |
+| `0x0A` | `MP_CTRL_SET_ANGLE` | ° | 单圈绝对位置 `[0, 360]`；相对位移见 §3.14 | 非有限值或运动层判定目标越界 → `RANGE_ERR` |
 
 要点：
 
-- 三个设定值均为**设备状态**，`STATUS_GET` 布局不变、无回读字段（与 v1.1 的
-  `SET_MODE` 一致）。有效性探测与 v1.1 相同：`OK`/`LOCKED` = 已实现，
-  `BAD_CMD`/`UNSUPPORTED` = 未实现。
-- 单位：力矩 N·m、转速 rpm、角度度（°）。协议层只承载设定值，不规定设备内部额定值；
-  sim 演示联动见 §8.4。
+- 三个设定值直接调用 `app_motion_*`，不是停机缓存。`STATUS_GET` 不回显目标值；§8.4 的合成显示仅适用于模拟器。
+- 速度从 rpm 转成 rad/s，角度从度转成 rad；命令是否接受还取决于运动层的增益、限幅与模式。
 
 ### 8.2 状态码与联锁语义
 
 | 场景 | 返回 `status` |
 | :--- | :--- |
-| 停机且无故障锁存，写入任一设定值 | `MP_STATUS_OK (0x00)` |
-| 运行中或存在未清除故障锁存，写入设定值 | `MP_STATUS_LOCKED (0x04)` |
-| `SET_TORQUE` / `SET_ANGLE` 的 `value` 为 `NaN`/`±Inf` | `MP_STATUS_RANGE_ERR (0x06)` |
-| `SET_SPEED` 的 `\|value\| > 20000`（含非有限值） | `MP_STATUS_RANGE_ERR (0x06)` |
-| 未知 opcode | `MP_STATUS_BAD_CMD (0x01)` |
+| FOC READY/RUN、已标定、反馈新鲜，运动层接受目标 | `OK` |
+| FOC OFF、反馈失效、未标定、模式冲突等 | `LOCKED` |
+| 协议层发现非有限值或转速绝对值 > 20000 rpm | `RANGE_ERR` |
+| 运动层返回 `TARGET_LIMIT` / `BAD_PARAM` | 分别为 `RANGE_ERR` / `BAD_PARAM` |
+| 未知控制 opcode | `UNSUPPORTED` |
 
-联锁语义同 v1.1 / `PARAM_COMMIT`：**从严**——即使是速度设定，也不允许运行中热改，
-必须停机改设定后再启动。范围检查先于联锁检查（与 v1.1 `SET_OUTPUT_ZERO_ABS` 一致）。
+允许在运行中更新同模式目标。协议层先作数值检查，再调用运动层；`STOP` 成功只表示已接受停机请求。
 
 ### 8.3 帧示例
 
@@ -575,18 +549,18 @@ A5 5A  01  08  00  0500  08 00 00 00 3F  B5 1B
 **`SET_SPEED` 请求（`value = 1200` rpm，`SEQ=1`）**：
 
 ```
-A5 5A  01  08  01  0500  09 00 00 96 44  A5 60
+A5 5A  01  08  01  0500  09 00 00 96 44  86 8B
 ```
 
-（`1200.0f` 位型 `0x44960000`，小端 `00 00 96 44`；CRC `0x60A5`。）
+（`1200.0f` 位型 `0x44960000`，小端 `00 00 96 44`；CRC `0x8B86`。）
 
 **`SET_ANGLE` 请求（`value = 90.0`°，`SEQ=2`）**：
 
 ```
-A5 5A  01  08  02  0500  0A 00 00 B4 42  04 6B
+A5 5A  01  08  02  0500  0A 00 00 B4 42  63 AD
 ```
 
-（`90.0f` 位型 `0x42B40000`，小端 `00 00 B4 42`；CRC `0x6B04`。）
+（`90.0f` 位型 `0x42B40000`，小端 `00 00 B4 42`；CRC `0xAD63`。）
 
 **`SET_TORQUE` 负值请求（`value = −0.5` N·m，`SEQ=3`，允许）**：
 
@@ -596,8 +570,7 @@ A5 5A  01  08  03  0500  08 00 00 00 BF  48 42
 
 （`−0.5f` 位型 `0xBF000000`，小端 `00 00 00 BF`；CRC `0x4248`。）
 
-成功响应格式同 §7.3：`A5 5A 01 88 <SEQ> 0100 00 <CRC>`；运行中拒绝为
-`status = 0x04`。
+成功响应格式同 §7.3：`A5 5A 01 88 <SEQ> 0100 00 <CRC>`。状态码按 §8.2 解读。
 
 ### 8.4 sim 演示联动（演示用，非固件承诺）
 
@@ -643,30 +616,24 @@ count u8 | [name_len u8 | name] × count
 
 ### 9.2 语义：恢复 + 写入（持久化）
 
-出厂默认值 = 参数源文件（`config/*.yaml`）的**原始值**。`PARAM_RESET` 将目标参数直接
-置为出厂默认，并在同一命令内**落盘**：
+出厂默认来自编译进固件的参数表（[G6618_cfg.yaml](../../config/G6618_cfg.yaml) 经生成器转换），不是主机当前文件，也不是上次保存值。
 
-- 恢复后新值**立即生效**，且**持久化**（等同「恢复 + 写入」，无需再单独下发
-  `PARAM_COMMIT`）；
-- 该简化仅服务于 v1 交互——主机一次命令即可完成恢复，不存在「已改 RAM、未落盘」的
-  中间态；
-- 落盘失败返回 `MP_STATUS_BUSY (0x03)`。
-
-> sim 参考实现：出厂默认取加载 `config/*.yaml` 时的快照；`PARAM_RESET` 在内存恢复后
-> 复用 `PARAM_COMMIT` 的落盘路径写 `sim_params.json`，故与真实设备「恢复 + 写入」等价。
+- 全部恢复会覆盖 motor、hardware、software 三域 RAM；按名单恢复先校验所有名称，再逐项复制默认值。全部恢复或恢复电角度零点/方向会清 `electrical_offset_valid`。
+- 随后按顺序写入 **motor、software 两个完整域**，包括未列在名单中的其他 RAM 改动。hardware 不落盘。首个存储错误返回 `BUSY`；已更新的 RAM 或已成功写入的域不自动回滚。
+- 此路径不调用 `PARAM_COMMIT` 的控制参数重载函数。成功不意味着所有运行期副本立即刷新；重启生效的参数仍需重启。
 
 ### 9.3 状态码与联锁
 
 | 场景 | 返回 `status` |
 | :--- | :--- |
-| 停机且无故障锁存，名单合法 | `MP_STATUS_OK (0x00)` |
-| 运行中（`motor_running`）或存在未清除故障锁存（`latched_flags != 0`） | `MP_STATUS_LOCKED (0x04)` |
+| FOC OFF、名单合法且存储成功 | `MP_STATUS_OK (0x00)` |
+| FOC 非 OFF（在解析名单前判断） | `MP_STATUS_LOCKED (0x04)` |
 | 名单含未知名（或名字编码截断） | `MP_STATUS_BAD_PARAM (0x02)` |
 | 落盘失败 | `MP_STATUS_BUSY (0x03)` |
 
 要点：
 
-- **联锁同 `PARAM_COMMIT`（§3.6）**：属 flash 类停机窗口操作，**联锁检查先于名单校验**；
+- `PARAM_RESET` 仅检查 FOC OFF；不像 `PARAM_COMMIT` 那样额外检查停机挂起。两者都没有独立的故障锁存位判断；
 - **不做部分恢复**：名单中任一名字未知时整体拒绝并返回 `BAD_PARAM`，不改变任何参数；
 - **仅恢复**：本命令只把参数写回出厂默认，不涉及控制/故障状态（`fault_flags`、
   `latched_flags`、`motor_running` 等不受影响）。
@@ -728,7 +695,7 @@ CRC `0x1C86`，线序 `86 1C`。）
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
 | `CMD` | u8 | `MP_CMD_STREAM_DATA = 0x8E` |
-| `SEQ` | u8 | 帧计数，u8 回绕（不参与请求/响应配对） |
+| `SEQ` | u8 | 本批首样本 `sample_index & 0xFF`，按批内样本数递增，不是逐帧加 1 |
 | `PAYLOAD` | bytes | `mp_stream_header_t` + `count × mp_telemetry_sample_t` |
 
 `mp_stream_header_t`（8B）：`sample_index u32 | count u16 | sample_size u8 | reserved u8`。
@@ -738,11 +705,13 @@ CRC `0x1C86`，线序 `86 1C`。）
 enc_rotor_deg, enc_output_deg, i_d/i_q, speed_rad_s, torque_nm, pos_rad,
 fault_flags, enc_rotor_raw, enc_output_raw`。
 
+**与启动信息应答区分**：`BOOT_INFO` 响应也是 `0x8E`（`0x0E | 0x80`）。不能只看 CMD 或 SEQ。启动信息应答匹配未决请求且 LEN 为 22（成功）或 1（错误）；流帧须满足 `LEN = 8 + 72 × count`、`count=1..7`、`sample_size=72`，最短 80 字节。
+
 约束：
 
 - 采样在**设备 1kHz 回报任务**内完成，不新增 ISR 采样；
 - `t_us` 为 u32 微秒，回绕约 71.6 min，主机按差值展开；
-- 遥测**有损**：主机不读或 USB 忙时设备直接丢弃整批，不重传；
+- 遥测**有损**：批次写入失败不重传，`sample_index` 仍推进，可用其判断缺样；
 - 应答（请求/响应）优先于流帧；两者共用同一 IN 端点，主机 IN 请求长度必须是
   MPS(512) 的整数倍，建议 **1024**（单帧最大 9 + 512 = 521B，512 会把尾包留在端点里）。
 
@@ -766,8 +735,8 @@ v1.4 起 `caps` bit2 = `CAP_STREAM` 置 1。
 ### 11.2 落盘（`MP_CMD_PARAM_COMMIT = 0x06`）
 
 - FOC 非 OFF 或停机中 → `LOCKED`；
-- 持久化 motor + software 两域；hardware 不持久化（板级事实）；
-- 任一存储失败 → `BUSY`。
+- 按顺序持久化 motor + software 两域；hardware 不持久化。任一存储失败返回 `BUSY`，非原子事务；
+- 两域均成功后调用 `proto_apply_live_control_params()`，尝试重载电流环模型、速度/摩擦与位置增益；这些重载调用的返回值不进入响应。
 
 ### 11.3 恢复出厂（`MP_CMD_PARAM_RESET = 0x0D`）
 
@@ -781,7 +750,7 @@ v1.4 起 `caps` bit2 = `CAP_STREAM` 置 1。
 | opcode | 设备行为 |
 | :--- | :--- |
 | `START` | `app_foc_enable()`；失败 → `LOCKED`。含约 10ms 栅极供电稳定阻塞（桥未使能） |
-| `STOP` | `app_foc_request_stop()`（非阻塞；FAULT 态的 disable 分支除外） |
+| `STOP` | `app_foc_request_stop()`，失败返回 `LOCKED`；正常软停异步完成 |
 | `SET_MODE` | 1=力矩 / 2=速度 / 3=角度；跨模式先 `release_output`，下一设定值进入新模式 |
 | `SET_TORQUE` | `app_motion_torque(Nm)` |
 | `SET_SPEED` | `app_motion_speed(rpm × 2π/60)`；`\|rpm\| > 20000` → `RANGE_ERR` |
@@ -789,9 +758,7 @@ v1.4 起 `caps` bit2 = `CAP_STREAM` 置 1。
 | `SET_FREQ` / `SET_MOD` | `UNSUPPORTED`（本机为 FOC 伺服，无 V/F） |
 | `SET_OUTPUT_ZERO_NOW` / `_ABS` | v1.10 起支持：停机窗口写软件零点并持久化 flash |
 
-**联锁（与 v1.1–v1.3 的差异）**：设定值允许**运行中**修改；`LOCKED` 只用于
-FOC 状态不允许（未标定/反馈失效/模式冲突/故障）与 flash 类操作。
-旧版"运行中一律 LOCKED"是 gui-sim 的演示规则，真机按本表执行。
+**联锁**：运行中允许改设定；零点、启动和停机各自检查条件（§7、§8）。不要把模拟器的停机规则套用到真机。
 
 motion 返回码映射：`BAD_PARAM → BAD_PARAM`、`TARGET_LIMIT → RANGE_ERR`、其余非零 → `LOCKED`。
 
@@ -811,7 +778,7 @@ v1.5 起 `caps = PARAM_WRITE | CONTROL | STREAM = 0x00000007`。
 
 **请求载荷**：空。
 
-**响应载荷**（22 字节）：
+**成功响应载荷**（22 字节；读启动信息失败只有 1 字节 `BUSY`）：
 
 | 序号 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -821,7 +788,7 @@ v1.5 起 `caps = PARAM_WRITE | CONTROL | STREAM = 0x00000007`。
 | 3 | `pending_slot` | u8 | 待验证槽：0/1，`0xFF`=无 |
 | 4 | `attempts` | u8 | pending 已尝试启动次数（0..3） |
 | 5 | `confirmed` | u8 | active 是否已被应用确认 |
-| 6 | `target_slot` | u8 | 下一次 DFU 的目标槽（= `running_slot ^ 1`；进入 DFU 前应用会先确认运行槽） |
+| 6 | `target_slot` | u8 | 自动 DFU 目标：分槽运行时 `running_slot ^ 1`，否则 `active_slot ^ 1` |
 | 7 | `target_valid` | u8 | 目标槽镜像头合法（0/1，仅头+槽号，不含 payload CRC） |
 | 8..11 | `image_version` | u32 | 运行槽镜像头 `image_version`；无效/非槽构建为 0 |
 | 12..15 | `slot_active_version` | u32 | ACTIVE 槽镜像版本（无效为 0） |
@@ -833,19 +800,16 @@ v1.5 起 `caps = PARAM_WRITE | CONTROL | STREAM = 0x00000007`。
 
 - 主机在发起升级前读取本命令；v1.9 起推荐发送单一 `g6618_firmware.ota` 包，
   包内同时包含 A/B payload，主机按 DFU 目标槽自动选择。
-- bootloader 在 DFU manifest 阶段会再次校验镜像头的 `slot_id`，发错槽 payload 会被拒绝
-  （`DFU_STATUS_ERR_FIRMWARE`），旧镜像不受影响。
+- bootloader 在首个下载块校验镜像头和目标槽，manifest 阶段复检镜像头及 payload CRC；不匹配返回 `DFU_STATUS_ERR_FIRMWARE`。
 - 旧固件对 `0x0E` 返回 `BAD_CMD`；主机应据此认为设备不支持 OTA。
 
 ### 12.2 `MP_CTRL_ENTER_DFU = 0x0B`（`MP_CMD_CTRL_CMD` 内）
 
 - **联锁**：FOC 必须 `OFF` 且无停机挂起，否则 `LOCKED`；`value` 忽略。
-- 设备先返回 `status = OK`，约 50ms 后写 SYSCTL GPR 邮箱（`"G661"` + `"DFU0"`）并
-  软复位；**应答可能因复位丢失，主机应把超时视为成功**。
+- 固件尝试应答 `OK`，并启动 50 个服务周期（约 50 ms）的倒计时，再请求自动目标 DFU 并复位。**超时不等于成功**，必须核对设备是否重新枚举到 DFU。
 - 复位后 bootloader 以 **PID `0x6619`** 枚举 DFU（VID `0x34B7`，序列号不变）；
   用 `dfu-util -a 0 -D slot_<active|backup>.bin` 下载到 `target_slot`。
-- manifest 校验通过后，bootloader 写 `pending = target` 并复位；应用启动 2s 内确认
-  `active`。连续 3 次未确认自动回滚到旧槽。
+- manifest 成功后 bootloader 记录 pending 并复位；应用在约 2000 个 1 kHz 服务周期后开始确认，失败间隔约 1 s 再试，最多 3 次。待确认镜像已尝试启动 3 次仍未确认时，下次启动走回退路径。
 
 ### 12.3 `MP_CMD_BOOT_CTRL = 0x11`（v1.9：指定启动/DFU 目标槽）
 
@@ -854,12 +818,12 @@ v1.5 起 `caps = PARAM_WRITE | CONTROL | STREAM = 0x00000007`。
 | op | 名称 | args | 说明 |
 | :--- | :--- | :--- | :--- |
 | `0x01` | `SET_ACTIVE` | `slot u8` | 设置下次启动活动槽；需 FOC OFF |
-| `0x02` | `ENTER_DFU_TARGET` | `target_slot u8` | 指定 DFU 目标槽并热复位；需 FOC OFF，应答可能丢失 |
-| `0x03` | `REBOOT` | 空 | 热重启应用；应答可能丢失 |
+| `0x02` | `ENTER_DFU_TARGET` | `target_slot u8` | 指定 DFU 目标槽并直接复位，成功路径不返回正常应答 |
+| `0x03` | `REBOOT` | 空 | 直接重启应用，成功路径不返回正常应答 |
 
-响应载荷：`status`。应用会为旧 bootloader 做兼容：进入指定目标 DFU 前把
-`active` 指向目标槽对侧，使旧 bootloader 的 `active ^ 1` 仍落到目标槽；
-新 bootloader 同时读取邮箱 GPR14 中的显式 target。
+三个操作均要求 FOC OFF 且无停机挂起。缺字段返回 `BAD_PARAM`，未知 op 返回 `BAD_CMD`；槽号不是 0/1、停机条件不满足或设置活动槽失败返回 `LOCKED`。`SET_ACTIVE` 成功返回 `OK`，不自动重启。
+
+指定 DFU 目标时，应用先检查**对侧槽**镜像头有效并将活动槽指向它，兼容旧 bootloader 的 `active ^ 1`；新 bootloader 还可读取邮箱中的目标。若检查或切槽失败，可能直接重启而未进入 DFU。主机要确认重新枚举的设备身份和模式，不能以断连作为成功依据。
 
 ### 12.4 `MP_CMD_TUNE_CTRL = 0x12`（v1.10：自整定与结果回读）
 
@@ -871,11 +835,21 @@ v1.5 起 `caps = PARAM_WRITE | CONTROL | STREAM = 0x00000007`。
 启动参数：kind 0/1 无；kind 2 `max_current_a f32`；kind 3 `speed_rad_s f32 | revs f32`；
 kind 4 `tolerance f32`。
 
-状态响应（去除统一 status 字节后 59 字节）：
+成功响应共 60 字节（所有成功操作都返回状态快照；去除统一 status 字节后 59 字节）：
 `kind u8 | flags u8 | failure u8 | progress f32 | elapsed_ms u32 | f[8] f32 | u[4] u32`。
 `flags`：bit0 active、bit1 done、bit2 failed、bit3 valid、bit4 applied、bit5 busy。
-各 kind 的 `f[]/u[]` 含义由上位机按类型解释；结果先 APPLY 再 SAVE。
-`APPLY_SELECTED` 的 args 为上位机缓存记录的 `f0..f7`，用于应用历史结果（齿槽表仍要求当次运行后 APPLY）。
+未使用的结果槽补 0。各列按数组下标从 0 依次排列，字段取自 `tune_fill_status`：
+
+| kind | `f[]` | `u[]` |
+| :--- | :--- | :--- |
+| 0 电角度 | offset_rad, direction, quality, ratio_err, verify_max_deg, i_peak_a, probe_travel_rad, verify_mean_deg | — |
+| 1 电流环 | rs_ohm, ld_h, kp, ki, bandwidth_hz, rs_residual_v, ld_residual_a | — |
+| 2 惯量 | j_total_kgm2, j_load_kgm2, j_rotor_reflected_kgm2, median_j_total_kgm2, mad_j_total_kgm2, spread_ratio, torque_nm, speed_peak_rad_s | valid_runs, run_count, point_count |
+| 3 齿槽 | rotor RMS/峰峰值、output RMS/峰峰值（Nm）、speed_rad_s, travel_rad, speed_cmd_rad_s | samples, point_count, point_index |
+| 4 摩擦 | coulomb_nm, viscous_nm_per_rad_s, residual_rms_nm, asymmetry_nm | good_count, bad_count, hold_count |
+
+- `CLEAR` 仅支持 1、3。`APPLY_SELECTED` 按 `f0..f7` 的 f32 LE 布局发送历史记录，0/4 读取 f0、f1，1 读取 f0..f4，2 **仅读 f1**；3 不支持。未支持的组合返回 `UNSUPPORTED`。
+- 缺 op/kind 或 kind 越界返回 `BAD_PARAM`，未知 op 返回 `BAD_CMD`。参数读取器会把不完整的 f32 当作 0，发送端应补全；齿槽 revs 按 f32 传输后转为 uint16。底层返回 −2/−3 映射为 `LOCKED`，其他非零值为 `BUSY`。
 
 ### 12.5 caps
 

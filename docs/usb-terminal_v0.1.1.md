@@ -3,12 +3,14 @@
 | 项目     | 内容                                                                                         |
 | :------- | :------------------------------------------------------------------------------------------- |
 | 适用对象 | HPM53M1 + G6618 电机（50:1 减速器）                                                          |
-| 适用固件 | `HPM53M1_G6618Motor`（2026-11-03 起）                                                      |
-| 物理通道 | USB0 CDC 虚拟串口（`PAxx` USB 口），CherrySH 命令层                                        |
-| 提示符   | `HPM53M1@G6618:/$`                                                                         |
+| 适用固件 | `HPM53M1_G6618Motor`，按 `feat/host-tool@7dd24cd` 核对 |
+| 物理通道 | USB0 复合设备 `34B7:6618` 的 CDC ACM（接口 1/2），CherrySH 文本命令 |
+| 提示符   | `G6618@G6618:/$`（旧版截图的用户名为 `HPM53M1`） |
 | 角色     | 调试、标定、参数整定；**CAN 运行时控制见 [can-protocol_v0.1.1.md](can-protocol_v0.1.1.md)** |
 
 ![1793715482879](image/usb-terminal_v0.1.1/1793715482879.png)
+
+> 接口 0 是上位机使用的 [WinUSB bulk 二进制协议](../Gui/protocol/protocol_spec.md)，不解析下列命令。本文依据 [终端实现](../App/Comm/terminal/Src/)；旧 `feat/foc-v1@0359371` 的保护扩展未合入当前分支，不能混用两版命令表。
 
 ---
 
@@ -20,8 +22,8 @@
 
 - 任意波特率（USB CDC 虚拟串口不依赖波特率，建议 115200）。
 - 主机必须拉高 **DTR**；`DTR=0` 时终端输出会被直接丢弃（`usb` 命令可查）。
-- 上电后等待启动自检完成（最后一行进入 `HPM53M1@G6618:/$`）再输入命令。
-- 终端与 CAN 可同时工作；CAN 控制帧和 USB 终端输入都会喂通信看门狗。
+- 上电后等启动自检完成、出现提示符再输入命令。
+- CDC 读到输入字节即启动或刷新 CAN 通信看门狗，即使 job 随后丢弃输入也一样。仅打开串口、接收输出或使用 bulk 不喂狗。超时及停机条件见 [CAN 手册 §6.3](can-protocol_v0.1.1.md)。
 
 ### 1.2 单位（重要）
 
@@ -34,7 +36,7 @@
 | 转矩   | `Nm`（输出轴）                                                              | `Nm`（反馈 T 量程 ±200）  |
 | MIT Kp | `Nm/rad`（轴端）                                                            | `Nm/rad`                   |
 | MIT Kd | `Nm/(rad/s)`（轴端）                                                        | `Nm/(rad/s)`               |
-| 电流   | `A`（FOC q/d 轴物理电流）                                                   | `A`（i_des 标幺 ×24.3 A） |
+| 电流   | `A`（FOC q/d 轴物理电流） | `0x14N` 非零标幺值 × `motor.i_peak_10s_a`；0 不附加限流 |
 
 ### 1.3 长操作与阻塞行为
 
@@ -54,12 +56,13 @@
 | `status`                                      | 故障/模拟量/编码器快照                     | —                        |
 | `usb`                                         | USB 链路与 Terminal 统计                   | —                        |
 | `clear`                                       | 清屏                                       | —                        |
-| `reboot confirm`                              | 软件复位                                   | 电机停止                  |
+| `reboot confirm`                              | 软件复位                                   | 操作者先确认已停机，见 §3.5 |
+| `dfu [show\|confirm\|slot active\|backup]` | 查看槽、进 DFU、指定启动槽 | 写操作需停止、FOC OFF、无停机挂起 |
 | `driver power [on\|off]`                       | +12V 栅极供电手动开关                      | FOC OFF                   |
 | `can [id]`                                    | CAN 节点/总线/协议统计；`id` 看 DIP 快照 | —                        |
 | `adc dump\|diag\|delay <ns>`                    | ADC 通道/速率/触发延时                     | —                        |
 | `pwm dump`                                    | HRPWM 比较值与频率                         | —                        |
-| `enc info\|zero <rotor\|output>\|clear`          | 编码器读数/置零/清零点                     | 电机停止                  |
+| `enc info\|zero <rotor\|output>\|clear`          | 编码器读数/置零/清零点                     | 写入前手动确认已停机，见 §4.4 |
 | `fault show\|clear\|protect\|policy\|inject`      | 故障锁存与动作策略                         | —                        |
 | `profiler dump`                               | 逐 ISR 频率/耗时/outliers                  | —                        |
 | `monitor [on\|off]`                            | 常驻状态区（2 Hz）                         | —                        |
@@ -120,7 +123,7 @@ clear
 reboot confirm
 ```
 
-二次确认 + 电机停止联锁后软件复位。**必须带 `confirm`**。
+**必须带 `confirm`**。当前 [app_terminal_cmd_require_motor_stopped()](../App/Comm/terminal/Src/app_terminal_cmd.c) 恒返回 true，`reboot confirm` 没有额外的 FOC OFF 或轴速检查。应先停机并确认 FOC OFF、轴已静止，再执行复位；不要把 `confirm` 当成停机联锁。
 
 ### 3.6 `driver power [on|off]`
 
@@ -130,7 +133,17 @@ driver power on         # 开 +12V 栅极供电（PWM 仍关闭）
 driver power off        # 关 +12V
 ```
 
-要求 FOC OFF 且无 stop pending。用于单独验证栅极供电，不会使能 PWM。
+不带参数只查询。切换供电要求 FOC OFF 且无 stop pending，不会使能 PWM。
+
+### 3.7 `dfu`：启动槽与升级
+
+| 命令 | 行为 |
+| :--- | :--- |
+| `dfu` 或 `dfu show` | 只读：显示运行槽、活动槽、待确认槽、尝试次数、镜像版本及 DFU 目标；非分槽固件提示 legacy。 |
+| `dfu slot active` / `dfu slot backup` | 选择下次启动的物理槽 0 / 1（也接受 `a` / `b` 及大写）；成功后需另行重启，不是选择下载槽。 |
+| `dfu confirm` | 读取启动信息后请求复位进入 DFU。串口断开不代表升级成功；应确认 DFU 设备枚举及目标槽。 |
+
+后两项显式检查 FOC OFF 且无停机挂起，不测轴速。命令由 [app_terminal_cmd_sys.c](../App/Comm/terminal/Src/app_terminal_cmd_sys.c) 注册，固件数据不通过 CDC 文本传输。
 
 ---
 
@@ -139,7 +152,7 @@ driver power off        # 关 +12V
 ### 4.1 `can [id]`
 
 ```text
-can        # node / wd / bus(tec,rec,ep) / dm rx,drop,bad,foreign,switch,rej,txf
+can        # node / wd / susp / fired / bus_off；bus 统计；proto: rx drop bad foreign switch rej tx_fail
 can id     # 上电 DIP 快照：dip/raw/spread + ADC 槽状态
 ```
 
@@ -170,7 +183,7 @@ enc zero output          # 输出编码器置零（写 flash）
 enc clear                # 清除两路零点（写 flash）
 ```
 
-`zero/clear` 要求电机停止；会短暂停顿（扇区擦除）。
+`zero/clear` 会擦写 flash；与 §3.5 同样使用恒真检查，务必先手动确认停机。`enc clear` 未检查两路清零返回值，打印 OK 后仍应通过 `enc info` 核对。这里改的是编码器软件零点，不等同于 `motion zero` 或电角度标定。
 
 ### 4.5 `fault show|clear|protect|policy|inject`
 
@@ -192,8 +205,8 @@ VBUS_OV / VBUS_UV
 ADC_TMO / ENC_ERR / OC_TRIP
 ```
 
-> 已知缺口：`COMM_TIMEOUT` 目前只在状态/文本位图里出现，**不在** `fault policy/inject`
-> 的名称表中；要注入通信超时需先补名称表。
+- 当前版 `fault policy` / `fault inject` 的名称表不含 `COMM_TIMEOUT`；可从故障位图和 `can` 观察超时。旧 `0359371` 才将 `COMM_TIMEOUT`、`STALL`、`THERMAL` 加入名称表，并提供 HOLD 策略。
+- `fault clear` 经 `app_debug_fault_clear()` 调用 `app_fault_clear()` 复检故障条件，不会代替停机；当前 CAN 清故障另有 FOC OFF 检查。
 
 ### 4.6 `profiler dump`
 
@@ -221,7 +234,7 @@ monitor off
 
 ```text
 foc [status]     # 默认；state/theta/omega/i_d/i_q/vbus/限幅
-foc on           # 使能；要求无 STOP/TRIP 锁存、电机停止
+foc on           # 使能；检查阻塞锁存和 FOC 就绪条件，不检查轴速为零
 foc off          # 受控软停（最长 3 s），完成后关 +12V
 ```
 
@@ -290,8 +303,7 @@ motion off                      # 撤销运动输出并受控停机（等待 FOC
 motion direct                   # 切 DIRECT 电流源（仅 FOC OFF）
 ```
 
-> **运动命令通用前置**：已 `cal encoder` + `motion cal/apply`、反馈新鲜、FOC READY/RUN；
-> 位置模式还要求 `pos_gain` 与速度环增益已配置；模式切换需先 `motion off`。
+> **运动命令通用前置**：FOC READY/RUN、机械标定有效、方向一致且反馈新鲜；位置模式还要求位置与速度环增益就绪。先确认电角度标定；`electrical_offset_valid` 仅用于告警。终端跨模式先 `motion off`，待 OFF 后重新 `foc on`。
 
 ### 7.1 增益
 
@@ -425,7 +437,7 @@ cogging gain <0..2>
 ```
 
 - `on/rotor on/output on` 前必须停止运动。
-- 默认由 `config/software.yaml` 的 `control.cogging.*` 决定（当前默认开启）。
+- 默认由 [G6618_cfg.yaml](../config/G6618_cfg.yaml) 的 `software.control.cogging.*` 决定（当前默认开启）。
 - 角表有效但总开关关闭时，用 `cogging on` 打开。
 
 ---
@@ -452,13 +464,13 @@ param save
 | :---------- | :------------------------------------------ |
 | `live`    | set 立即生效（消费者实时读取）              |
 | `foc_off` | set 仅 FOC OFF 接受，下一次 `foc on` 生效 |
-| `reboot`  | set 只改 RAM，重启后生效                    |
+| `reboot`  | set 只改 RAM；可持久化的域需先 `param save`，再重启加载 |
 
 ### 10.3 持久化与 storage
 
 - `param save`：FOC OFF 且无 stop pending；写 `motor` + `software` 两域到 flash（MPRM/SPRM），hardware 不持久化。
-- `param reset`：FOC OFF；只改 RAM，**不写 flash**。`reset motor` 会清编码器标定标志。
-- `storage`（`software.storage`，编译期）：`keep` 用 flash；`reset` 忽略 flash、SPRM/MPRM 回 YAML 并写回、清 FCUR；`override` 本次启动用 YAML 但不写回。
+- CDC `param reset`：FOC OFF；只改 RAM，**不写 flash**。重置全部或 motor 会清编码器标定标志。注意：bulk 的 `PARAM_RESET` 会立即尝试写入 motor 和 software，两者不等价。
+- `software.storage` 是编译期策略：`keep` 用 flash；`reset` 忽略已存参数、SPRM/MPRM 回 YAML 并写回、清 FCUR；`override` 仅 SPRM 本次用 YAML，不写回 SPRM。
 - 单改某一项（例如 MIT 增益）建议 `param set` + `param save`，不要整体 `reset software`。
 
 ---
@@ -511,8 +523,8 @@ foc off
 ```text
 fault show
 foc off              # FAULT -> OFF
-fault clear
-foc on
+fault clear          # 排除故障源后再清锁存
+fault show           # 确认已解除，再决定是否重新使能
 ```
 
 ---
