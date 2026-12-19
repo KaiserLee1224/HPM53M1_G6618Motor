@@ -68,6 +68,7 @@ typedef struct {
     bool current_limited, voltage_saturated; /**< 最近FOC执行限幅状态（仅属本请求时有效） */
     bool speed_limited; /**< 本拍轴端连续速度限幅生效 */
     bool calibrated, zero_valid, feedback_valid, active, calibrating, calibration_done;
+    bool angle_known; /**< 此标定下曾有可信角，失效时仅供回报最后位置 */
     bool angle_valid; /**< 游标解算角有效（速度反馈独立有效；失配降级时为 0，位置模式/输出表不可用） */
     float vernier_margin; /**< 游标解算余量 LPF [0,0.25]（健康观测；>0.15 提示重跑 motion cal） */
     float shaft_raw_rad; /**< 物理轴端单圈角（未应用方向/用户零点；齿槽 output 表索引基准） */
@@ -236,6 +237,19 @@ typedef enum {
 } app_motion_cmd_status_t;
 /** @brief 观测一致副本 */
 void app_motion_get_snapshot(app_motion_snapshot_t* out);
+
+/** @brief 通讯专用紧凑反馈，不将最后已知位置当作实时测量。 */
+typedef struct {
+    float shaft_rad;          /**< 同一标定下最后已知单圈角，无基准为零 */
+    float speed_rad_s;        /**< 轴端速度 */
+    float output_direction;   /**< 用户方向 */
+    bool valid;               /**< 角度有效且反馈新鲜 */
+} app_motion_report_t;
+
+/** @brief 原子读取通讯反馈
+ * @param out 输出快照，非空
+ */
+void app_motion_get_report(app_motion_report_t* out);
 #ifdef __cplusplus
 }
 #endif

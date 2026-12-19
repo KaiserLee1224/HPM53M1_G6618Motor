@@ -1141,6 +1141,8 @@ void test_motion_torque_ramp_app(void) {
  * 阻断一切 motion 命令（旧缺陷：静止落在游标失配区 → 每拍 VERNIER 拒绝，
  * 仅重启可恢复）；位置模式仍把游标当反馈数据，失配超兜底预算 → 硬撤销。 */
 void test_motion_vernier_degradation(void) {
+    extern float g_mock_rotor_rad;
+    g_mock_rotor_rad = 0;
     extern bool g_mock_output_raw_override;
     extern uint16_t g_mock_output_raw;
 
@@ -1158,6 +1160,20 @@ void test_motion_vernier_degradation(void) {
     app_motion_get_snapshot(&snapshot);
     CHECK(snapshot.angle_valid); /* 正常解算：角有效 */
 
+    /* 失配时转子双向跨零，轴角应连续而非跳变一个转子圈。 */
+    g_mock_output_raw_override = true;
+    g_mock_rotor_rad = 6.2831853f - .001f;
+    g_mock_output_raw = 655U;
+    app_motion_step();
+    app_motion_get_snapshot(&snapshot);
+    CHECK_NEAR(snapshot.shaft_continuous_rad, -.001f / 50.0f, 2e-6f);
+    g_mock_rotor_rad = .001f;
+    app_motion_step();
+    app_motion_get_snapshot(&snapshot);
+    CHECK_NEAR(snapshot.shaft_continuous_rad, .001f / 50.0f, 2e-6f);
+    g_mock_rotor_rad = 0;
+    g_mock_output_raw_override = false;
+    app_motion_step();
     /* 游标 raw 偏移 0.01 turn → 估值偏 50×0.01 = 0.5 > 0.25 阈值：全程失配 */
     g_mock_output_raw_override = true;
     g_mock_output_raw = 655U;
@@ -1185,11 +1201,18 @@ void test_motion_vernier_degradation(void) {
     CHECK(app_foc_enable() == 0);
     app_motion_step();
 
-    /* 位置模式：游标是反馈数据 → 失配（兜底预算已耗尽）→ 保持窗口 → 硬撤销 */
+    /* 已知无效角不得进入位置模式；恢复后才允许建立命令。 */
     CHECK(app_motion_position_gains(20, 10) == 0);
+    CHECK(app_motion_position(1.0f, 0.0f, 0.0f) == APP_MOTION_CMD_STALE_FEEDBACK);
+    g_mock_output_raw_override = false;
+    app_motion_step();
     CHECK(app_motion_position(1.0f, 0.0f, 0.0f) == 0);
-    for (unsigned i = 0; i < 1400; ++i)
+    g_mock_output_raw_override = true;
+    for (unsigned i = 0; i < 8000; ++i) {
+        extern void mock_advance_cycle(uint32_t);
+        mock_advance_cycle(32000);
         app_motion_step();
+    }
     app_motion_get_snapshot(&snapshot);
     CHECK(!snapshot.active);
     CHECK(snapshot.reason == APP_MOTION_REASON_VERNIER);
@@ -1323,6 +1346,29 @@ void test_motion_angle_report_required(void) {
     CHECK(snapshot.angle_valid);
     CHECK(snapshot.shaft_rad != 0.0f);
 
+    extern int g_mock_output_failure;
+    float last = snapshot.shaft_rad;
+    uint32_t holds = snapshot.hold_count;
+    g_mock_output_failure = 1;
+    pos_run_ticks(6U);
+    app_motion_get_snapshot(&snapshot);
+    CHECK(snapshot.active && snapshot.feedback_valid && !snapshot.angle_valid);
+    CHECK(snapshot.hold_count == holds);
+    CHECK_NEAR(snapshot.shaft_rad, last, 1e-6f);
+    app_motion_report_t report;
+    app_motion_get_report(&report);
+    CHECK(!report.valid);
+    CHECK_NEAR(report.shaft_rad, last, 1e-6f);
+    g_mock_output_failure = 0;
+    pos_run_ticks(3U);
+    app_motion_get_snapshot(&snapshot);
+    CHECK(snapshot.angle_valid && snapshot.feedback_valid);
+    app_motion_get_report(&report);
+    CHECK(report.valid);
+    extern void mock_advance_cycle(uint32_t);
+    mock_advance_cycle(240001);
+    app_motion_get_report(&report);
+    CHECK(!report.valid);
     app_motion_set_angle_report_required(false);
     CHECK(app_motion_stop() == 0);
     app_foc_disable();

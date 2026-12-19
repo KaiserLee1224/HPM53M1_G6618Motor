@@ -126,7 +126,7 @@ static uint8_t can_temp_u8(adc_channel_t ch) {
  * @brief 组一帧反馈并发送（问询式：每条有效帧回一帧）
  */
 static void can_send_feedback(void) {
-    app_motion_snapshot_t snap;
+    app_motion_report_t snap;
     app_foc_current_snapshot_t current;
     const app_motor_params_t* motor = app_motor_params_current();
     app_foc_state_t state = app_foc_get_state();
@@ -136,14 +136,13 @@ static void can_send_feedback(void) {
     float vel_rad_s = 0.0f;
     float torque_nm = 0.0f;
 
-    app_motion_get_snapshot(&snap);
-    app_foc_current_get_snapshot(&current);
-    bool valid = snap.feedback_valid && snap.calibrated;
-
+    app_motion_get_report(&snap);
+    bool valid = snap.valid;
+    float dir = (snap.output_direction < 0.0f) ? -1.0f : 1.0f;
+    /* 失效时保留本标定最后位置，仅供显示；ERR 仍明确报错，速度/力矩归零。 */
+    pos_rad = foc_wrap_pm_pi(snap.shaft_rad * dir);
     if (valid) {
-        float dir = (snap.output_direction < 0.0f) ? -1.0f : 1.0f;
-
-        pos_rad = foc_wrap_pm_pi(snap.shaft_rad * dir);
+        app_foc_current_get_snapshot(&current);
         vel_rad_s = snap.speed_rad_s * dir;
         if ((motor->kt_nm_per_a > 0.0f) && (motor->reducer_ratio > 0.0f)) {
             torque_nm = motor->kt_nm_per_a * current.i_q_a * motor->reducer_ratio * dir;
