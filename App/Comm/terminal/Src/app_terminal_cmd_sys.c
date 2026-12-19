@@ -31,7 +31,7 @@
 #include <string.h>
 
 /** 固件版本串 */
-#define APP_TERMINAL_FW_VERSION "0.1.1"
+#define APP_TERMINAL_FW_VERSION "0.1.2"
 
 /**
  * @brief 命令 ver：打印固件版本、构建时间与复位源状态。
