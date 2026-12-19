@@ -31,6 +31,7 @@ typedef struct {
     uint8_t dlc;        /**< 数据长度 */
     uint8_t data[64];   /**< 数据 */
     uint32_t timestamp; /**< 接收时间戳 */
+    uint32_t irq_cycle; /**< 本批首个 RX 中断时间；积压时取保守上界估算帧龄 */
 } app_can_msg_t;
 
 /**
@@ -92,10 +93,11 @@ void app_can_set_rx_callback(app_can_rx_callback_t cb);
  * @brief 接收 ISR 钩子（**中断上下文**，在入队前调用）
  *
  * 用途：通信看门狗时间戳、帧级统计。突发余帧也可由慢任务持中断锁搬运。实现方必须非阻塞、不得调用协议逻辑，
- * 典型实现只是记录时间戳/序号。这样看门狗不依赖 1kHz 任务是否被长操作阻塞。
+ * 返回 false 可在占用接收环前过滤无关帧。这样看门狗不依赖 1kHz 任务是否被长操作阻塞。
  * @param hook 钩子（NULL = 清除）
  */
-typedef void (*app_can_rx_isr_hook_t)(uint32_t id, const uint8_t* data, uint8_t len);
+typedef bool (*app_can_rx_isr_hook_t)(uint32_t id, const uint8_t* data, uint8_t len,
+                                      uint32_t irq_cycle);
 void app_can_set_rx_isr_hook(app_can_rx_isr_hook_t hook);
 
 /**

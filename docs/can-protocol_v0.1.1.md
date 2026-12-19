@@ -254,6 +254,7 @@ torque_nm = T_raw/4095    × 400 − 200     // kt × 实测 iq × 减速比，�
 
 - 首个有效控制帧后 arm；超时 `100 ms`（`software.comm.comm_timeout_ms`）。
 - 喂狗双源：CAN 控制帧（RX 中断）+ USB 终端输入；任一活跃即保持。
+- 本节点合法控制帧按 RX 中断时间喂狗；异节点反馈、错误 DLC、非法 magic 和非有限值不喂狗。积压批沿用首次 IRQ 时间，启用超时时，过期的给定、使能、清故障均丢弃且不回包；失能仍处理。
 - 超时置 `COMM_TIMEOUT`；出厂 `fault.actions_enable=false` **只告警**，
   需要停机时 `fault protect on` 或改 YAML 后重烧。
 - 终端 `can` 显示 `wd=armed/susp/fired`。

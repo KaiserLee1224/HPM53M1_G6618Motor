@@ -1579,6 +1579,10 @@ void app_motion_get_report(app_motion_report_t* out) {
     out->shaft_rad = s_motion.angle_known ? s_motion.shaft_rad : 0.0f;
     out->speed_rad_s = s_motion.speed_rad_s;
     out->output_direction = s_motion.output_direction;
+    out->shaft_continuous_rad = s_motion.shaft_continuous_rad;
+    out->continuous_valid = s_motion.continuous_valid;
+    out->active = s_motion.active;
+    out->mode = s_motion.mode;
     intf_sys_irq_restore(state);
 }
 
