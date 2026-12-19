@@ -418,6 +418,12 @@ void app_fault_tick(void) {
         return;
     }
 
+    /* 以每次 1kHz 评估为窗口；静默期也推进基线，不把稀疏错误累加成突发。 */
+    uint32_t errors = app_encoder_get_error_count(APP_ENCODER_ROTOR)
+                    + app_encoder_get_error_count(APP_ENCODER_OUTPUT);
+    uint32_t delta = errors - s_fault_ctx.enc_err_last;
+    s_fault_ctx.enc_err_last = errors;
+
     /* 上电静默期：等待 ADC/模拟量/编码器链路稳定（避免启动瞬态误报） */
     if (s_fault_ctx.settle_ticks < APP_FAULT_SETTLE_TICKS_DEFAULT) {
         s_fault_ctx.settle_ticks++;
@@ -508,15 +514,8 @@ void app_fault_tick(void) {
         fault_raise(APP_FAULT_ADC_TIMEOUT, 0U);
     }
 
-    /* ---- 健康：编码器错误增量 ---- */
-    {
-        uint32_t ec = app_encoder_get_error_count(APP_ENCODER_ROTOR)
-                    + app_encoder_get_error_count(APP_ENCODER_OUTPUT);
-
-        if ((ec - s_fault_ctx.enc_err_last) >= (uint32_t)s_fault_ctx.enc_err_delta) {
-            s_fault_ctx.enc_err_last = ec;
-            fault_raise(APP_FAULT_ENC_READ, 0U);
-        }
+    if (delta >= (uint32_t)s_fault_ctx.enc_err_delta) {
+        fault_raise(APP_FAULT_ENC_READ, 0U);
     }
 
     /* ---- 条件恢复时清除 active（latched 保持锁存；ENC_READ 为事件型仅经清除解除） ---- */

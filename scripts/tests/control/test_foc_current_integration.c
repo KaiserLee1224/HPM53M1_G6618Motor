@@ -248,6 +248,13 @@ void test_foc_speed_observer(void) {
     app_software_params_mutable()->control.limits.speed_max_rad_s = 0.0f;
     app_software_params_mutable()->foc_speed_limit_gain = 0.0f;
 
+    extern int g_mock_rotor_held;
+    g_mock_rotor_held = 1;
+    mock_advance_cycle(16000U);
+    app_foc_isr_step();
+    app_foc_get_snapshot(&snap);
+    CHECK(!snap.speed_out_valid);
+    g_mock_rotor_held = 0;
     /* 编码器坏帧：observer 速度失效，快照保持有限，不产生 NaN */
     g_mock_rotor_fail = 1;
     mock_advance_cycle(48000U);
@@ -263,4 +270,29 @@ void test_foc_speed_observer(void) {
     app_foc_disable();
     app_foc_get_snapshot(&snap);
     CHECK(!snap.speed_out_valid); /* 停用后不得保留上一拍 observer 有效标志 */
+    /* 两种保护策略都不得无限使用历史电角度。 */
+    extern int g_mock_fault_actions_enabled;
+    for (int i = 0; i < 2; ++i) {
+        g_mock_fault_actions_enabled = i;
+        CHECK(app_foc_enable() == 0);
+        mock_advance_cycle(16000U);
+        app_foc_isr_step();
+        g_mock_rotor_fail = 1;
+        for (unsigned j = 1; j <= 300; ++j) {
+            mock_advance_cycle(16000U);
+            app_foc_isr_step();
+            if (j == 3 || j == 260) {
+                app_foc_get_snapshot(&snap);
+                CHECK(!snap.valid);
+            }
+        }
+        CHECK(app_foc_isr_inhibited() == (i != 0));
+        g_mock_rotor_fail = 0;
+        mock_advance_cycle(16000U);
+        app_foc_isr_step();
+        app_foc_get_snapshot(&snap);
+        CHECK(!snap.valid);
+        app_foc_disable();
+    }
+    g_mock_fault_actions_enabled = 0;
 }

@@ -347,9 +347,9 @@ int app_encoder_sync_sample(uint32_t now_cycles, app_encoder_rotor_snapshot_t* o
     }
     rc = algo_encoder_snapshot_push(&s_rotor_snap, &in);
 
-    /* 写者即读者（同一 ISR 上下文）：发布值直接取用，age = 0 */
+    /* 写者即读者（同一 ISR 上下文）：仅新样本龄为零；保持拍沿用最后一次接受的时戳 */
     app_encoder_fill_snapshot(&s_rotor_snap.sample, out);
-    out->age_cycles = 0U;
+    out->age_cycles = now_cycles - out->timestamp_cycles;
 
     /* 两路由同一个PWM边沿独立触发，ADC每拍排空SPI1并补FIFO。
      * 转子电流路径不消费游标，仅发布给GPTMR外环；SPI1失败不改变转子rc。 */
