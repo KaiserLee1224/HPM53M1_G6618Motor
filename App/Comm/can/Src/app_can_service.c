@@ -85,7 +85,7 @@ void app_can_service_feed_watchdog(void) {
 
 /** @brief RX 回调（任务上下文）：只入队 */
 static void can_rx_callback(const app_can_msg_t* msg) {
-    if (msg == NULL) {
+    if (msg == NULL || msg->is_ext_id || msg->dlc > 8U) {
         return;
     }
     uint8_t next = (uint8_t)((s_rx_head + 1U) % CAN_RX_QUEUE_SIZE);
@@ -156,6 +156,10 @@ static void can_send_feedback(void) {
                                    NULL)
         != 8U) {
         return;
+    }
+    if (!valid && s_stats.invalid_feedback++ == 0U) {
+        s_stats.first_invalid_cycle = intf_clock_get_cycle();
+        memcpy(s_stats.first_invalid_data, data, sizeof(data));
     }
     if (app_can_send_std((uint16_t)app_can_dm_feedback_id(s_node_id), data, 8U) != 0) {
         s_stats.tx_fail++;

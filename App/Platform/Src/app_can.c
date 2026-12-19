@@ -15,27 +15,11 @@
 #include <stddef.h>
 #include <string.h>
 
-/*
- * 临界区保护：直接操作 RISC-V MSTATUS.MIE，避免引入驱动层依赖。
- * TODO: 后续可提升为 Interface 层通用抽象。
- */
-/**
- * @brief 进入临界区：保存并关闭全局中断
- * @return 原 MSTATUS 值（供恢复）
- */
-static inline uint32_t can_critical_enter(void) {
-    uint32_t mie;
-    __asm__ volatile("csrrc %0, mstatus, %1" : "=r"(mie) : "i"(0x8));
-    return mie;
-}
+#include "intf_sys.h"
 
-/**
- * @brief 退出临界区：恢复 MSTATUS
- * @param state 进入临界区时保存的 MSTATUS 值
- */
-static inline void can_critical_exit(uint32_t state) {
-    __asm__ volatile("csrw mstatus, %0" ::"r"(state));
-}
+/** @brief 由 Interface 保存/恢复中断状态，主机测试不依赖 RISC-V CSR。 */
+static inline uint32_t can_critical_enter(void) { return intf_sys_irq_save(); }
+static inline void can_critical_exit(uint32_t state) { intf_sys_irq_restore(state); }
 
 /* MCAN3: PA15(MCAN3_TXD) / PA14(MCAN3_RXD)，与板级 pinmux 对应 */
 #define APP_CAN_INST (3U)
@@ -48,6 +32,9 @@ static inline void can_critical_exit(uint32_t state) {
 static app_can_rx_callback_t s_rx_callback;
 static app_can_rx_isr_hook_t s_rx_isr_hook; /**< ISR 上下文钩子（看门狗时间戳） */
 static bool s_initialized;
+static volatile bool s_rx_deferred; /**< FIFO0 IRQ 已确认但可能仍有余帧 */
+#define APP_CAN_IRQ_BUDGET  (4U)
+#define APP_CAN_POLL_BUDGET (8U)
 
 static struct {
     app_can_msg_t buf[APP_CAN_RX_BUF_SIZE];
@@ -116,6 +103,8 @@ static void app_can_reset_state(void) {
     memset(&s_rx_ring, 0, sizeof(s_rx_ring));
     memset(&s_stats, 0, sizeof(s_stats));
     s_rx_callback = NULL;
+    s_rx_isr_hook = NULL;
+    s_rx_deferred = false;
     s_filter_index = 0U;
 
     can_critical_exit(irq_state);
@@ -259,48 +248,53 @@ static int app_can_add_filter_internal(uint32_t id, bool is_ext_id, uint32_t mas
  * @param event_flags 事件标志位
  * @param user_data 用户上下文（未使用）
  */
+/** @brief 每次只搬一帧，调用方为 IRQ 或已持有中断锁的慢任务。 */
+static bool can_collect_one(void) {
+    intf_can_frame_t frame;
+    if (intf_can_receive_nonblocking(APP_CAN_INST, &frame) != 0)
+        return false;
+    s_stats.rx_count++;
+    s_stats.last_rx_id = frame.id;
+    s_stats.last_rx_dlc = frame.dlc;
+    if (frame.is_remote || frame.dlc > sizeof(frame.data)) {
+        s_stats.rx_drop_count++;
+        return true;
+    }
+    if (s_rx_isr_hook != NULL && !frame.is_ext_id)
+        s_rx_isr_hook(frame.id, frame.data, frame.dlc);
+    if (s_rx_ring.count == APP_CAN_RX_BUF_SIZE) {
+        s_stats.rx_drop_count++;
+        s_stats.rx_overflow_count++;
+        return true;
+    }
+    app_can_msg_t* slot = &s_rx_ring.buf[s_rx_ring.head];
+    slot->id = frame.id;
+    slot->is_ext_id = frame.is_ext_id;
+    slot->dlc = frame.dlc;
+    slot->timestamp = frame.timestamp;
+    memcpy(slot->data, frame.data, frame.dlc);
+    s_rx_ring.head = (s_rx_ring.head + 1U) % APP_CAN_RX_BUF_SIZE;
+    s_rx_ring.count++;
+    return true;
+}
+
+/** @brief 限制单次 IRQ 占用。MCAN 在回调前已清标志，余帧不能依赖下一次 IRQ。 */
 static void can_irq_handler(intf_can_inst_t inst, uint32_t event_flags, void* user_data) {
     (void)inst;
     (void)user_data;
-
     s_stats.rx_irq_count++;
     app_can_note_event_flags(event_flags);
-
     if ((event_flags & INTF_CAN_EVENT_RX_FIFO0_NEW_MSG) != 0U) {
-        intf_can_frame_t frame;
-        memset(&frame, 0, sizeof(frame));
-
-        while (intf_can_receive_nonblocking(APP_CAN_INST, &frame) == 0) {
-            app_can_msg_t local_msg;
-
-            memset(&local_msg, 0, sizeof(local_msg));
-            local_msg.id = frame.id;
-            local_msg.is_ext_id = frame.is_ext_id;
-            local_msg.dlc = frame.dlc;
-            local_msg.timestamp = frame.timestamp;
-            if (frame.dlc != 0U) {
-                memcpy(local_msg.data, frame.data, frame.dlc);
-            }
-
-            s_stats.rx_count++;
-            s_stats.last_rx_id = local_msg.id;
-            s_stats.last_rx_dlc = local_msg.dlc;
-            if (s_rx_isr_hook != NULL) {
-                s_rx_isr_hook(local_msg.id, local_msg.data, local_msg.dlc);
-            }
-
-            if (s_rx_ring.count < APP_CAN_RX_BUF_SIZE) {
-                s_rx_ring.buf[s_rx_ring.head] = local_msg;
-                s_rx_ring.head = (s_rx_ring.head + 1U) % APP_CAN_RX_BUF_SIZE;
-                s_rx_ring.count++;
-            } else {
-                s_stats.rx_drop_count++;
-                s_stats.rx_overflow_count++;
-            }
-        }
+        unsigned n = 0U;
+        while (n < APP_CAN_IRQ_BUDGET && can_collect_one())
+            ++n;
+        s_rx_deferred = (n == APP_CAN_IRQ_BUDGET);
+        if (s_rx_deferred)
+            s_stats.rx_budget_count++;
     }
 
     if ((event_flags & INTF_CAN_EVENT_BUS_OFF) != 0U) {
+        s_rx_deferred = false;
         s_rx_ring.count = 0U;
         s_rx_ring.head = 0U;
         s_rx_ring.tail = 0U;
@@ -371,12 +365,14 @@ void app_can_set_rx_callback(app_can_rx_callback_t cb) {
 }
 
 void app_can_poll(void) {
-    for (;;) {
+    for (unsigned i = 0; i < APP_CAN_POLL_BUDGET; ++i) {
         app_can_msg_t msg;
         app_can_rx_callback_t cb;
         uint32_t irq_state = can_critical_enter();
 
         cb = s_rx_callback;
+        if (cb != NULL && s_rx_deferred && s_rx_ring.count == 0U)
+            s_rx_deferred = can_collect_one();
         if (cb == NULL || !app_can_ring_pop_locked(&msg)) {
             can_critical_exit(irq_state);
             return;
@@ -408,6 +404,8 @@ int app_can_receive(app_can_msg_t* msg) {
     }
 
     irq_state = can_critical_enter();
+    if (s_rx_deferred && s_rx_ring.count == 0U)
+        s_rx_deferred = can_collect_one();
     popped = app_can_ring_pop_locked(msg);
     can_critical_exit(irq_state);
     return popped ? 0 : -1;

@@ -51,8 +51,11 @@ static int mock_sync_arm(uint8_t id, uint8_t trig) {
     g_mock_enc_sync_trig[id] = trig;
     return 0;
 }
+uint32_t g_mock_wait_cycles[2];
+uint32_t g_mock_rotor_cost;
 static int mock_sync_fetch(uint8_t id, uint16_t *raw, uint32_t wait_cycles) {
-    (void)wait_cycles;
+    g_mock_wait_cycles[id] = wait_cycles;
+    if (id == 0U) g_mock_cycle += g_mock_rotor_cost;
     g_mock_enc_sync_fetch_count[id]++;
     if (g_mock_enc_sync_fetch_fail[id]) {
         return -1;

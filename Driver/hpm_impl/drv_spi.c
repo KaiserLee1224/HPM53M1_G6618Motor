@@ -81,6 +81,15 @@ static volatile uint32_t s_spi_trig_cmd_word __attribute__((section(".noncacheab
  *   stale_drop   = fetch 时 RX FIFO 多于 1 帧而丢弃的旧帧数（= 消费点漏拍次数）
  *   busy_timeout = fetch 时帧仍在传输且等待超时的次数
  *   wait_max     = fetch 内等待帧完成的最长耗时 [cycle]（正常应为 0） */
+/** @brief 分总线触发诊断，供调试器直接读取（SPI1 游标，SPI3 转子）。 */
+typedef struct {
+    uint32_t busy;     /**< ACTIVE 等待超时 */
+    uint32_t empty;    /**< FIFO 无字 */
+    uint32_t stale;    /**< 丢弃旧字 */
+    uint32_t wait_max; /**< 最大等待周期 */
+} spi_trigger_stats_t;
+volatile spi_trigger_stats_t g_spi_trigger_stats[SPI_INSTANCE_COUNT]
+    __attribute__((section(".noncacheable.bss")));
 volatile uint32_t g_spi_trig_stale_drop __attribute__((section(".noncacheable.bss")));
 volatile uint32_t g_spi_trig_busy_timeout __attribute__((section(".noncacheable.bss")));
 volatile uint32_t g_spi_trig_wait_max __attribute__((section(".noncacheable.bss")));
@@ -428,6 +437,7 @@ static int spi_trig_arm_impl(uint8_t bus, const intf_spi_trig_cfg_t *cfg)
     }
     dmamux_config(HPM_DMAMUX, DMA_SOC_CHN_TO_DMAMUX_CHN(HPM_HDMA, dma_ch), mux_src, true);
 
+    g_spi_trigger_stats[bus] = (spi_trigger_stats_t){0};
     g_spi_trig_stale_drop = 0U;
     g_spi_trig_busy_timeout = 0U;
     g_spi_trig_wait_max = 0U;
@@ -466,10 +476,13 @@ static int spi_trig_fetch_impl(uint8_t bus, uint32_t *rx_word, uint32_t wait_cyc
             status = base->STATUS;
             waited = spi_read_cycle() - start;
         } while (((status & SPI_STATUS_SPIACTIVE_MASK) != 0U) && (waited <= wait_cycles));
+        if (waited > g_spi_trigger_stats[bus].wait_max)
+            g_spi_trigger_stats[bus].wait_max = waited;
         if (waited > g_spi_trig_wait_max) {
             g_spi_trig_wait_max = waited;
         }
         if ((status & SPI_STATUS_SPIACTIVE_MASK) != 0U) {
+            g_spi_trigger_stats[bus].busy++;
             g_spi_trig_busy_timeout++;
             rc = -2; /* 本拍帧未完成：已完成的旧帧一律丢弃 */
         }
@@ -478,9 +491,11 @@ static int spi_trig_fetch_impl(uint8_t bus, uint32_t *rx_word, uint32_t wait_cyc
     /* 排空 RX FIFO，仅保留最新一帧 */
     count = (SPI_STATUS_RXNUM_7_6_GET(status) << 6U) | SPI_STATUS_RXNUM_5_0_GET(status);
     if ((count == 0U) && (rc == 0)) {
+        g_spi_trigger_stats[bus].empty++;
         rc = -1; /* 本拍无触发帧（触发链/DMA 未工作） */
     }
     if (count > 1U) {
+        g_spi_trigger_stats[bus].stale += count - 1U;
         g_spi_trig_stale_drop += (count - 1U);
     }
     while (count != 0U) {

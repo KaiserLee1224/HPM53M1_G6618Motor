@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DM CAN 协议编解码/策略主机自测（纯函数，无硬件/mock）
+# DM CAN 协议编解码/策略主机自测（含 MCAN 接口替身）
 # 用法：scripts/tests/can/run.sh
 set -euo pipefail
 
@@ -13,6 +13,8 @@ INCLUDES=(
     "-I$ROOT/App/Comm/can/Inc"
     "-I$ROOT/App/Control/Inc"
     "-I$ROOT/App/Platform/Inc"
+    "-I$ROOT/App/Algorithm/Inc"
+    "-I$ROOT/App/Algorithm/FOC/Inc"
     "-I$ROOT/Interface"
     "-I$HERE"
 )
@@ -21,6 +23,9 @@ BASE_FLAGS=(-std=c17 -Wall -Wextra -Werror)
 SRC=(
     "$ROOT/App/Comm/can/Src/app_can_protocol.c"
     "$ROOT/App/Comm/can/Src/app_can_policy.c"
+    "$ROOT/App/Comm/can/Src/app_can_service.c"
+    "$ROOT/App/Platform/Src/app_can.c"
+    "$HERE/test_can_service.c"
     "$HERE/test_main.c"
     "$HERE/test_can_codec.c"
     "$HERE/test_can_policy.c"
