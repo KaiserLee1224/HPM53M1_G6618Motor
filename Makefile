@@ -76,7 +76,7 @@ JLINK_SPEED ?= 1000
 # 镜像最低加载地址 = .nor_cfg_option 的 LMA（= flash base + 0x400）。
 # 修改 linker script 的 flash 布局后需同步更新（可用
 # `riscv32-unknown-elf-objdump -h build/output/demo.elf | sort` 复核）。
-JLINK_FLASH_ADDR ?= 0x8000400
+JLINK_FLASH_ADDR ?= 0x80000400
 
 # ============================================================================
 # Scripts (relative paths)
