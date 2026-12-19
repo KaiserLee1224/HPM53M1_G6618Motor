@@ -31,6 +31,11 @@ find_package(hpm-sdk REQUIRED HINTS $ENV{HPM_SDK_BASE})
 
 project(g6618_bootloader)
 
+# HPM SDK 在 CMAKE_C_FLAGS_RELEASE 后追加 -O3；让工程指定的优化档最后生效。
+if(G6618_RELEASE_OPT)
+    sdk_compile_options("$<$<CONFIG:Release>:${G6618_RELEASE_OPT}>")
+endif()
+
 # 非向量中断模式（与主工程一致）：
 #   向量模式的 COMPLETE_IRQ_HANDLING_M 写死 0xE4200004（PLIC context0 complete），
 #   且 start.S 会打开 PLIC 向量模式；本工程统一走 trap.c 的 claim/dispatch/complete

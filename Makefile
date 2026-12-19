@@ -65,9 +65,9 @@ LAST_BUILD_LOG := $(BUILD_DIR)/last_build.log
 # Optimization level (separate Debug/Release)
 # Usage: make build OPT_LEVEL_DBG=-Og OPT_LEVEL_REL=-Ofast
 # Debug:  -Og (default: debuggable + FOC ISR real-time budget; -O0 too slow for 25kHz loop)
-# Release: -O3 (default, maximum speed)
+# Release: -Og preserves the verified ILM layout; re-run layout checks after any override.
 OPT_LEVEL_DBG ?= -Og
-OPT_LEVEL_REL ?= -O3
+OPT_LEVEL_REL ?= -Og
 
 # Extra app-level preprocessor defines (e.g. -DAPP_BENCH_DEBUG_MODE=1 for
 # bench-only debug builds that bypass USB/terminal). Empty = normal build.
@@ -108,7 +108,7 @@ else
 endif
 
 # Optimization level flags for Debug/Release builds
-OPT_CMAKE_ARGS := -DCMAKE_C_FLAGS_DEBUG="$(OPT_LEVEL_DBG) -g" -DCMAKE_C_FLAGS_RELEASE="$(OPT_LEVEL_REL) -DNDEBUG"
+OPT_CMAKE_ARGS := -DCMAKE_C_FLAGS_DEBUG="$(OPT_LEVEL_DBG) -g" -DCMAKE_C_FLAGS_RELEASE="$(OPT_LEVEL_REL) -DNDEBUG" -DG6618_RELEASE_OPT="$(OPT_LEVEL_REL)"
 
 CMAKE_ARGS := \
 	-G$(GENERATOR) \

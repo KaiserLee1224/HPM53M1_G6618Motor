@@ -48,6 +48,11 @@ find_package(hpm-sdk REQUIRED HINTS $ENV{HPM_SDK_BASE})
 
 project(user_app)
 
+# HPM SDK 在 CMAKE_C_FLAGS_RELEASE 后追加 -O3；让工程指定的优化档最后生效。
+if(G6618_RELEASE_OPT)
+    sdk_compile_options("$<$<CONFIG:Release>:${G6618_RELEASE_OPT}>")
+endif()
+
 if(DEFINED APP_SLOT_ID)
     sdk_compile_definitions(-DAPP_SLOT_ID=${APP_SLOT_ID})
     sdk_linker_global_symbols("_slot_base=${APP_SLOT_BASE}" "_slot_size=0x6E000")
