@@ -4,7 +4,7 @@ G6618 电机控制固件（C17 / FreeRTOS）及 Alice Dynamic 上位机（Flutte
 
 - [正式发布归档](releases/README.md) · [上位机开发指南](Gui/README.md)
 - [发布说明、构建与升级](docs/release-v1.0.0.md) · [台架验收清单](docs/g6618-v1.0.0-test.md)
-- [CAN 协议](docs/can-protocol_v0.1.1.md) · [USB 终端](docs/usb-terminal_v0.1.1.md) · [上位机协议](Gui/protocol/protocol_spec.md)
+- [CAN 协议](docs/can-protocol_v0.1.1.md) · [CAN PID 调参（测试分支）](docs/can-pid-v1.md) · [USB 终端](docs/usb-terminal_v0.1.1.md) · [上位机协议](Gui/protocol/protocol_spec.md)
 - 固件工程在仓库根目录，上位机在 [Gui/](Gui/)，统一出厂参数在 [config/G6618_cfg.yaml](config/G6618_cfg.yaml)。
 
 **上电前确认启动布局、标定与保护策略。** 出厂故障策略默认为告警模式。独立应用镜像不能作为 A/B 槽镜像使用。
