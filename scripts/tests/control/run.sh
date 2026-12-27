@@ -22,6 +22,9 @@ BASE_FLAGS=(-std=c17 -Wall -Wextra -Werror)
 
 shopt -s nullglob
 APP_SRC=(
+    "$ROOT/App/Platform/Src/boot_meta.c"
+    "$ROOT/App/Platform/Src/app_pid_store.c"
+    "$ROOT/App/Control/Src/app_pid.c"
     "$ROOT/App/Control/Src/app_motion.c"
     "$ROOT/App/Control/Identify/Src/app_friction_identify.c"
     "$ROOT/App/Algorithm/Src/algo_motion.c"

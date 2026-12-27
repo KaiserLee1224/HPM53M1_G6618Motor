@@ -103,6 +103,21 @@ static void test_params_persistence(void) {
     CHECK(app_motor_params_current()->reducer_ratio == 25.0f);
     CHECK(app_motor_params_current()->encoder.electrical_offset_valid == 1U);
     CHECK(app_software_params_current()->control.speed_loop.kp == 9.0f);
+    /* USB/终端保存其它字段时，用户增益不能混入 SPRM 基线。 */
+    app_software_params_pid_mask(0x1ffU);
+    app_software_params_mutable()->control.speed_loop.kp = 22.0f;
+    app_software_params_mutable()->control.current_loop.ki = 321.0f;
+    app_software_params_mutable()->control.position_loop.pos_gain = 18.0f;
+    app_software_params_mutable()->control.limits.i_q_max_a = 7.0f;
+    CHECK(app_software_params_store() == 0);
+    app_software_params_t original;
+    CHECK(app_software_params_load(&original) == 0);
+    CHECK(original.control.speed_loop.kp == 9.0f);
+    CHECK(original.control.current_loop.ki == app_software_params_default()->control.current_loop.ki);
+    CHECK(original.control.position_loop.pos_gain == app_software_params_default()->control.position_loop.pos_gain);
+    CHECK(original.control.limits.i_q_max_a == 7.0f);
+    CHECK(app_software_params_current()->control.speed_loop.kp == 22.0f);
+    app_software_params_pid_mask(0);
     /* 代次 bump（本次烧录清除）：记录被忽略，内存不被非法数据覆盖 */
     app_motor_params_mutable()->reducer_ratio = 1.0f;
     app_software_params_mutable()->control.speed_loop.kp = 42.0f;

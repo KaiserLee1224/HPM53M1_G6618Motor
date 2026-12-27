@@ -10,7 +10,7 @@
  *   0x8001E000 - 0x8001F000    4KB  BACKUP 槽镜像日志（追加写）
  *   0x8001F000 - 0x80020000    4KB  启动控制日志（追加写）
  *   0x80020000 - 0x8008E000  440KB  ACTIVE 槽
- *   0x8008E000 - 0x8008F000    4KB  保留（槽间对齐间隙）
+ *   0x8008E000 - 0x8008F000    4KB  用户 PID 覆盖日志（槽间间隙）
  *   0x8008F000 - 0x800FD000  440KB  BACKUP 槽
  *   0x800FD000 - 0x800FFFFF   12KB  保留区（齿槽/参数/自检，两槽共用）
  *
@@ -47,7 +47,7 @@ extern "C" {
 #define BOOT_SLOT_ACTIVE_ADDR          (0x80020000UL)
 #define BOOT_SLOT_BACKUP_ADDR          (0x8008F000UL)
 #define BOOT_SLOT_SIZE            (0x0006E000UL) /* 440KB，4KB 对齐 */
-#define BOOT_SLOT_GAP_ADDR        (0x8008E000UL) /* 两槽之间的 4KB 对齐间隙（保留） */
+#define BOOT_SLOT_GAP_ADDR        (0x8008E000UL) /* 两槽之间的 4KB 用户 PID 区 */
 #define BOOT_META_SECTOR_SIZE     (0x00001000UL)
 #define BOOT_SLOT_COUNT           (2U)
 

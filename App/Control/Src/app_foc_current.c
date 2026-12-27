@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
+#include "app_pid_internal.h"
 #include "app_fault.h"
 #include "app_foc_current.h"
 #include "app_foc.h"
@@ -72,6 +73,7 @@ int app_foc_current_set_duty_ceiling(float ceiling) {
 }
 
 static foc_current_t s_current;
+static float s_current_kd;
 static bool s_ready;
 
 /* 电流 boost 管理（FOC 内部限幅的一部分） */
@@ -296,6 +298,7 @@ void app_foc_current_init(void) {
 
     foc_current_ctor(&s_current);
     s_ready = (s_current.init(&s_current, &cfg) == 0);
+    s_current_kd = 0.0f;
     foc_dt_comp_reload();
     /* 输出延迟：YAML init 期消费；非法值退回 0（关闭），不阻断电流环 */
     s_output_delay_s = 0.0f;
@@ -412,6 +415,11 @@ void app_foc_current_reset(void) {
     s_identify_half_period = 0;
     s_identify_capture_active = false;
     s_identify_voltage_mode = false;
+    if (s_identify_trial_active && s_ready) {
+        const app_software_params_t* sw = app_software_params_current();
+        s_current.set_gains(&s_current, sw->control.current_loop.kp, sw->control.current_loop.ki);
+        s_current._kd = s_current_kd;
+    }
     s_identify_trial_active = false;
     s_identify_r_ff_override_active = false;
     s_identify_r_ff_override = false;
@@ -698,6 +706,7 @@ int app_foc_current_run_fresh(float theta_e_rad, float omega_e_rad_s, float i_d_
     /* 增益/前馈热更新（live 参数） */
     s_current.set_gains(&s_current, software->control.current_loop.kp,
                         software->control.current_loop.ki);
+    s_current._kd = s_identify_trial_active ? 0.0f : s_current_kd;
     if (s_identify_trial_active)
         s_current.set_gains(&s_current, s_identify_kp, s_identify_ki);
     s_current.set_decoupling(&s_current, software->control.current_loop.decoupling_en);
@@ -945,4 +954,17 @@ void app_foc_current_get_snapshot(app_foc_current_snapshot_t* out) {
         *out = g_foc_current_snapshot;
         intf_sys_irq_restore(state);
     }
+}
+
+void app_foc_pid_snapshot(app_pid_values_t* values) {
+    values->value[0] = s_current._kp;
+    values->value[1] = s_current._ki;
+    values->value[2] = s_current._kd;
+}
+
+void app_foc_pid_publish(const app_pid_values_t* values) {
+    s_current.set_gains(&s_current, values->value[0], values->value[1]);
+    s_current_kd = values->value[2];
+    s_current._kd = s_current_kd;
+    s_current.reset(&s_current);
 }

@@ -122,3 +122,5 @@ bool app_motor_identify_is_active(void) { return false; }
 
 /** @brief inert identify save 依赖的电机参数持久化替身（测试不调用 save） */
 int app_motor_params_store(void) { return 0; }
+
+void app_software_params_pid_mask(uint32_t mask) { (void)mask; }

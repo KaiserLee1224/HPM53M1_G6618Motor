@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
+#include "app_pid.h"
 #include "app_foc.h"
 
 #include "algo_motion.h"
@@ -765,7 +766,7 @@ void app_foc_run_once(void) {
 }
 
 int app_foc_enable(void) {
-    if (s_stop_pending)
+    if (app_pid_editing() || s_stop_pending)
         return -1;
     const app_motor_params_t* motor = app_motor_params_current();
     const app_software_params_t* software = app_software_params_current();

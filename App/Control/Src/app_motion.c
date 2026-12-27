@@ -4,6 +4,7 @@
  * Copyright (c) 2026 Alliance HardwareGroup
  * SPDX-License-Identifier: BSD-3-Clause
  */
+#include "app_pid_internal.h"
 #include "app_motion.h"
 #include "algo_friction.h"
 #include "algo_mit.h"
@@ -1627,4 +1628,21 @@ void app_motion_get_snapshot(app_motion_snapshot_t* out) {
         *out = s_motion;
         intf_sys_irq_restore(st);
     }
+}
+
+void app_motion_pid_snapshot(app_pid_values_t* values) {
+    values->value[3] = s_velocity_kp;
+    values->value[4] = s_velocity_ki;
+    values->value[5] = s_velocity_pi.kd;
+    values->value[6] = s_pos_gain;
+    values->value[7] = s_position_trim.ki;
+    values->value[8] = s_position_trim.kd;
+}
+
+void app_motion_pid_publish(const app_pid_values_t* values) {
+    s_velocity_kp = values->value[3];
+    s_velocity_ki = values->value[4];
+    s_velocity_pi = (algo_motion_pi_t){.kd = values->value[5]};
+    s_pos_gain = values->value[6];
+    s_position_trim = (algo_position_trim_t){.ki = values->value[7], .kd = values->value[8]};
 }

@@ -29,6 +29,19 @@ _Static_assert(
 /** 运行期参数单例（boot 时 load；Shell param 命令可写） */
 static app_software_params_t s_software_params_current;
 static bool s_software_params_initialized;
+static uint32_t s_pid_mask;
+static float s_stored_pid[5];
+
+/** @brief 记录 SPRM 自身的五个旧字段，不能把 FCUR 或用户覆盖反写到 SPRM。 */
+static void remember_pid(const app_software_params_t* sw) {
+    s_stored_pid[0] = sw->control.current_loop.kp;
+    s_stored_pid[1] = sw->control.current_loop.ki;
+    s_stored_pid[2] = sw->control.speed_loop.kp;
+    s_stored_pid[3] = sw->control.speed_loop.ki;
+    s_stored_pid[4] = sw->control.position_loop.pos_gain;
+}
+
+void app_software_params_pid_mask(uint32_t mask) { s_pid_mask = mask; }
 
 const app_software_params_t* app_software_params_default(void) {
     return &g_software_params_factory;
@@ -52,14 +65,22 @@ int app_software_params_load(app_software_params_t* out) {
 
 int app_software_params_store(void) {
     /* 经 mutable() 懒初始化：未 init 直接 store 也不落全零记录 */
-    const app_software_params_t* current = app_software_params_mutable();
-    return app_param_record_store(
-        APP_PARAM_KEY_SOFTWARE_PARAMS, current, sizeof(*current), 1U);
+    app_software_params_t copy = *app_software_params_mutable();
+    if (s_pid_mask & 1U) copy.control.current_loop.kp = s_stored_pid[0];
+    if (s_pid_mask & 2U) copy.control.current_loop.ki = s_stored_pid[1];
+    if (s_pid_mask & 8U) copy.control.speed_loop.kp = s_stored_pid[2];
+    if (s_pid_mask & 16U) copy.control.speed_loop.ki = s_stored_pid[3];
+    if (s_pid_mask & 64U) copy.control.position_loop.pos_gain = s_stored_pid[4];
+    int rc = app_param_record_store(APP_PARAM_KEY_SOFTWARE_PARAMS, &copy, sizeof(copy), 1U);
+    if (rc == 0) remember_pid(&copy);
+    return rc;
 }
 
 void app_software_params_init(void) {
     app_software_params_load(&s_software_params_current);
     s_software_params_initialized = true;
+    s_pid_mask = 0;
+    remember_pid(&s_software_params_current);
     /* reset：本次启动已用 YAML 默认，回写一条默认记录；
      * 否则下次 keep 还会看到旧 flash。override 不回写。
      * MPRM/FCUR 的清理由 app_logic 在 flash 就绪后统一编排。 */

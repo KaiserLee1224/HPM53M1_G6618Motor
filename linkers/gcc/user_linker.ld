@@ -10,7 +10,7 @@ HEAP_SIZE = _heap_size;
 
 MEMORY
 {
-    FLASH (rx) : ORIGIN = 0x80000000, LENGTH = _flash_size - 0x3000  /* 末尾 12KB 保留：齿槽表+参数+测试扇区 */
+    FLASH (rx) : ORIGIN = 0x80000000, LENGTH = 0x8E000  /* 整体镜像也不得跨过用户 PID 扇区起点 */
     ILM (wx) : ORIGIN = 0x00000000, LENGTH = 128K
     DLM (w) : ORIGIN = 0x00080300, LENGTH = 128K - 768
     AHB_SRAM (w) : ORIGIN = 0xf0400000, LENGTH = 32K

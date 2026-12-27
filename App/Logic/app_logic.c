@@ -20,6 +20,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
+#include "app_pid.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -295,6 +296,7 @@ void app_init(void) {
     {
         int rc = app_motion_timer_init();
         app_motion_init();
+        app_pid_init(); /* FCUR 后再叠加独立用户增益，不改动标定区。 */
         /* DM CAN 反馈要求任何模式下都能报位置：速度/力矩模式也维护输出角。
          * 必须在 app_motion_init() 之后调用（init 会复位该标志）。 */
         app_motion_set_angle_report_required(true);

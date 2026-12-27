@@ -232,6 +232,8 @@ int app_software_params_load(app_software_params_t* out);
 
 /** @brief 持久化当前参数到 flash（"SPRM"；停机窗口由调用方保证）；0成功 */
 int app_software_params_store(void);
+/** @brief 其他接口保存 SPRM 时，排除来自独立用户日志的增益。 */
+void app_software_params_pid_mask(uint32_t mask);
 
 /** @brief 初始化运行期单例（boot 时调用一次；幂等） */
 void app_software_params_init(void);
