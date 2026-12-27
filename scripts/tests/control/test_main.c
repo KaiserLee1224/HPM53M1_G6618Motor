@@ -97,7 +97,9 @@ void test_friction_identify_failure(void);
 void test_friction_identify_tolerance(void);
 void test_friction_identify_diagnostics(void);
 
+void test_pid_terms(void);
 int main(void) {
+    test_pid_terms();
     printf("Control host tests\n");
     test_current_limit();
     test_current_limit_thermal();

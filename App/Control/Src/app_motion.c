@@ -83,6 +83,7 @@ static void motion_debug_speed_update(float speed) {
     }
 }
 static algo_motion_pi_t s_velocity_pi;
+static algo_position_trim_t s_position_trim;
 static float s_target, s_velocity_kp, s_velocity_ki;
 static algo_friction_params_t s_friction_model; /**< 摩擦前馈模型（Tc/Kv/平滑；init/gains 消费） */
 static bool s_friction_suspended;               /**< 辨识期挂起前馈（速度模式FF置零） */
@@ -244,6 +245,8 @@ APP_ATTR_RAMFUNC
 static void motion_clear_output(app_motion_reason_t reason) {
     s_motion.active = false;
     s_velocity_pi.integral = 0;
+    s_velocity_pi.derivative_ready = false;
+    s_position_trim.integral = 0.0f;
     s_motion.torque_nm = 0;
     s_motion.iq_a = 0;
     s_motion.inertia_ff_raw_nm = 0;
@@ -373,6 +376,7 @@ void app_motion_init(void) {
     s_motion_motor_params = app_motor_params_current();
     s_seconds_per_cycle = 1.0f / intf_clock_get_cpu_freq();
     s_velocity_pi = (algo_motion_pi_t){0};
+    s_position_trim = (algo_position_trim_t){0};
     /* 力矩/速度环参数：YAML 出厂值 + flash 记忆覆盖（init 期消费；motion gains 在线改） */
     const app_software_params_t* software = app_software_params_current();
     s_output_direction = software->motion.output_direction;
@@ -1555,6 +1559,15 @@ void app_motion_position_step(void) {
     float vel_cmd = s_position_multi
                         ? algo_motion_position_cont(pos_setpoint, pos_now, s_pos_gain, vel_setpoint)
                         : algo_motion_position(pos_setpoint, pos_now, s_pos_gain, vel_setpoint);
+
+    if (s_position_trim.ki > 0.0f || s_position_trim.kd > 0.0f) {
+        float error = pos_setpoint - pos_now;
+        if (!s_position_multi) error = foc_wrap_pm_pi(error);
+        vel_cmd = algo_motion_position_trim(
+            &s_position_trim, error, s_motion.speed_rad_s, vel_cmd,
+            1.0f / APP_MOTION_POSITION_RATE_HZ, s_motion_speed_limit_rad_s,
+            s_velocity_pi.saturated || s_motion.speed_limited || s_motion.regen_limited);
+    }
 
     /* 诊断：把位置环内部量发布到快照，便于区分"反馈/设定/轨迹/增益"哪一环异常 */
     s_motion.pos_now_rad = pos_now;

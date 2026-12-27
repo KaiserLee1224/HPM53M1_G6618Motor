@@ -13,7 +13,20 @@ extern "C" {
 typedef struct {
     float integral;
     bool saturated; /**< 外部执行限幅（FOC限流/电压饱和/请求过期）；饱和时仅误差反向允许积分 */
+    float kd; /**< 测量微分增益 */
+    float filtered_speed; /**< 低通速度 */
+    bool derivative_ready; /**< 首拍抑制 */
 } algo_motion_pi_t;
+
+/** @brief 位置环可选积分及速度阻尼，默认均为零。 */
+typedef struct {
+    float ki, kd;
+    float integral; /**< 速度偏置 [rad/s] */
+} algo_position_trim_t;
+
+/** @brief 对原有位置环速度给定叠加积分和测量阻尼，内环饱和时只允许退积分。 */
+float algo_motion_position_trim(algo_position_trim_t* trim, float error, float speed,
+                                float command, float dt, float limit, bool saturated);
 /** @brief 游标多圈解算；rotor/vernier在[0,1)，reducer/output_ratio 来自 motor.yaml
  * @param residual_out 可空；输出解算残差 |estimate−nearest| [0,0.25]（健康余量观测：
  *                    接近 0.25 表示 pair 一致性边际，提示相位漂移/装配变化）

@@ -90,7 +90,18 @@ float algo_motion_speed(
         || limit <= 0)
         return 0;
     float error = target - speed;
-    float raw = kp * error + pi->integral;
+    float proportional = kp * error;
+    if (pi->kd > 0.0f) {
+        if (pi->derivative_ready) {
+            float delta = (speed - pi->filtered_speed) * 0.125f;
+            pi->filtered_speed += delta;
+            proportional -= pi->kd * delta / dt;
+        } else {
+            pi->filtered_speed = speed;
+            pi->derivative_ready = true;
+        }
+    }
+    float raw = proportional + pi->integral;
     if (!foc_finite(error) || !foc_finite(raw)) {
         pi->integral = 0;
         return 0;
@@ -105,8 +116,31 @@ float algo_motion_speed(
         }
         pi->integral = integral > limit ? limit : integral < -limit ? -limit : integral;
     }
-    float output = kp * error + pi->integral;
+    float output = proportional + pi->integral;
     return output > limit ? limit : output < -limit ? -limit : output;
+}
+
+FOC_ATTR_RAMFUNC
+float algo_motion_position_trim(algo_position_trim_t* trim, float error, float speed,
+                                float command, float dt, float limit, bool saturated) {
+    if (!foc_finite(error) || !foc_finite(speed) || !foc_finite(command) || !foc_finite(dt)
+        || dt <= 0.0f || dt > 0.001f) {
+        trim->integral = 0.0f;
+        return 0.0f;
+    }
+    /* 速度已经由观测器/测速滤波器提供，不对取模后的位置做数值差分。 */
+    float base = command - trim->kd * speed;
+    float raw = base + trim->integral;
+    bool limited = saturated || (limit > 0.0f && (raw >= limit || raw <= -limit));
+    if (trim->ki == 0.0f) {
+        trim->integral = 0.0f;
+    } else if (!limited || trim->integral * error < 0.0f) {
+        float bound = limit > 0.0f && limit < 1.0f ? limit : 1.0f;
+        float next = trim->integral + trim->ki * error * dt;
+        if (limited && next * trim->integral < 0.0f) next = 0.0f;
+        trim->integral = next > bound ? bound : next < -bound ? -bound : next;
+    }
+    return base + trim->integral;
 }
 
 FOC_ATTR_RAMFUNC

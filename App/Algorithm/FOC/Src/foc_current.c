@@ -44,6 +44,8 @@ static int foc_current_init(foc_current_t* self, const foc_current_cfg_t* cfg) {
     self->_aw_decay = cfg->aw_decay;
     self->_integ_d = 0.0f;
     self->_integ_q = 0.0f;
+    self->_kd = 0.0f;
+    self->_derivative_ready = false;
     self->_inited = true;
     return 0;
 }
@@ -57,6 +59,7 @@ static void foc_current_reset(foc_current_t* self) {
     }
     self->_integ_d = 0.0f;
     self->_integ_q = 0.0f;
+    self->_derivative_ready = false;
 }
 
 /**
@@ -198,6 +201,24 @@ static int foc_current_step(foc_current_t* self, const foc_current_in_t* in,
     eq = iq_ref - iq_fb;
     vd = self->_kp * ed + self->_integ_d;
     vq = self->_kp * eq + self->_integ_q;
+    /* 仅对反馈微分，低通系数 1/8；停机、无效帧和首次采样不产生微分脉冲。 */
+    if (self->_kd > 0.0f && !fb_invalid) {
+        if (self->_derivative_ready) {
+            float delta_d = (id_fb - self->_filtered_d) * 0.125f;
+            float delta_q = (iq_fb - self->_filtered_q) * 0.125f;
+            self->_filtered_d += delta_d;
+            self->_filtered_q += delta_q;
+            float scale = self->_kd / self->_ts;
+            vd -= scale * delta_d;
+            vq -= scale * delta_q;
+        } else {
+            self->_filtered_d = id_fb;
+            self->_filtered_q = iq_fb;
+            self->_derivative_ready = true;
+        }
+    } else {
+        self->_derivative_ready = false;
+    }
 
     /* 3a) R·I 前馈：PI 后、电压限幅前，使用限幅后的给定。
      *     R 在 init 期固定；默认关闭，避免未验证的 Rs 直接注入电压。 */
@@ -304,5 +325,7 @@ void foc_current_ctor(foc_current_t* self) {
     self->_aw_decay = 0.99f;
     self->_integ_d = 0.0f;
     self->_integ_q = 0.0f;
+    self->_kd = 0.0f;
+    self->_derivative_ready = false;
     self->_inited = false;
 }

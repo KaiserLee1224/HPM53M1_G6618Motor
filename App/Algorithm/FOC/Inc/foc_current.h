@@ -130,6 +130,9 @@ struct foc_current {
     };
 
     float _kp, _ki;    /**< 增益 */
+    float _kd;         /**< d/q 共用测量微分增益 [V·s/A] */
+    float _filtered_d, _filtered_q; /**< 测量微分一阶滤波状态 */
+    bool _derivative_ready; /**< 首拍不微分 */
     float _ts;         /**< 采样周期 [s] */
     float _kits;       /**< ki × 采样周期 [V/A]（预计算，热路径） */
     uint8_t _decouple; /**< 兼容旧解耦开关 */

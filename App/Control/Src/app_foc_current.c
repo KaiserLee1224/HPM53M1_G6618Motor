@@ -638,6 +638,7 @@ void app_foc_current_protect_reason(uint8_t reason) {
  */
 APP_ATTR_RAMFUNC
 void app_foc_current_protect(void) {
+    s_current._derivative_ready = false;
     if (s_identify_capture_active) {
         /* 失败拍破坏等间隔采样契约：冻结为无效结果，禁止后续好帧拼接。 */
         s_identify_capture_active=false;
