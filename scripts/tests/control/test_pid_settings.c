@@ -20,6 +20,7 @@ extern void mock_params_reset(void);
 extern void mock_intf_flash_reset(void);
 extern uint8_t* mock_pid_flash(void);
 extern int g_pid_program_count, g_pid_read_fail, g_pid_write_fail;
+extern int g_mock_inverter_enabled, g_mock_pid_gate_on;
 
 /** @brief 模拟 SPRM 和 FCUR 恢复完成的出厂状态。 */
 static void startup(void) {
@@ -127,6 +128,13 @@ void test_pid_settings(void) {
     CHECK(app_pid_read(&base));
     CHECK(base.value[0]==.42f && base.value[3]==32.5f && base.value[6]==25);
     app_pid_values_t next = {{.7f, 950, .00001f, 30, 700, .001f, 20, 2, .1f}};
+    g_mock_pid_gate_on=1;
+    CHECK(app_pid_apply(&next,0x1ff)==APP_PID_LOCKED);
+    CHECK(app_pid_factory_reset()==APP_PID_LOCKED);
+    g_mock_pid_gate_on=0;
+    g_mock_inverter_enabled=1;
+    CHECK(app_pid_apply(&next,0x1ff)==APP_PID_LOCKED);
+    g_mock_inverter_enabled=0;
     CHECK(app_pid_apply(&next, 0x1ff)==APP_PID_OK);
     CHECK(app_pid_read(&actual) && !memcmp(&actual,&next,sizeof(next)));
     CHECK(app_software_params_current()->control.speed_loop.kp==30);
@@ -168,6 +176,16 @@ void test_pid_settings(void) {
         if ((i<start && data[i]!=0x33) || (i>=start+4096 && data[i]!=0x99)) pristine=false;
     }
     CHECK(pristine);
+    /* 损坏最新记录不能发布坏增益，回到前一条完整记录。 */
+    unsigned last = start;
+    while (last+64<start+4096 && data[last+64]!=0xff) last+=64;
+    data[last+60] ^= 1;
+    startup();
+    CHECK(app_pid_read(&actual) && actual.value[0]==.5f+.001f*68);
+    /* 其它配置入口只改了单例但未同步控制器时拒绝保存。 */
+    app_software_params_mutable()->control.speed_loop.ki = 124;
+    CHECK(app_pid_save()==APP_PID_CONFLICT);
+    startup();
     CHECK(app_pid_factory_reset()==APP_PID_OK);
     mock_intf_flash_reset();
 }

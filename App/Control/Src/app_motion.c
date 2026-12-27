@@ -304,6 +304,7 @@ static void motion_reject(app_motion_reason_t reason) {
             /* 有界保持：冻结积分（不调用PI）、保留mode/target；
              * level-1 续发上一拍 iq，level-2 退到零力矩（见上方窗口说明）。 */
             s_velocity_gap = true;
+            s_velocity_pi.derivative_ready = false; /* 禁止对跨越丢样间隙的数据求导 */
             s_motion.feedback_valid = false;
             g_motion_shaft_angle_valid = 0;
             s_motion.bad_count++;
@@ -1454,6 +1455,10 @@ void app_motion_step(void) {
     float torque_ff_limited = torque_ff > torque_limit  ? torque_limit
                             : torque_ff < -torque_limit ? -torque_limit
                                                         : torque_ff;
+    /* 后级转矩钳位也反馈给下拍位置积分器。 */
+    if (s_motion.mode == APP_MOTION_MODE_POSITION &&
+        (torque_ff >= torque_limit || torque_ff <= -torque_limit))
+        s_velocity_pi.saturated = true;
     bool base_speed_limited = false;
     float torque_base_final = algo_motion_limit_vel(
         torque_base_limited, s_motion.speed_rad_s, s_motion_speed_limit_rad_s,

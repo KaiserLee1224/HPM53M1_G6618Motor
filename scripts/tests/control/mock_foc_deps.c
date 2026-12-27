@@ -184,3 +184,6 @@ int app_encoder_output_sample(app_encoder_rotor_snapshot_t* rotor, uint16_t* out
         *output = g_mock_output_raw;
     return 0;
 }
+
+int g_mock_pid_gate_on;
+bool app_3phase_inverter_gate_power_is_on(void) { return g_mock_pid_gate_on != 0; }

@@ -8,6 +8,7 @@
  */
 #include "app_pid_internal.h"
 #include "app_foc.h"
+#include "app_3phase_inverter.h"
 #include "app_foc_current.h"
 #include "app_hardware_params.h"
 #include "app_motion.h"
@@ -36,7 +37,8 @@ bool app_pid_off(void) {
     app_motion_report_t report;
     app_motion_get_report(&report);
     return s_ready && app_foc_current_is_ready() && !report.active && !app_foc_stop_pending()
-           && app_foc_get_state() == APP_FOC_STATE_OFF;
+           && app_foc_get_state() == APP_FOC_STATE_OFF
+           && !app_3phase_inverter_is_enabled() && !app_3phase_inverter_gate_power_is_on();
 }
 
 /** @brief 同一临界区内取得三个实际控制器的缓存。 */
