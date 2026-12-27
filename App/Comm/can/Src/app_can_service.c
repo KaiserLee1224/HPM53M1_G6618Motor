@@ -12,6 +12,7 @@
 #include "app_analog_signal.h"
 #include "app_can.h"
 #include "app_can_policy.h"
+#include "app_can_pid.h"
 #include "app_can_protocol.h"
 #include "app_fault.h"
 #include "app_foc.h"
@@ -55,6 +56,11 @@ static volatile bool s_wd_fired;
 
 static app_can_service_stats_t s_stats;
 
+/* 单请求邮箱：不会消耗运动帧队列，ISR 不解码、不访问参数、不喂狗。 */
+static can_rx_item_t s_pid_mailbox;
+static volatile bool s_pid_pending;
+static uint32_t s_pid_bus_off_count;
+
 /* ── RX 入队 ───────────────────────────────────────────────────────── */
 
 /** @brief 沿用 RX IRQ 时间，任务补取不能延长有效期。超时设为 0 时禁用。 */
@@ -64,6 +70,17 @@ static inline bool can_expired(uint32_t age) {
 
 /** @brief 在接收环前过滤异节点。只做字节门控和喂狗，解码与执行仍在任务。 */
 static bool can_rx_isr_hook(uint32_t id, const uint8_t* data, uint8_t len, uint32_t irq_cycle) {
+    if (id == (APP_CAN_PID_REQUEST | s_node_id)) {
+        if (s_pid_pending || len > 8U) {
+            s_stats.rx_dropped++;
+        } else {
+            s_pid_mailbox.irq_cycle = irq_cycle;
+            s_pid_mailbox.len = len;
+            for (unsigned i = 0; i < len; ++i) s_pid_mailbox.data[i] = data[i];
+            s_pid_pending = true;
+        }
+        return false;
+    }
     uint8_t type = 0U;
     uint8_t node = 0U;
     if (!app_can_dm_parse_id(id, &type, &node) || node != s_node_id
@@ -365,6 +382,10 @@ void app_can_service_init(uint8_t node_id) {
     memset(&s_stats, 0, sizeof(s_stats));
     s_last_control_cycles = intf_clock_get_cycle();
 
+    app_can_stats_t platform;
+    s_pid_bus_off_count = app_can_get_stats(&platform) == 0 ? platform.bus_off_count : 0;
+    s_pid_pending = false;
+    app_can_pid_init(intf_clock_get_cpu_freq());
     app_can_set_rx_callback(can_rx_callback);
     /* 丢弃 service 注册前积压的报文：启动早期无回调，驱动环里的陈旧帧不应在
      * 运行期被当作命令回放（spec：早到帧无人接收属预期）。 */
@@ -380,6 +401,34 @@ void app_can_service_init(uint8_t node_id) {
     s_initialized = true;
 }
 
+/** @brief 每拍最多一个请求，排在运动与看门狗之后；Bus-Off 撤销旧事务。 */
+static void can_pid_step(void) {
+    app_can_stats_t platform;
+    if (app_can_get_stats(&platform) != 0) return;
+    if (s_pid_bus_off_count != platform.bus_off_count) {
+        s_pid_bus_off_count = platform.bus_off_count;
+        s_pid_pending = false;
+        app_can_pid_init(intf_clock_get_cpu_freq());
+        return;
+    }
+    app_can_pid_tick(intf_clock_get_cycle());
+    if (!s_pid_pending) return;
+    uint32_t state = intf_sys_irq_save();
+    can_rx_item_t item = s_pid_mailbox;
+    s_pid_pending = false;
+    intf_sys_irq_restore(state);
+
+    uint32_t now = intf_clock_get_cycle();
+    if (now - item.irq_cycle > 100U * s_cycles_per_ms) {
+        ++s_stats.rx_dropped;
+        return;
+    }
+    uint8_t response[8];
+    app_can_pid_request(item.data, item.len, now, response);
+    if (app_can_send_std((uint16_t)(APP_CAN_PID_RESPONSE | s_node_id), response, 8U))
+        ++s_stats.tx_fail;
+}
+
 void app_can_service_step(void) {
     if (!s_initialized) {
         return;
@@ -387,6 +436,7 @@ void app_can_service_step(void) {
     app_can_poll();
     can_process_rx();
     can_watchdog_step();
+    can_pid_step();
 }
 
 void app_can_service_suspend_watchdog(bool suspend) { s_wd_suspended = suspend; }

@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "app_pid.h"
+#include "app_can_pid.h"
 #include "app_foc.h"
 #include "app_motion.h"
 #include "app_software_params.h"
@@ -33,8 +34,90 @@ static void startup(void) {
     app_pid_init();
 }
 
+/** @brief 真实协议层、控制缓存、Flash 串联（含周期回绕）。 */
+static uint32_t s_cycle;
+static uint32_t command(uint8_t op, uint8_t tid, uint8_t id, uint32_t data, uint8_t result) {
+    uint8_t req[8]={op,tid,id,1}, ack[8];
+    memcpy(req+4,&data,4);
+    app_can_pid_request(req,8,++s_cycle,ack);
+    CHECK(ack[0]==(op|128) && ack[1]==tid && ack[2]==id);
+    CHECK(ack[3]==result);
+    memcpy(&data,ack+4,4);
+    return data;
+}
+
+/** @brief 事务拒绝、预写、提交、幂等、恢复与所有 9 个映射。 */
+static void test_protocol(void) {
+    startup();
+    app_can_pid_init(480000000U);
+    const uint8_t key[9]={0x10,0x11,0x12,0x20,0x21,0x22,0x30,0x31,0x32};
+    const float target[9]={.7f,950,.00001f,30,700,.001f,20,2,.1f};
+    uint32_t words[9];
+    memcpy(words,target,sizeof(words));
+    uint8_t req[8]={2,1,0,1,1}, ack[8];
+    app_can_pid_request(req,7,0,ack);
+    CHECK(ack[3]==3);
+    req[3]=2;
+    app_can_pid_request(req,8,0,ack);
+    CHECK(ack[3]==16);
+    command(1,3,0x13,0,2);
+    command(2,4,0,0x200,3);
+    command(2,5,0,511,0);
+    CHECK(app_foc_enable()!=0);
+    command(3,6,0x10,words[0],9);
+    command(3,5,0x10,0x7fc00000,4);
+    command(3,5,0x10,0x7f800000,4);
+    command(3,5,0x10,0xbf800000,5);
+    for (unsigned i=0;i<9;i++) {
+        CHECK(command(3,5,key[i],words[i],0)==words[i]);
+        CHECK(command(6,5,key[i],0,0)==words[i]);
+        CHECK(command(1,8,key[i],0,0)!=words[i]);
+        if(i==0) {
+            command(3,5,key[i],words[i],0);
+            command(3,5,key[i],0x3f000000,15);
+            CHECK(command(4,5,0,511,10)==510);
+        }
+    }
+    CHECK(command(4,5,0,511,0)==511);
+    CHECK(command(4,5,0,511,0)==511);
+    for(unsigned i=0;i<9;i++) CHECK(command(1,8,key[i],0,0)==words[i]);
+    command(7,9,0,0,3);
+    command(7,9,0,0x45564153,0);
+    int writes=g_pid_program_count;
+    command(7,9,0,0x45564153,0);
+    CHECK(writes==g_pid_program_count);
+    startup();
+    app_can_pid_init(480000000U);
+    for(unsigned i=0;i<9;i++) CHECK(command(1,10,key[i],0,0)==words[i]);
+    command(13,11,0,0,3);
+    command(13,11,0,0x54434146,0);
+    CHECK(command(1,12,0x12,0,0)==0);
+    CHECK(command(1,12,0x10,0,0)==command(8,12,0x10,0,0));
+    s_cycle=UINT32_MAX-100;
+    command(2,13,0,1,0);
+    s_cycle+=480000001U;
+    app_can_pid_tick(s_cycle);
+    CHECK(!app_pid_editing());
+    command(4,13,0,1,11);
+    command(2,14,0,1,0);
+    command(3,14,0x10,words[0],0);
+    CHECK(app_motion_gains(28,700,0,0)==0);
+    command(4,14,0,1,15);
+    command(2,15,0,1,0);
+    command(5,15,0,0,0);
+    CHECK(app_foc_enable()==0);
+    command(2,16,0,1,6);
+    command(3,16,0x10,words[0],6);
+    command(4,16,0,1,6);
+    command(7,16,0,0x45564153,6);
+    command(13,16,0,0x54434146,6);
+    command(1,16,0x10,0,0);
+    mock_intf_flash_reset();
+}
+
 void test_pid_settings(void) {
     mock_intf_flash_reset();
+    test_protocol();
     uint8_t* data = mock_pid_flash();
     const unsigned start = BOOT_SLOT_GAP_ADDR - BOOT_FLASH_BASE;
     memset(data, 0x33, start);

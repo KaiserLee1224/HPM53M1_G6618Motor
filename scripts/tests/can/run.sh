@@ -21,6 +21,7 @@ INCLUDES=(
 BASE_FLAGS=(-std=c17 -Wall -Wextra -Werror)
 
 SRC=(
+    "$ROOT/App/Comm/can/Src/app_can_pid.c"
     "$ROOT/App/Comm/can/Src/app_can_protocol.c"
     "$ROOT/App/Comm/can/Src/app_can_policy.c"
     "$ROOT/App/Comm/can/Src/app_can_service.c"

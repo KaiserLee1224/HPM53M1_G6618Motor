@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "app_can.h"
+#include "app_pid.h"
 #include "app_can_protocol.h"
 #include "app_can_service.h"
 #include "app_fault.h"
@@ -28,6 +29,26 @@ static uint32_t s_now = 1U;
 static uint32_t s_rx_id = 0x131;
 static uint8_t s_dlc = 4;
 static intf_can_frame_t s_last_tx;
+static uint8_t s_request[8];
+static bool s_edit, s_off;
+static app_pid_values_t s_pid;
+
+bool app_pid_off(void) { return s_off; }
+bool app_pid_editing(void) { return s_edit; }
+void app_pid_set_editing(bool active) { s_edit=active; }
+uint32_t app_pid_status(void) { return 0; }
+bool app_pid_read(app_pid_values_t* out) { *out=s_pid; return true; }
+const app_pid_values_t* app_pid_factory(void) { return &s_pid; }
+app_pid_result_t app_pid_validate(unsigned i, float v) {
+    return i<9 && v>=0 ? APP_PID_OK : APP_PID_RANGE;
+}
+app_pid_result_t app_pid_apply(const app_pid_values_t* gains, uint32_t mask) {
+    (void)mask;
+    s_pid=*gains;
+    return APP_PID_OK;
+}
+app_pid_result_t app_pid_save(void) { return APP_PID_OK; }
+app_pid_result_t app_pid_factory_reset(void) { return APP_PID_OK; }
 uint32_t intf_sys_irq_save(void) { return 0; }
 void intf_sys_irq_restore(uint32_t state) { (void)state; }
 uint32_t intf_clock_get_cycle(void) { return s_now; }
@@ -54,7 +75,8 @@ int intf_can_receive_nonblocking(intf_can_inst_t id, intf_can_frame_t* frame) {
     if (!s_pending) return -1;
     *frame = (intf_can_frame_t){.id = s_rx_id, .dlc = s_dlc};
     float value = (float)s_pending--;
-    memcpy(frame->data, &value, sizeof(value));
+    if (s_rx_id >= 0x190) memcpy(frame->data,s_request,8);
+    else memcpy(frame->data, &value, sizeof(value));
     return 0;
 }
 int intf_can_send_nonblocking(intf_can_inst_t id, const intf_can_frame_t* frame, uint8_t* idx) {
@@ -169,5 +191,45 @@ void test_can_service(void) {
     app_can_service_get_stats(&stats);
     CHECK(s_release_count == 0 && stats.mode_switch == 0);
     CHECK(stats.rejected == before + 1U);
+    /* 保留段、应答帧、其他节点均无回包；参数查询不能给运动续命。 */
+    s_hold = false;
+    app_can_service_init(1);
+    s_dlc=8;
+    memcpy(s_request,(uint8_t[]){1,17,0x20,1,0,0,0,0},8);
+    unsigned sent=s_sent;
+    const uint32_t ignored[]={0x191,0x1b1,0x1a2};
+    for(unsigned i=0;i<3;i++) {
+        s_rx_id=ignored[i]; s_pending=1;
+        s_irq(3,INTF_CAN_EVENT_RX_FIFO0_NEW_MSG,NULL);
+        app_can_service_step();
+        CHECK(s_sent==sent);
+    }
+    s_rx_id=0x1a1;
+    s_pending=1;
+    s_pid.value[3]=32.5f;
+    s_irq(3,INTF_CAN_EVENT_RX_FIFO0_NEW_MSG,NULL);
+    CHECK(!app_can_service_watchdog_armed() && s_sent==sent);
+    app_can_service_step();
+    CHECK(!app_can_service_watchdog_armed());
+    CHECK(s_sent==sent+1 && s_last_tx.id==0x1b1 && s_last_tx.dlc==8);
+    CHECK(!memcmp(s_last_tx.data,(uint8_t[]){0x81,17,0x20,0,0,0,2,0x42},8));
+    s_fault=0;
+    app_can_service_feed_watchdog();
+    s_now+=47999999U;
+    s_pending=1;
+    s_irq(3,INTF_CAN_EVENT_RX_FIFO0_NEW_MSG,NULL);
+    app_can_service_step();
+    s_now+=2;
+    app_can_service_step();
+    CHECK(s_fault==APP_FAULT_COMM_TIMEOUT);
+    s_off=true;
+    memcpy(s_request,(uint8_t[]){2,18,0,1,8,0,0,0},8);
+    s_pending=1;
+    s_irq(3,INTF_CAN_EVENT_RX_FIFO0_NEW_MSG,NULL);
+    app_can_service_step();
+    CHECK(s_edit);
+    s_irq(3,INTF_CAN_EVENT_BUS_OFF,NULL);
+    app_can_service_step();
+    CHECK(!s_edit);
     app_can_deinit();
 }

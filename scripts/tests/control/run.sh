@@ -10,6 +10,7 @@ trap 'rm -rf "$OUT"' EXIT
 
 CC="${CC:-cc}"
 INCLUDES=(
+    "-I$ROOT/App/Comm/can/Inc"
     "-I$ROOT/App/Control/Inc"
     "-I$ROOT/App/Control/Identify/Inc"
     "-I$ROOT/App/Algorithm/FOC/Inc"
@@ -22,6 +23,7 @@ BASE_FLAGS=(-std=c17 -Wall -Wextra -Werror)
 
 shopt -s nullglob
 APP_SRC=(
+    "$ROOT/App/Comm/can/Src/app_can_pid.c"
     "$ROOT/App/Platform/Src/boot_meta.c"
     "$ROOT/App/Platform/Src/app_pid_store.c"
     "$ROOT/App/Control/Src/app_pid.c"
