@@ -196,9 +196,8 @@ Gui/app/build/windows/x64/runner/Release/g6618_gui.exe
 
 - **连接管理**：TCP 链路今期可用；`USB bulk` / `UART` 为 M2 禁用项（列表可见但不可选）。
 - **图标定制**：Windows exe/窗口图标替换 `windows/runner/resources/app_icon.ico`；应用内品牌图形/文字、Windows 文件属性修改见 [ICON_CUSTOMIZATION.md](ref/ICON_CUSTOMIZATION.md)。
-- **参数页 YAML 导入**：支持选择统一 `G6618_cfg.yaml`，在应用前展示逐项 `当前值 → 导入值` 差异，确认后一键覆盖写入并提交；表达式按构建期同源规则在主机侧求值。
-- **参数面板**：由设备元数据驱动自动生成（按域分组 + 搜索过滤）；每项带 `live` / `reboot`
-  生效徽标；写入仅标记 dirty，须 `COMMIT` 落盘（联锁：故障锁存或运行中拒绝提交）。
+- **参数面板**：分开标注生效时机和掉电保持，可按保存类型筛选。写入需停机；提交后回读的是设备 RAM，不等于断电验证。详见 [121 项参数清单、启动覆盖规则与验证方法](../docs/parameter-retention.md)。
+- **参数页 YAML 导入**：选择统一 `G6618_cfg.yaml`，逐项预览差异和保存方式，需重编的配置不下发。确认后只下发本次可写差异；设备 COMMIT 仍可能保存其他 RAM 改动。
 - **Dashboard**：状态卡（母线电压 / 三相电流 / 频率 / 温度 / 编码器角度等）+ 控制
   （启动 / 停止 / 频率 / 调制）+ 联锁提示文案。
 

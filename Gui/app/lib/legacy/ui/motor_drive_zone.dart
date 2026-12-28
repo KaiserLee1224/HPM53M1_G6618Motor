@@ -1,4 +1,4 @@
-﻿/// 电机 · 驱动配置页（L1 第 2 页）—— 涉及驱动板或电机的参数单列一处。
+/// 电机 · 驱动配置页（L1 第 2 页）—— 涉及驱动板或电机的参数单列一处。
 ///
 /// 左右分栏：
 /// - 左：标定 / 测试程序启动按钮。这些例程在固件里**已经实现**
@@ -79,12 +79,13 @@ const List<CalibProgram> kCalibPrograms = <CalibProgram>[
   CalibProgram(
     title: '恢复出厂参数',
     command: 'param reset',
-    precondition: '停机窗口 · 会覆盖全部已存参数',
+    precondition: '仅复位 RAM · 另用 param save 保存支持的项',
   ),
 ];
 
 /// 右栏一组待对照的参数。
-class ConfigGroup {  const ConfigGroup(this.title, this.params);
+class ConfigGroup {
+  const ConfigGroup(this.title, this.params);
 
   final String title;
 
@@ -187,12 +188,16 @@ class MotorDriveZone extends StatelessWidget {
     }
     final overlay = Overlay.maybeOf(context);
     final hadStaged = state.staged.isNotEmpty;
-    await state.readAll();
+    final complete = await state.readAll();
     if (overlay == null) return;
     showGuiToastIn(
       overlay,
-      hadStaged ? '已读取设备参数，暂存改动已丢弃' : '已读取设备参数',
-      tone: ToastTone.info,
+      !complete
+          ? '参数回读不完整，请重新读取'
+          : hadStaged
+          ? '已读取设备参数，暂存改动已丢弃'
+          : '已读取设备参数',
+      tone: complete ? ToastTone.info : ToastTone.warn,
     );
   }
 
@@ -200,23 +205,27 @@ class MotorDriveZone extends StatelessWidget {
   Future<void> _onWrite(BuildContext context) async {
     final names = configWriteNames;
     final overlay = Overlay.maybeOf(context);
-    final count = state.staged.keys.where(names.contains).length;
+    final summary = state.stagedSummary(only: names);
     final ok = await state.writeStaged(only: names);
     if (overlay == null) return;
     showGuiToastIn(
       overlay,
-      ok ? '已写入 $count 项' : '写入失败：${faultText(state)}',
-      tone: ok ? ToastTone.success : ToastTone.error,
+      ok ? summary.message : '写入未确认：${faultText(state)}',
+      tone: !ok
+          ? ToastTone.error
+          : summary.caution
+          ? ToastTone.warn
+          : ToastTone.success,
     );
   }
 
-  /// 按本表名单恢复出厂参数（设备持久化），随后重读基线。
+  /// 按本表名单恢复出厂参数（按设备存储策略提交），随后重读基线。
   Future<void> _onResetFactory(BuildContext context) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('恢复出厂参数'),
-        content: const Text('将本表参数恢复出厂值并写入设备。'),
+        content: const Text('将本表参数恢复出厂值并提交。独立标定和 CAN PID 覆盖会保留。'),
         actions: <Widget>[
           GuiButton(
             label: '取消',
@@ -432,7 +441,7 @@ class _CompareHeader extends StatelessWidget {
           ),
           SizedBox(
             width: 54,
-            child: Text('生效', textAlign: TextAlign.right, style: style),
+            child: Text('生效\n保存', textAlign: TextAlign.right, style: style),
           ),
         ],
       ),
@@ -554,15 +563,16 @@ class _CompareRow extends StatelessWidget {
             ),
             SizedBox(
               width: 54,
-              child: Text(
-                meta == null ? '—' : (meta.apply == 1 ? 'REBOOT' : 'LIVE'),
-                textAlign: TextAlign.right,
-                style: scale.label.copyWith(
-                  color: meta == null
-                      ? palette.fgMute
-                      : (meta.apply == 1 ? palette.accent2 : palette.accent),
-                ),
-              ),
+              child: meta == null
+                  ? const Text('—', textAlign: TextAlign.right)
+                  : Tooltip(
+                      message: state.policyFor(meta).reason,
+                      child: Text(
+                        state.policyFor(meta).summary.replaceFirst(' · ', '\n'),
+                        textAlign: TextAlign.right,
+                        style: scale.label.copyWith(color: palette.accent),
+                      ),
+                    ),
             ),
           ],
         ),

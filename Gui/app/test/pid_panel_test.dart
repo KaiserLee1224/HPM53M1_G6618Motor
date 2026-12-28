@@ -229,6 +229,10 @@ void main() {
       var commits = 0;
       state.onParamWrite = (name, ty, raw) async => writes.add(name);
       state.onParamCommit = () async => commits++;
+      state.onParamRead = (name) async => ParamValueDto(
+        ty: 0,
+        raw: f32({currentKp: 1.0, speedKp: 2.0, angleKp: 3.0}[name]!),
+      );
       state.stageParam(currentKp, 0, f32(1.0));
       state.stageParam(speedKp, 0, f32(2.0));
       state.stageParam(angleKp, 0, f32(3.0));

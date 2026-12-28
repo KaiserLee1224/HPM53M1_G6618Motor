@@ -1,0 +1,162 @@
+# G6618 上位机参数：提交、掉电保持与生效时机
+
+适用范围：本分支含 NT25 的驱动板固件（构建 313，基线 6d31a74）通过 USB 参数协议导出的 121 项。下表不是对其他固件、TCP 模拟器、运动指令、整定保存或固件升级的保证。依据是代码路径和生成表核对，未逐项上板断电实测。
+
+## 先看「掉电保持」，再看「何时使用」
+
+| 上位机标签 | 默认 keep 下数量 | 如何理解 |
+|---|---:|---|
+| 可保存 | 91 | 32 项电机参数进 MPRM，59 项软件参数进 SPRM。保存数值不等于控制器立即使用。 |
+| 可保存* | 1 | 仅 `hardware.ntc.r25_ohm`，独立 NT25（改回默认值会删除覆盖，后续跟随固件默认值）。旧固件只改 RAM；升级后要重新写入。 |
+| 可能覆盖 | 11 | 5 项电机参数和 6 项软件参数。标定、辨识或 CAN PID 可能优先；不是断定本机存在覆盖。 |
+| 仅 RAM | 7 | 只在本次上电期间有效；即使 COMMIT 返回成功也不会保存这些硬件项。 |
+| 需重编 | 11 | 10 项硬件初始化/派生配置和 `software.storage`。上位机只读，导入跳过；需改构建配置并重新烧录。 |
+
+- **暂存 → 写入 → 提交 → 回读**：暂存仅在本机；PARAM_WRITE 改板上 RAM；PARAM_COMMIT 要求 FOC OFF 且无关断进行中。上位机会逐项核对本次写入的 RAM 原始值，失败保留暂存。ACK 或 RAM 一致均不是冷启动验证。已有一部分写入成功后，失败不会撤销这些 RAM 改动。
+- **不是按字段保存**：面板和 YAML 只写选中字段，但固件依次提交整份 MPRM、SPRM（跳过受 CAN PID 掩码保护的增益）和独立 NT25。即使只改 RAM 项，也可能一并保存设备中其他未提交的改动；跨记录不是原子事务，失败请重读核对。恢复默认也不等于清除独立标定、辨识和 PID 记录。
+- **启动策略**：上位机使用设备回读的 `software.storage` 判断，不使用 YAML 导入值。0/keep 正常加载；1/reset 每次启动重置 MPRM、SPRM，清 FCUR；2/override 本次启动不读 SPRM，MPRM 仍加载。独立 CAN PID 覆盖只在 keep 模式恢复。这两种策略中受影响参数标为「启动忽略」。NT25 独立，不受此策略控制。实际策略以固件编译值为准；其他工具临时写过 storage 后要冷启动重读。
+- **信息不足**：协议没有逐项 Flash 能力位、当前覆盖掩码或独立记录有效位。未读到策略、未知字段或 TCP 模拟器不承诺掉电保持。R25 按已知版本及量程辅助识别（新表为 1–1000000 Ω，旧表下限 0），星号不是能力证明；自定义固件须核对实现。
+- **时机**：LIVE 为运行期参数；REBOOT 表示初始化期使用；FOC OFF 表示须停机修改，下一次使能重载，不必为此重启。USB v1 把后两者合并编码，上位机按已核对的字段还原。提交重载表示固件会尝试刷新控制器缓存，协议未回传刷新结果。仅参考、预留、拨码优先等字段不能仅靠数值保存推断控制效果。
+
+## 可能读回旧值的来源
+
+1. **FENC**：有效编码器标定可覆盖零点、方向和确认位；手改零点或方向还会清除确认位。不要用写确认位代替实际标定。
+2. **FCUR**：有效电流辨识可覆盖 Rs、Ls、电流环 Kp/Ki 和带宽。
+3. **CAN PID**：电流环 Kp/Ki、速度环 Kp/Ki、位置环 pos_gain 可能由独立覆盖层管理。掩码生效时相应 SPRM 字段保留原存储值；上电若存在匹配的持久覆盖，覆盖层在辨识恢复后生效。电流环 Kp/Ki 同属两类，去重后共 11 项。
+
+## 逐项清单
+
+下表按 **keep + 支持 NT25** 统计。时机列基于固件元数据并结合实际使用点修正；「—」表示没有该字段可用的在线持久化通路。
+
+| 参数全名 | 时机 / 用途 | 记录及优先来源 | 掉电保持 |
+|---|---|---|---|
+| `motor.pole_pairs` | FOC OFF | MPRM | 可保存 |
+| `motor.rs_ohm` | FOC OFF | MPRM / FCUR | 可能覆盖 |
+| `motor.ls_h` | FOC OFF | MPRM / FCUR | 可能覆盖 |
+| `motor.ke_vs_per_rad` | 仅参考 | MPRM | 可保存 |
+| `motor.flux_linkage_wb` | 仅参考 | MPRM | 可保存 |
+| `motor.kt_nm_per_a` | FOC OFF | MPRM | 可保存 |
+| `motor.i_rated_a` | LIVE | MPRM | 可保存 |
+| `motor.i_peak_10s_a` | LIVE | MPRM | 可保存 |
+| `motor.i_peak_2s_a` | 仅参考 | MPRM | 可保存 |
+| `motor.vbus_nom_v` | 仅参考 | MPRM | 可保存 |
+| `motor.rpm_max` | 仅参考 | MPRM | 可保存 |
+| `motor.inertia_kgm2` | LIVE | MPRM | 可保存 |
+| `motor.load_inertia_kgm2` | LIVE | MPRM | 可保存 |
+| `motor.torque_rated_nm` | 仅参考 | MPRM | 可保存 |
+| `motor.torque_peak_10s_nm` | 仅参考 | MPRM | 可保存 |
+| `motor.reducer_ratio` | REBOOT | MPRM | 可保存 |
+| `motor.encoder.resolution_bits` | 仅参考 | MPRM | 可保存 |
+| `motor.encoder.rotor_ring_teeth` | 仅参考 | MPRM | 可保存 |
+| `motor.encoder.rotor_pinion_teeth` | 仅参考 | MPRM | 可保存 |
+| `motor.encoder.output_pinion_teeth` | 仅参考 | MPRM | 可保存 |
+| `motor.encoder.rotor_ratio` | 仅参考 | MPRM | 可保存 |
+| `motor.encoder.output_ratio` | LIVE | MPRM | 可保存 |
+| `motor.encoder.electrical_offset_rad` | FOC OFF | MPRM / FENC | 可能覆盖 |
+| `motor.encoder.direction` | FOC OFF | MPRM / FENC | 可能覆盖 |
+| `motor.encoder.electrical_offset_valid` | 标定位 | MPRM / FENC | 可能覆盖 |
+| `motor.protection.thermal_t_lower_c` | LIVE | MPRM | 可保存 |
+| `motor.protection.thermal_t_upper_c` | LIVE | MPRM | 可保存 |
+| `motor.protection.thermal_t_trip_c` | LIVE | MPRM | 可保存 |
+| `motor.protection.thermal_tau_s` | LIVE | MPRM | 可保存 |
+| `motor.protection.stall_vel_rad_s` | LIVE | MPRM | 可保存 |
+| `motor.protection.stall_vel_floor_rad_s` | LIVE | MPRM | 可保存 |
+| `motor.protection.stall_iq_ratio` | LIVE | MPRM | 可保存 |
+| `motor.protection.stall_ms` | LIVE | MPRM | 可保存 |
+| `motor.protection.regen_i_max_a` | LIVE | MPRM | 可保存 |
+| `motor.protection.regen_vbus_start_v` | LIVE | MPRM | 可保存 |
+| `motor.protection.regen_vbus_stop_v` | LIVE | MPRM | 可保存 |
+| `motor.protection.regen_omega_min_rad_s` | LIVE | MPRM | 可保存 |
+| `hardware.current_sense.shunt_ohm` | 编译期 | — | 需重编 |
+| `hardware.current_sense.amp_gain` | 编译期 | — | 需重编 |
+| `hardware.current_sense.a_per_volt` | LIVE | — | 仅 RAM |
+| `hardware.current_sense.bias_v` | 编译期 | — | 需重编 |
+| `hardware.current_sense.invert` | LIVE | — | 仅 RAM |
+| `hardware.vbus_sense.divider_high_ohm` | 编译期 | — | 需重编 |
+| `hardware.vbus_sense.divider_low_ohm` | 编译期 | — | 需重编 |
+| `hardware.vbus_sense.v_per_volt` | LIVE | — | 仅 RAM |
+| `hardware.ntc.pullup_ohm` | LIVE | — | 仅 RAM |
+| `hardware.ntc.r25_ohm` | LIVE | NT25 | 可保存* |
+| `hardware.ntc.b_value_k` | LIVE | — | 仅 RAM |
+| `hardware.ntc.max_ohm` | LIVE | — | 仅 RAM |
+| `hardware.canid_dip.levels` | 编译期 | — | 需重编 |
+| `hardware.adc.sample_cycle` | 编译期 | — | 需重编 |
+| `hardware.adc.trigger_delay_ns` | 编译期 | — | 需重编 |
+| `hardware.inverter.pwm_freq_hz` | 编译期 | — | 需重编 |
+| `hardware.inverter.deadtime_ns` | 编译期 | — | 需重编 |
+| `hardware.inverter.deadtime_comp_ns` | FOC OFF | — | 仅 RAM |
+| `software.can.baudrate` | REBOOT | SPRM | 可保存 |
+| `software.can.can_id` | 拨码优先 | SPRM | 可保存 |
+| `software.can.rx_control_id` | 预留 | SPRM | 可保存 |
+| `software.can.tx_report_id` | 预留 | SPRM | 可保存 |
+| `software.fault.actions_enable` | LIVE | SPRM | 可保存 |
+| `software.fault.oc_trip_a` | REBOOT | SPRM | 可保存 |
+| `software.fault.vbus_ov_v` | REBOOT | SPRM | 可保存 |
+| `software.fault.vbus_uv_v` | REBOOT | SPRM | 可保存 |
+| `software.fault.slow_debounce` | REBOOT | SPRM | 可保存 |
+| `software.fault.adc_stall_ms` | REBOOT | SPRM | 可保存 |
+| `software.fault.enc_err_delta` | REBOOT | SPRM | 可保存 |
+| `software.control.motion_input.vel_ramp_rate` | REBOOT | SPRM | 可保存 |
+| `software.control.motion_input.torque_ramp_rate` | REBOOT | SPRM | 可保存 |
+| `software.control.current_loop.kp` | 提交重载 | SPRM / FCUR / CAN PID | 可能覆盖 |
+| `software.control.current_loop.ki` | 提交重载 | SPRM / FCUR / CAN PID | 可能覆盖 |
+| `software.control.current_loop.bandwidth_rad_s` | 辨识用 | SPRM / FCUR | 可能覆盖 |
+| `software.control.current_loop.decoupling_en` | LIVE | SPRM | 可保存 |
+| `software.control.current_loop.output_delay_s` | REBOOT | SPRM | 可保存 |
+| `software.control.speed_observer.enable` | REBOOT | SPRM | 可保存 |
+| `software.control.speed_observer.bandwidth_rad_s` | REBOOT | SPRM | 可保存 |
+| `software.control.speed_observer.max_speed_rad_s` | REBOOT | SPRM | 可保存 |
+| `software.control.speed_loop.kp` | 提交重载 | SPRM / CAN PID | 可能覆盖 |
+| `software.control.speed_loop.ki` | 提交重载 | SPRM / CAN PID | 可能覆盖 |
+| `software.control.speed_loop.friction_coulomb_nm` | 提交重载 | SPRM | 可保存 |
+| `software.control.speed_loop.friction_viscous_nm_per_rad_s` | 提交重载 | SPRM | 可保存 |
+| `software.control.speed_loop.friction_smoothing_rad_s` | REBOOT | SPRM | 可保存 |
+| `software.control.speed_loop.velocity_lpf_coeff` | REBOOT | SPRM | 可保存 |
+| `software.control.position_loop.pos_gain` | 提交重载 | SPRM / CAN PID | 可能覆盖 |
+| `software.control.position_loop.input_filter_bandwidth` | 提交重载 | SPRM | 可保存 |
+| `software.control.position_loop.trajectory_vel_limit` | REBOOT | SPRM | 可保存 |
+| `software.control.position_loop.trajectory_accel_limit` | REBOOT | SPRM | 可保存 |
+| `software.control.position_loop.max_step_deg` | LIVE | SPRM | 可保存 |
+| `software.control.position_loop.max_travel_deg` | LIVE | SPRM | 可保存 |
+| `software.control.position_loop.travel_min_deg` | LIVE | SPRM | 可保存 |
+| `software.control.position_loop.travel_max_deg` | LIVE | SPRM | 可保存 |
+| `software.control.mit.enable` | LIVE | SPRM | 可保存 |
+| `software.control.mit.kp_max` | LIVE | SPRM | 可保存 |
+| `software.control.mit.kd_max` | LIVE | SPRM | 可保存 |
+| `software.control.mit.gain_ramp_rate` | LIVE | SPRM | 可保存 |
+| `software.control.mit.pos_err_max_deg` | LIVE | SPRM | 可保存 |
+| `software.control.mit.t_ff_max_ratio` | LIVE | SPRM | 可保存 |
+| `software.control.mit.can_format` | 预留 | SPRM | 可保存 |
+| `software.control.mit.friction_ff_en` | LIVE | SPRM | 可保存 |
+| `software.control.mit.inertia_ff_en` | LIVE | SPRM | 可保存 |
+| `software.fault.comm_timeout_ms` | REBOOT | SPRM | 可保存 |
+| `software.control.limits.i_q_max_a` | LIVE | SPRM | 可保存 |
+| `software.control.limits.i_q_continuous_a` | REBOOT | SPRM | 可保存 |
+| `software.control.limits.i_q_boost_time_s` | REBOOT | SPRM | 可保存 |
+| `software.control.limits.i_q_boost_recover_time_s` | REBOOT | SPRM | 可保存 |
+| `software.control.limits.i_q_boost_recover_ratio` | REBOOT | SPRM | 可保存 |
+| `software.control.limits.duty_max` | LIVE | SPRM | 可保存 |
+| `software.control.limits.i_trip_a` | LIVE | SPRM | 可保存 |
+| `software.control.limits.foc_speed_max_rad_s` | LIVE | SPRM | 可保存 |
+| `software.control.limits.foc_speed_limit_gain` | LIVE | SPRM | 可保存 |
+| `software.control.limits.motion_iq_max_a` | REBOOT | SPRM | 可保存 |
+| `software.control.limits.motion_speed_limit_rad_s` | REBOOT | SPRM | 可保存 |
+| `software.control.limits.motion_speed_limit_gain` | REBOOT | SPRM | 可保存 |
+| `software.motion.output_direction` | REBOOT | SPRM | 可保存 |
+| `software.control.cogging.enable` | REBOOT | SPRM | 可保存 |
+| `software.control.cogging.rotor_enable` | REBOOT | SPRM | 可保存 |
+| `software.control.cogging.output_enable` | REBOOT | SPRM | 可保存 |
+| `software.control.cogging.gain` | REBOOT | SPRM | 可保存 |
+| `software.current_ff.r_en` | LIVE | SPRM | 可保存 |
+| `software.current_ff.wl_en` | LIVE | SPRM | 可保存 |
+| `software.current_ff.bemf_en` | LIVE | SPRM | 可保存 |
+| `software.storage` | 编译期 | — | 需重编 |
+
+## 冷启动复核
+
+1. 在 FOC OFF、关断已结束时连接正确的板，先读取并记录固件版本、storage、原值和独立标定状态。不要为了测试改变保护限值、采样极性或编码器标定。
+2. 用已核定适配该板的配置在参数页筛选，核对「仅 RAM」「需重编」「可能覆盖」。用 YAML 预览核对跳过数量，无需下发整份配置。
+3. 对需要变更的项提交，记录分类和 RAM 回读值；完全断电、重新供电、重连并点「读取」，逐项比较。R25 应与实际热敏电阻匹配；旧固件需先升级，不应以 RAM 回读代替该步骤。
+4. 若仍回到旧值，依次核查 storage、FENC、FCUR、CAN PID；对仅参考、预留、拨码优先项另查实际消费路径。恢复原配置后重复冷启动核对，再恢复正常运行。
+
+代码依据：[元数据](../scripts/gen_params.py) · [USB 写入和提交](../App/Comm/usb/Src/app_usb_proto.c) · [启动顺序](../App/Logic/app_logic.c) · [MPRM](../App/Control/Src/app_motor_params.c) · [SPRM / PID 掩码](../App/Platform/Src/app_software_params.c) · [CAN PID](../App/Control/Src/app_pid.c) · [NT25](../App/Platform/Src/app_hardware_params.c) · [上位机策略](../Gui/app/lib/state/param_policy.dart)。

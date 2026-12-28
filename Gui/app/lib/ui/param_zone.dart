@@ -34,6 +34,7 @@ class ParamZone extends StatefulWidget {
 }
 
 class _ParamZoneState extends State<ParamZone> {
+  Retention? _filter;
   final TextEditingController _searchCtrl = TextEditingController();
 
   @override
@@ -53,7 +54,9 @@ class _ParamZoneState extends State<ParamZone> {
           _header(context, state),
           const SizedBox(height: 14),
           _toolbar(context, state),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
+          if (state.metas.isNotEmpty) _retentionFilters(context, state),
+          const SizedBox(height: 12),
           _body(context, state),
         ],
       ),
@@ -121,6 +124,59 @@ class _ParamZoneState extends State<ParamZone> {
     );
   }
 
+  Widget _retentionFilters(BuildContext context, AppState state) {
+    final p = GuiPalette.of(context);
+    final style = GuiTypeScale.of(context).label.copyWith(fontSize: 12);
+    final all = WriteSummary(state.metas.map(state.policyFor));
+    final selected = all.counts.containsKey(_filter) ? _filter : null;
+    Widget chip(Retention? kind, int count) {
+      final on = kind == selected;
+      return InkWell(
+        key: Key('retention_${kind?.name ?? "all"}'),
+        onTap: () => setState(() => _filter = kind),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(
+            color: on ? p.accent.withValues(alpha: 0.1) : null,
+            border: Border.all(color: on ? p.accent : p.lineDim),
+          ),
+          child: Text(
+            '${kind?.label ?? "全部"}  $count',
+            style: style.copyWith(color: on ? p.accent : p.fgDim),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text('掉电保持', style: style),
+            chip(null, state.metas.length),
+            for (final kind in Retention.values)
+              if (all.counts.containsKey(kind)) chip(kind, all.counts[kind]!),
+          ],
+        ),
+        const SizedBox(height: 7),
+        Text(
+          'storage 回读：${storageMode(state.values['software.storage']?.raw)}  ·  LIVE / REBOOT 表示生效时机，不代表掉电保持。点击参数查看原因。'
+          '${all.counts.containsKey(Retention.nt25) ? "  * R25 需支持 NT25 的固件，旧版仅 RAM。" : ""}',
+          style: style.copyWith(color: p.fgDim),
+        ),
+        if (state.staged.isNotEmpty)
+          Text(
+            '本次提交（含筛选外暂存）：${state.stagedSummary().breakdown}',
+            style: style.copyWith(color: p.stPending),
+          ),
+      ],
+    );
+  }
+
   Widget _body(BuildContext context, AppState state) {
     if (state.metas.isEmpty) {
       if (state.loadingParams) {
@@ -134,7 +190,12 @@ class _ParamZoneState extends State<ParamZone> {
 
     final query = _searchCtrl.text.trim().toLowerCase();
     final groups = <String, List<ParamMetaDto>>{};
+    final filter = _filter;
+    final filtering =
+        filter != null &&
+        state.metas.any((m) => state.policyFor(m).retention == filter);
     for (final m in state.metas) {
+      if (filtering && state.policyFor(m).retention != filter) continue;
       if (query.isNotEmpty && !m.name.toLowerCase().contains(query)) continue;
       groups.putIfAbsent(groupKeyOf(m.name), () => []).add(m);
     }
@@ -143,15 +204,14 @@ class _ParamZoneState extends State<ParamZone> {
     final entries = groups.entries.toList();
     return LayoutBuilder(
       builder: (context, constraints) {
-        // 两列阈值按「最长参数名放得下」反推，不拍脑袋：
-        // 每行固定列合计约 366px（类型 34 + 量程 84 + 生效徽标 ~66 +
-        // 数值 140 + 段间距）；参数表统一 15px 后，最长参数名
-        // `hardware.vbus_sense.divider_high_ohm`（37 字符）约需 ~300px
-        // → 每列需 ~666px，两列加 28px 栏距 ≈ 1360px 内容宽。
-        // 阈值 1360 保证每列参数名不被省略号截断（数值列加宽以容
-        // `旧值 → 新值` 对比，故阈值随之上调）。
-        if (constraints.maxWidth < 1360 || entries.length < 2) {
-          return _column(context, state, entries);
+        // 两列时给生效和保存徽标同时留位；窄窗收起类型与范围，在编辑框查看。
+        if (constraints.maxWidth < 1580 || entries.length < 2) {
+          return _column(
+            context,
+            state,
+            entries,
+            compact: constraints.maxWidth < 780,
+          );
         }
         final half = (entries.length + 1) ~/ 2;
         return Row(
@@ -180,13 +240,14 @@ class _ParamZoneState extends State<ParamZone> {
   Widget _column(
     BuildContext context,
     AppState state,
-    List<MapEntry<String, List<ParamMetaDto>>> groups,
-  ) {
+    List<MapEntry<String, List<ParamMetaDto>>> groups, {
+    bool compact = false,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         for (final group in groups) ...[
-          _group(context, state, group.key, group.value),
+          _group(context, state, group.key, group.value, compact),
           const SizedBox(height: 20),
         ],
       ],
@@ -198,6 +259,7 @@ class _ParamZoneState extends State<ParamZone> {
     AppState state,
     String key,
     List<ParamMetaDto> metas,
+    bool compact,
   ) {
     final palette = GuiPalette.of(context);
     final scale = GuiTypeScale.of(context);
@@ -231,13 +293,18 @@ class _ParamZoneState extends State<ParamZone> {
           const SizedBox(height: 6),
           // 标题 / 组线归一：低亮紫 groupLine（§2.6.2）。
           Container(height: palette.lineWidth, color: palette.groupLine),
-          for (final meta in metas) _row(context, state, meta),
+          for (final meta in metas) _row(context, state, meta, compact),
         ],
       ),
     );
   }
 
-  Widget _row(BuildContext context, AppState state, ParamMetaDto meta) {
+  Widget _row(
+    BuildContext context,
+    AppState state,
+    ParamMetaDto meta,
+    bool compact,
+  ) {
     final palette = GuiPalette.of(context);
     final scale = GuiTypeScale.of(context);
 
@@ -312,7 +379,7 @@ class _ParamZoneState extends State<ParamZone> {
     }
 
     final range = '${numText(meta.min)}..${numText(meta.max)}';
-    final reboot = meta.apply == 1;
+    final policy = state.policyFor(meta);
 
     return InkWell(
       onTap: () => openParamEditor(context, state, meta),
@@ -327,42 +394,51 @@ class _ParamZoneState extends State<ParamZone> {
         child: Row(
           children: <Widget>[
             Expanded(
-              child: Text(
-                meta.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                // 参数名统一青色 + 弱青辉光（§2.6.3）；暂存状态只体现在值列。
-                style: GuiGlowStyles.weak(
-                  scale.data.copyWith(
-                    fontSize: kParamRowFontSize,
-                    color: palette.accent,
+              child: Tooltip(
+                message: meta.name,
+                child: Text(
+                  meta.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  // 参数名统一青色 + 弱青辉光（§2.6.3）；暂存状态只体现在值列。
+                  style: GuiGlowStyles.weak(
+                    scale.data.copyWith(
+                      fontSize: kParamRowFontSize,
+                      color: palette.accent,
+                    ),
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
-            SizedBox(
-              width: 34,
-              child: Text(
-                typeName(meta.ty),
-                style: scale.label.copyWith(fontSize: kParamRowFontSize),
+            if (!compact) ...[
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 34,
+                child: Text(
+                  typeName(meta.ty),
+                  style: scale.label.copyWith(fontSize: kParamRowFontSize),
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            SizedBox(
-              width: 84,
-              child: Text(
-                range,
-                textAlign: TextAlign.right,
-                style: scale.label.copyWith(fontSize: kParamRowFontSize),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 84,
+                child: Text(
+                  range,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: scale.label.copyWith(fontSize: kParamRowFontSize),
+                ),
               ),
-            ),
+            ],
             const SizedBox(width: 8),
             ApplyBadge(
-              label: reboot ? 'REBOOT' : 'LIVE',
-              color: reboot ? palette.accent2 : palette.accent,
+              label: policy.timing,
+              color: policy.timing == 'LIVE' ? palette.accent : palette.accent2,
               fontSize: kParamRowFontSize,
             ),
+            const SizedBox(width: 6),
+            RetentionBadge(policy, fontSize: kParamRowFontSize),
             const SizedBox(width: 10),
             SizedBox(
               width: 140,
@@ -453,37 +529,43 @@ class _ParamZoneState extends State<ParamZone> {
     }
     final overlay = Overlay.maybeOf(context);
     final hadStaged = state.staged.isNotEmpty;
-    await state.readAll();
+    final complete = await state.readAll();
     if (overlay == null) return;
     showGuiToastIn(
       overlay,
-      hadStaged ? '已读取设备参数，暂存改动已丢弃' : '已读取设备参数',
-      tone: ToastTone.info,
+      !complete
+          ? '参数回读不完整，请重新读取'
+          : hadStaged
+          ? '已读取设备参数，暂存改动已丢弃'
+          : '已读取设备参数',
+      tone: complete ? ToastTone.info : ToastTone.warn,
     );
   }
 
-  /// Sends every staged edit (`PARAM_WRITE`) then persists them in one
-  /// `PARAM_COMMIT`, reporting the count written (or the device fault).
+  /// 提交全部暂存并按保存方式反馈；RAM 回读不代表断电验证。
   Future<void> _onWrite(BuildContext context, AppState state) async {
-    final count = state.staged.length;
+    final summary = state.stagedSummary();
     final overlay = Overlay.maybeOf(context);
     final ok = await state.writeStaged();
     if (overlay == null) return;
     showGuiToastIn(
       overlay,
-      ok ? '已写入 $count 项' : '写入失败：${faultText(state)}',
-      tone: ok ? ToastTone.success : ToastTone.error,
+      ok ? summary.message : '写入未确认：${faultText(state)}',
+      tone: !ok
+          ? ToastTone.error
+          : summary.caution
+          ? ToastTone.warn
+          : ToastTone.success,
     );
   }
 
-  /// Restores every parameter to its factory default (and persists it on the
-  /// device), after a confirmation.
+  /// 恢复参数表默认值，保留独立标定和控制覆盖。
   Future<void> _onResetFactory(BuildContext context, AppState state) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('恢复出厂参数'),
-        content: const Text('将所有参数恢复出厂值并写入设备。'),
+        content: const Text('将参数表恢复为出厂值并提交。独立标定和 CAN PID 覆盖不会清除，重启后部分值可能不同。'),
         actions: <Widget>[
           GuiButton(
             label: '取消',
@@ -503,7 +585,7 @@ class _ParamZoneState extends State<ParamZone> {
     if (overlay == null) return;
     showGuiToastIn(
       overlay,
-      ok ? '已恢复出厂参数' : '恢复失败：${faultText(state)}',
+      ok ? '已提交出厂值，独立标定与 CAN PID 覆盖仍保留' : '恢复失败：${faultText(state)}',
       tone: ok ? ToastTone.success : ToastTone.error,
     );
   }

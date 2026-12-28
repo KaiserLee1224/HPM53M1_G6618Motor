@@ -190,10 +190,25 @@ int f32ToRaw(double value) => (ByteData(
 
 /// Formats [raw] for display according to its wire type.
 String formatValue(int ty, int raw) => switch (ty) {
-  0 => f32FromRaw(raw).toStringAsFixed(2),
+  0 => _formatF32(raw),
+  2 => raw.toSigned(32).toString(),
   3 => raw == 1 ? 'true' : 'false',
   _ => raw.toString(),
 };
+
+/// 保留常用两位显示，但不能把电感、小增益等显示成零或将旧值回填为不同的位模式。
+String _formatF32(int raw) {
+  final value = f32FromRaw(raw);
+  if (!value.isFinite) return value.toString();
+  final fixed = value.toStringAsFixed(2);
+  bool matches(String text) => f32ToRaw(double.parse(text)) == raw.toSigned(32);
+  if (matches(fixed)) return fixed;
+  for (var digits = 1; digits <= 9; digits++) {
+    final text = value.toStringAsPrecision(digits);
+    if (matches(text)) return text;
+  }
+  return value.toString();
+}
 
 /// Short numeric rendering used inside range hints.
 String numText(double v) => v == v.roundToDouble()
@@ -260,7 +275,32 @@ ParamMetaDto? metaOf(AppState state, String name) {
   return null;
 }
 
-/// A small square LIVE/REBOOT chip marking when a parameter takes effect.
+/// 持久化和消费时机是两个独立维度，不能用 LIVE 代表已保存。
+class RetentionBadge extends StatelessWidget {
+  const RetentionBadge(this.policy, {super.key, this.fontSize});
+  final ParamPolicy policy;
+  final double? fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    return Tooltip(
+      message: policy.reason,
+      child: ApplyBadge(
+        label: policy.retention.label,
+        fontSize: fontSize,
+        color: switch (policy.retention) {
+          Retention.saved => p.valueGreen,
+          Retention.nt25 => p.accent,
+          Retention.compiled => p.fgDim,
+          _ => p.stWarn,
+        },
+      ),
+    );
+  }
+}
+
+/// 生效时机或存储属性标记。
 class ApplyBadge extends StatelessWidget {
   const ApplyBadge({
     super.key,
@@ -332,10 +372,9 @@ class _ParamEditDialogState extends State<ParamEditDialog> {
   @override
   void initState() {
     super.initState();
-    final current = widget.state.values[widget.meta.name];
-    final initial = current == null
-        ? ''
-        : formatValue(widget.meta.ty, current.raw);
+    final key = widget.meta.name;
+    final raw = widget.state.staged[key] ?? widget.state.values[key]?.raw;
+    final initial = raw == null ? '' : formatValue(widget.meta.ty, raw);
     _valueCtrl = TextEditingController(text: initial);
   }
 
@@ -364,7 +403,9 @@ class _ParamEditDialogState extends State<ParamEditDialog> {
     switch (meta.ty) {
       case 0:
         final parsed = double.tryParse(text);
-        if (parsed == null) {
+        if (parsed == null ||
+            !parsed.isFinite ||
+            !f32FromRaw(f32ToRaw(parsed)).isFinite) {
           setState(() => _error = '请输入有效数值');
           return;
         }
@@ -421,47 +462,71 @@ class _ParamEditDialogState extends State<ParamEditDialog> {
     final meta = widget.meta;
     final palette = GuiPalette.of(context);
     final scale = GuiTypeScale.of(context);
+    final policy = widget.state.policyFor(meta);
     return AlertDialog(
+      scrollable: true,
       title: Text(meta.name),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            '${typeName(meta.ty)} · ${rangeText(meta)} ${meta.unit}'
-                .trimRight(),
-            style: scale.label.copyWith(
-              color: palette.fgDim,
-              decoration: TextDecoration.none,
-            ),
-          ),
-          const SizedBox(height: 8),
-          GuiTextField(
-            controller: _valueCtrl,
-            keyboardType: _keyboard,
-            autofocus: true,
-            labelText: '新值',
-          ),
-          if (_error.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                _error,
-                style: scale.label.copyWith(
-                  color: palette.stFault,
-                  decoration: TextDecoration.none,
-                ),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              '${typeName(meta.ty)} · ${rangeText(meta)} ${meta.unit}'
+                  .trimRight(),
+              style: scale.label.copyWith(
+                color: palette.fgDim,
+                decoration: TextDecoration.none,
               ),
             ),
-        ],
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                ApplyBadge(label: policy.timing, color: palette.accent),
+                RetentionBadge(policy),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              policy.reason,
+              style: scale.body.copyWith(color: palette.fgStrong, fontSize: 13),
+            ),
+            if (!policy.readOnly) const SizedBox(height: 12),
+            if (!policy.readOnly)
+              GuiTextField(
+                controller: _valueCtrl,
+                keyboardType: _keyboard,
+                autofocus: true,
+                labelText: '新值',
+              ),
+            if (_error.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  _error,
+                  style: scale.label.copyWith(
+                    color: palette.stFault,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
       actions: <Widget>[
-        GuiButton(label: '取消', onPressed: () => Navigator.pop(context)),
         GuiButton(
-          label: '确定',
-          variant: GuiButtonVariant.primary,
-          onPressed: _submit,
+          label: policy.readOnly ? '关闭' : '取消',
+          onPressed: () => Navigator.pop(context),
         ),
+        if (!policy.readOnly)
+          GuiButton(
+            label: '确定',
+            variant: GuiButtonVariant.primary,
+            onPressed: _submit,
+          ),
       ],
     );
   }
@@ -576,11 +641,8 @@ class ParamField extends StatelessWidget {
       );
     }
 
-    final hint = dirty
-        ? '● 未写入'
-        : (rangeText(meta).isEmpty
-              ? (meta.apply == 1 ? 'REBOOT 生效' : 'LIVE 生效')
-              : '${rangeText(meta)} ${meta.unit}'.trimRight());
+    final policy = state.policyFor(meta);
+    final hint = dirty ? '● 未写入 · ${policy.summary}' : policy.summary;
 
     return InkWell(
       onTap: () => _edit(context),
@@ -590,7 +652,9 @@ class ParamField extends StatelessWidget {
         label: label,
         valueWidget: valueWidget,
         hint: hint,
-        hintColor: dirty ? palette.stWarn : palette.fgMute,
+        hintColor: dirty || policy.retention != Retention.saved
+            ? palette.stWarn
+            : palette.fgDim,
         enabled: true,
         safety: safety,
         compact: compact,
@@ -612,10 +676,7 @@ class ParamField extends StatelessWidget {
     return Opacity(
       opacity: enabled ? 1 : 0.55,
       child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: 9,
-          vertical: compact ? 6 : 7,
-        ),
+        padding: EdgeInsets.symmetric(horizontal: 9, vertical: compact ? 6 : 7),
         decoration: BoxDecoration(
           color: palette.bgVoid,
           border: Border.all(color: palette.lineDim, width: palette.lineWidth),

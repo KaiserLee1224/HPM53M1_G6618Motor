@@ -16,6 +16,7 @@ class _YamlImportRow {
     required this.name,
     required this.meta,
     required this.oldRaw,
+    required this.policy,
     required this.newRaw,
   });
 
@@ -23,8 +24,7 @@ class _YamlImportRow {
   final frb_api.ParamMetaDto meta;
   final int? oldRaw;
   final int newRaw;
-  bool get isNew => oldRaw == null;
-  bool get reboot => meta.apply == 1;
+  final ParamPolicy policy;
   String get unit => meta.unit;
 }
 
@@ -155,12 +155,18 @@ _YamlScanResult _scanYamlConfig(AppState state, String text) {
       continue;
     }
     final oldRaw = state.values[entry.key]?.raw;
-    if (oldRaw == raw) {
+    if (oldRaw?.toUnsigned(32) == raw.toUnsigned(32)) {
       unchanged++;
       continue;
     }
     rows.add(
-      _YamlImportRow(name: entry.key, meta: meta, oldRaw: oldRaw, newRaw: raw),
+      _YamlImportRow(
+        name: entry.key,
+        meta: meta,
+        policy: state.policyFor(meta),
+        oldRaw: oldRaw,
+        newRaw: raw,
+      ),
     );
   }
   rows.sort((a, b) => a.name.compareTo(b.name));
@@ -181,9 +187,24 @@ Future<void> importUnifiedYaml(BuildContext context, AppState state) async {
     label: 'G6618 统一配置',
     extensions: <String>['yaml', 'yml'],
   );
+  final session = state.sessionStart;
   final file = await openFile(acceptedTypeGroups: <XTypeGroup>[group]);
   if (file == null) return;
   final text = await file.readAsString();
+  if (!context.mounted || !state.connected || state.sessionStart != session) {
+    return;
+  }
+  await confirmYamlImport(context, state, file.name, text);
+}
+
+/// 由文件选择和预览共用同一套策略；只提交本次确认的可写差异。
+Future<void> confirmYamlImport(
+  BuildContext context,
+  AppState state,
+  String fileName,
+  String text,
+) async {
+  final session = state.sessionStart;
   _YamlScanResult scan;
   try {
     scan = _scanYamlConfig(state, text);
@@ -207,7 +228,7 @@ Future<void> importUnifiedYaml(BuildContext context, AppState state) async {
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => _YamlDiffDialog(
-      fileName: file.name,
+      fileName: fileName,
       rows: scan.rows,
       skipped: scan.skipped,
       unchanged: scan.unchanged,
@@ -215,26 +236,30 @@ Future<void> importUnifiedYaml(BuildContext context, AppState state) async {
     ),
   );
   if (confirmed != true || !context.mounted) return;
-  for (final row in scan.rows) {
+  if (!state.connected || session != state.sessionStart) {
+    showGuiToast(context, '设备连接已变化，请重新导入', tone: ToastTone.warn);
+    return;
+  }
+  final writable = scan.rows.where((row) => !row.policy.readOnly);
+  for (final row in writable) {
     state.stageParam(row.name, row.meta.ty, row.newRaw);
   }
-  final names = scan.rows.map((r) => r.name).toSet();
+  final names = writable.map((r) => r.name).toSet();
+  final summary = state.stagedSummary(only: names);
   final ok = await state.writeStaged(only: names);
   if (!context.mounted) return;
   if (!ok) {
     showGuiToast(
       context,
-      'YAML 参数应用失败：${faultText(state)}',
+      'YAML 写入未确认：${faultText(state)}',
       tone: ToastTone.error,
     );
     return;
   }
-  await state.readAll();
-  if (!context.mounted) return;
   showGuiToast(
     context,
-    '已覆盖应用 ${scan.rows.length} 项参数',
-    tone: ToastTone.success,
+    summary.message,
+    tone: summary.caution ? ToastTone.warn : ToastTone.success,
   );
 }
 
@@ -257,6 +282,9 @@ class _YamlDiffDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
+    final writable = rows.where((row) => !row.policy.readOnly);
+    final summary = WriteSummary(writable.map((row) => row.policy));
+    final locked = rows.length - writable.length;
     return AlertDialog(
       backgroundColor: p.bgPanel,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
@@ -271,7 +299,7 @@ class _YamlDiffDialog extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Text(
-              '$fileName  ·  ${rows.length} 项变更  ·  $unchanged 项未变化  ·  $skipped 项跳过（未知 $unknown）',
+              '$fileName  ·  ${writable.length} 项可写  ·  $unchanged 项未变化  ·  ${skipped + locked} 项跳过（未知 $unknown，需重编 $locked）',
               style: t.label.copyWith(fontSize: 10, color: p.fgDim),
             ),
             const SizedBox(height: 6),
@@ -313,7 +341,7 @@ class _YamlDiffDialog extends StatelessWidget {
                           ),
                         ),
                         SizedBox(
-                          width: 150,
+                          width: 120,
                           child: Text(
                             oldText,
                             maxLines: 1,
@@ -329,7 +357,7 @@ class _YamlDiffDialog extends StatelessWidget {
                           child: Icon(Icons.arrow_forward, size: 12),
                         ),
                         SizedBox(
-                          width: 155,
+                          width: 120,
                           child: Text(
                             newText,
                             maxLines: 1,
@@ -342,15 +370,20 @@ class _YamlDiffDialog extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         SizedBox(
-                          width: 58,
-                          child: Text(
-                            row.isNew
-                                ? 'NEW'
-                                : (row.reboot ? 'REBOOT' : 'LIVE'),
-                            textAlign: TextAlign.center,
-                            style: t.label.copyWith(
-                              fontSize: 8,
-                              color: row.reboot ? p.stWarn : p.stNormal,
+                          width: 152,
+                          child: Tooltip(
+                            message: row.policy.reason,
+                            child: Text(
+                              row.policy.readOnly
+                                  ? '需重编 · 跳过'
+                                  : row.policy.summary,
+                              textAlign: TextAlign.right,
+                              style: t.label.copyWith(
+                                fontSize: 11,
+                                color: row.policy.retention == Retention.saved
+                                    ? p.stNormal
+                                    : p.stWarn,
+                              ),
                             ),
                           ),
                         ),
@@ -362,8 +395,8 @@ class _YamlDiffDialog extends StatelessWidget {
             ),
             const SizedBox(height: 7),
             Text(
-              '确认后将覆盖选中参数并执行 PARAM_COMMIT；REBOOT 项需重新上电生效。',
-              style: t.label.copyWith(fontSize: 9, color: p.stWarn),
+              '本次提交：${summary.breakdown}。仅 RAM 项断电丢失；需重编项不下发。* R25 需 NT25 固件。COMMIT 会保存设备中其他可保存的 RAM 改动。',
+              style: t.label.copyWith(fontSize: 11, color: p.stWarn),
             ),
           ],
         ),
@@ -374,9 +407,11 @@ class _YamlDiffDialog extends StatelessWidget {
           onPressed: () => Navigator.of(context).pop(false),
         ),
         GuiButton(
-          label: '应用覆盖',
+          label: '确认写入',
           variant: GuiButtonVariant.primary,
-          onPressed: () => Navigator.of(context).pop(true),
+          onPressed: writable.isEmpty
+              ? null
+              : () => Navigator.of(context).pop(true),
         ),
       ],
     );

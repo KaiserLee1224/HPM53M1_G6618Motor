@@ -6,11 +6,13 @@ import 'package:flutter/foundation.dart';
 import '../bridge/frb/api.dart' as frb;
 import '../bridge/frb/dfu.dart' as frb_dfu;
 import '../bridge/frb/serial_terminal.dart' as frb_serial;
+import 'param_policy.dart';
 import '../widgets/chart_history.dart';
 import '../widgets/stale_gate.dart' show Freshness;
 
 // Re-exported so the UI layer depends only on AppState (ui -> state -> bridge)
 // and never imports the generated bridge code directly.
+export 'param_policy.dart';
 export '../bridge/frb/api.dart'
     show
         BootInfoDto,
@@ -292,6 +294,23 @@ class AppState extends ChangeNotifier {
 
   /// Last known value of each parameter, keyed by name.
   final Map<String, frb.ParamValueDto> values = {};
+
+  /// 服务端没有逐项持久化标志，按已核对的固件路径标注，不使用暂存的 storage。
+  ParamPolicy policyFor(frb.ParamMetaDto meta) => ParamPolicy.resolve(
+    meta,
+    storage: values['software.storage']?.raw,
+    firmware: bootInfo?.version,
+    simulator: transport == 'TCP',
+  );
+
+  WriteSummary stagedSummary({Set<String>? only}) => WriteSummary([
+    for (final name in staged.keys)
+      if (only == null || only.contains(name))
+        if (_metaOf(name) case final meta?)
+          policyFor(meta)
+        else
+          const ParamPolicy(Retention.unknown, '未确认', '缺少元数据'),
+  ]);
 
   /// Parameter edits staged locally for the next [writeStaged], keyed by name to
   /// the raw value in the parameter's own [ParamMetaDto.ty] encoding. Nothing
@@ -861,20 +880,25 @@ class AppState extends ChangeNotifier {
   /// Re-reads every parameter value into [values], refreshing the baseline.
   /// Any [staged] edit is dropped — the freshly read device values become the
   /// new baseline (the UI confirms the discard before calling this).
-  Future<void> readAll() async {
+  Future<bool> readAll() async {
     final session = sessionStart;
+    var complete = true;
     staged.clear();
     for (final m in metas) {
       try {
         final value = await _readParam(m.name);
-        if (_disposed || session != sessionStart) return;
+        if (_disposed || session != sessionStart) return false;
         values[m.name] = value;
       } on Exception catch (e) {
-        if (_disposed || session != sessionStart) return;
+        if (_disposed || session != sessionStart) return false;
+        // 失败的项不能继续显示上一次读取的值（尤其是启动策略）。
+        complete = false;
+        values.remove(m.name);
         _recordFailure(e);
       }
     }
     notifyListeners();
+    return complete;
   }
 
   /// Reads one parameter through the injected test seam when present.
@@ -903,6 +927,11 @@ class AppState extends ChangeNotifier {
   /// Stages [raw] (encoded as [ty]) for [name] **without** touching the device.
   /// The edit only takes effect when [writeStaged] runs.
   void stageParam(String name, int ty, int raw) {
+    final meta = _metaOf(name);
+    if (meta != null && policyFor(meta).readOnly) {
+      _reject('该项需修改固件配置，不能在线生效：$name');
+      return;
+    }
     staged[name] = raw;
     _clearError();
     notifyListeners();
@@ -915,34 +944,60 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Writes the staged edits to the device, then persists them with a single
+  /// Writes the staged edits, then requests a single device-wide
   /// commit. Stops at the first failure and reports it through [lastError],
   /// leaving [staged] intact so the user can retry. Clears the written entries
-  /// and returns true only when the whole write + commit succeeded.
+  /// and returns true only after commit and RAM readback, not proof of persistence.
   ///
   /// [only] restricts the batch to the named subset (a table's own parameters);
   /// entries staged outside it stay staged and untouched, so several panels can
-  /// stage independently and flush in isolation. Null (the default) writes every
+  /// stage independently. COMMIT still covers whole device domains. Null writes every
   /// staged entry. Returns false when [only] selects nothing.
   Future<bool> writeStaged({Set<String>? only}) async {
     final entries = staged.entries
         .where((entry) => only == null || only.contains(entry.key))
         .toList(growable: false);
     if (entries.isEmpty) return false;
+    final session = sessionStart;
+    bool stale() => _disposed || session != sessionStart;
+    for (final entry in entries) {
+      final meta = _metaOf(entry.key);
+      if (meta == null || policyFor(meta).readOnly) {
+        return _reject('参数不可在线写入：${entry.key}');
+      }
+    }
+    var committed = false;
     try {
       for (final entry in entries) {
-        final ty = _metaOf(entry.key)?.ty ?? 0;
-        await _writeParam(entry.key, ty, entry.value);
-        values[entry.key] = frb.ParamValueDto(ty: ty, raw: entry.value);
+        await _writeParam(entry.key, _metaOf(entry.key)!.ty, entry.value);
+        if (stale()) return false;
       }
       await _commitParams();
+      if (stale()) return false;
+      committed = true;
+      // 只验证当前设备 RAM，不把回显当作 Flash 证明。失败时保留暂存。
+      for (final entry in entries) {
+        final ty = _metaOf(entry.key)!.ty;
+        final actual = await _readParam(entry.key);
+        if (stale()) return false;
+        values[entry.key] = actual;
+        if (actual.ty != ty ||
+            actual.raw.toUnsigned(32) != entry.value.toUnsigned(32)) {
+          return _reject('提交后 RAM 回读不一致：${entry.key}，请重新读取');
+        }
+      }
     } on Exception catch (e) {
+      if (stale()) return false;
       _recordFailure(e);
+      if (committed) {
+        lastError = '已提交，但 RAM 回读失败：$lastError';
+        lastErrorCode = -1;
+      }
       notifyListeners();
       return false;
     }
     for (final entry in entries) {
-      staged.remove(entry.key);
+      if (staged[entry.key] == entry.value) staged.remove(entry.key);
     }
     _clearError();
     notifyListeners();
@@ -951,7 +1006,7 @@ class AppState extends ChangeNotifier {
 
   /// Restores the factory values for [names] (empty = every parameter) on the
   /// device, then re-reads the table so the baseline reflects the restored
-  /// values. The device persists the restoration itself.
+  /// values. Independent calibration and PID records may still take precedence.
   Future<bool> resetFactory([List<String> names = const <String>[]]) async {
     try {
       final injected = onParamReset;
@@ -960,7 +1015,7 @@ class AppState extends ChangeNotifier {
       } else {
         await frb.paramResetFactory(names: names);
       }
-      await readAll();
+      if (!await readAll()) return _reject('恢复已提交，参数回读不完整，请重新读取');
     } on Exception catch (e) {
       _recordFailure(e);
       notifyListeners();
@@ -976,7 +1031,7 @@ class AppState extends ChangeNotifier {
     final injected = onParamWrite;
     return injected != null
         ? injected(name, ty, raw)
-        : frb.paramWrite(name: name, ty: ty, raw: raw);
+        : frb.paramWrite(name: name, ty: ty, raw: raw.toUnsigned(32));
   }
 
   /// Commits through the injected test seam when present.

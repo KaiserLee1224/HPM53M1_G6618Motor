@@ -107,9 +107,7 @@ void main() {
     testWidgets('点行弹 ParamEditDialog，确定进入暂存（不触设备）', (tester) async {
       final state = AppState.test(
         status: makeStatus(),
-        metas: <ParamMetaDto>[
-          makeMeta(pwm, ty: 1, min: 1000, max: 20000),
-        ],
+        metas: <ParamMetaDto>[makeMeta(pwm, ty: 1, min: 1000, max: 20000)],
       );
       addTearDown(state.dispose);
       state.values[pwm] = const ParamValueDto(ty: 1, raw: 16000);
@@ -130,9 +128,7 @@ void main() {
     testWidgets('暂存行显示「旧值 → 新值」：旧值划线，新值 stPending', (tester) async {
       final state = AppState.test(
         status: makeStatus(),
-        metas: <ParamMetaDto>[
-          makeMeta(pwm, ty: 1, min: 1000, max: 20000),
-        ],
+        metas: <ParamMetaDto>[makeMeta(pwm, ty: 1, min: 1000, max: 20000)],
       );
       addTearDown(state.dispose);
       state.values[pwm] = const ParamValueDto(ty: 1, raw: 16000);
@@ -203,6 +199,8 @@ void main() {
       var commits = 0;
       state.onParamWrite = (name, ty, raw) async => writes.add(name);
       state.onParamCommit = () async => commits++;
+      state.onParamRead = (name) async =>
+          const ParamValueDto(ty: 1, raw: 12000);
       state.stageParam(pwm, 1, 12000);
       state.stageParam(external, 0, 123);
 

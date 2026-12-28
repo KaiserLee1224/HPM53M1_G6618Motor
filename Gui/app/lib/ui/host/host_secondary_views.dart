@@ -74,23 +74,32 @@ class HostTunePage extends StatelessWidget {
 
   Future<void> _read(BuildContext context) async {
     final overlay = Overlay.maybeOf(context);
-    await state.readAll();
+    final complete = await state.readAll();
     if (overlay != null) {
-      showGuiToastIn(overlay, '参数已重新读取', tone: ToastTone.info);
+      showGuiToastIn(
+        overlay,
+        complete ? '参数已重新读取' : '参数回读不完整，请重新读取',
+        tone: complete ? ToastTone.info : ToastTone.warn,
+      );
     }
   }
 
   Future<void> _write(BuildContext context) async {
     final overlay = Overlay.maybeOf(context);
+    final summary = state.stagedSummary();
     final ok = await state.writeStaged();
     if (overlay != null) {
       showGuiToastIn(
         overlay,
-        ok ? '参数已写入、立即应用并持久化' : '写入失败：${faultText(state)}',
-        tone: ok ? ToastTone.success : ToastTone.error,
+        ok ? summary.message : '写入未确认：${faultText(state)}',
+        tone: !ok
+            ? ToastTone.error
+            : summary.caution
+            ? ToastTone.warn
+            : ToastTone.success,
       );
     }
-    if (ok) onLog('OK', '调谐参数已写入并应用');
+    if (ok) onLog(summary.caution ? 'WARN' : 'OK', summary.message);
   }
 
   @override
@@ -118,7 +127,7 @@ class HostTunePage extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      '${state.staged.length} 项待写入',
+                      '全部暂存 ${state.staged.length} 项',
                       style: t.label.copyWith(
                         fontSize: 10,
                         color: state.staged.isEmpty ? p.fgMute : p.stPending,

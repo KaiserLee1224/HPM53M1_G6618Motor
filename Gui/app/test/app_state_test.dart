@@ -291,6 +291,9 @@ void main() {
       var commits = 0;
       state.onParamWrite = (name, ty, raw) async => writes.add((name, ty, raw));
       state.onParamCommit = () async => commits++;
+      state.onParamRead = (name) async => name == 'motor.a'
+          ? const ParamValueDto(ty: 1, raw: 111)
+          : const ParamValueDto(ty: 0, raw: 222);
       state.stageParam('motor.a', 1, 111);
       state.stageParam('motor.b', 0, 222);
 
@@ -389,6 +392,7 @@ void main() {
       var commits = 0;
       state.onParamWrite = (name, ty, raw) async => writes.add(name);
       state.onParamCommit = () async => commits++;
+      state.onParamRead = (name) async => const ParamValueDto(ty: 1, raw: 1);
       state.stageParam('motor.a', 1, 1);
       state.stageParam('motor.b', 1, 2);
 

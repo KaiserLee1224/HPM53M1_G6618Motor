@@ -101,12 +101,16 @@ class PidPanel extends StatelessWidget {
     }
     final overlay = Overlay.maybeOf(context);
     final hadStaged = state.staged.isNotEmpty;
-    await state.readAll();
+    final complete = await state.readAll();
     if (overlay == null) return;
     showGuiToastIn(
       overlay,
-      hadStaged ? '已读取设备参数，暂存改动已丢弃' : '已读取设备参数',
-      tone: ToastTone.info,
+      !complete
+          ? '参数回读不完整，请重新读取'
+          : hadStaged
+          ? '已读取设备参数，暂存改动已丢弃'
+          : '已读取设备参数',
+      tone: complete ? ToastTone.info : ToastTone.warn,
     );
   }
 
@@ -114,23 +118,27 @@ class PidPanel extends StatelessWidget {
   Future<void> _onWrite(BuildContext context) async {
     final names = writeNames;
     final overlay = Overlay.maybeOf(context);
-    final count = state.staged.keys.where(names.contains).length;
+    final summary = state.stagedSummary(only: names);
     final ok = await state.writeStaged(only: names);
     if (overlay == null) return;
     showGuiToastIn(
       overlay,
-      ok ? '已写入 $count 项' : '写入失败：${faultText(state)}',
-      tone: ok ? ToastTone.success : ToastTone.error,
+      ok ? summary.message : '写入未确认：${faultText(state)}',
+      tone: !ok
+          ? ToastTone.error
+          : summary.caution
+          ? ToastTone.warn
+          : ToastTone.success,
     );
   }
 
-  /// 按三环名单恢复出厂参数（设备持久化），随后重读基线。
+  /// 按三环名单恢复出厂参数（按设备存储策略提交），随后重读基线。
   Future<void> _onResetFactory(BuildContext context) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('恢复出厂参数'),
-        content: const Text('将三环 PID 参数恢复出厂值并写入设备。'),
+        content: const Text('将三环 PID 参数恢复出厂值并提交。独立标定和 CAN PID 覆盖会保留。'),
         actions: <Widget>[
           GuiButton(
             label: '取消',
@@ -170,17 +178,13 @@ class PidPanel extends StatelessWidget {
           children: <Widget>[
             _buttonRow(context),
             const SizedBox(height: 12),
-            for (final (
-                  sectionKey,
-                  title,
-                  en,
-                  fields,
-                  note,
-                )
+            for (final (sectionKey, title, en, fields, note)
                 in kPidSections) ...<Widget>[
               _PidSection(
                 sectionKey: Key(sectionKey),
-                dividerKey: Key('${sectionKey.replaceFirst('_section', '')}_divider'),
+                dividerKey: Key(
+                  '${sectionKey.replaceFirst('_section', '')}_divider',
+                ),
                 title: title,
                 en: en,
                 fields: fields,
