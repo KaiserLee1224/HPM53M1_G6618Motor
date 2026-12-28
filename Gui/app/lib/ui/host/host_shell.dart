@@ -994,6 +994,24 @@ class _HostShellState extends State<HostShell> with WindowListener {
                   s.connected && s.deviceName.isNotEmpty ? s.deviceName : '—',
                   p.valueCyan,
                 ),
+                Tooltip(
+                  key: const Key('can-node-id'),
+                  message: !s.connected
+                      ? '尚未连接设备'
+                      : s.transport != 'USB'
+                      ? '仅 USB Bulk 连接可查询电机 ID'
+                      : !s.supportsCanNodeId
+                      ? '当前固件不支持读取电机 ID'
+                      : s.canNodeId == null
+                      ? '未读到节点号，可在参数页重新读取'
+                      : 'USB Bulk 回读的实际 CAN 节点号（十进制），不是备用配置值',
+                  child: _railRow(
+                    t,
+                    '电机 ID',
+                    s.canNodeId?.toString() ?? '—',
+                    s.canNodeId == null ? p.fgMute : p.valueGreen,
+                  ),
+                ),
                 _railRow(
                   t,
                   '协议',

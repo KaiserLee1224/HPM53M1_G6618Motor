@@ -1,6 +1,6 @@
 /**
  * @file    app_hardware_params.h
- * @brief   硬件电路参数（工厂默认来自 config/G6618_cfg.yaml，仅 NTC R25 可持久化）
+ * @brief   硬件电路参数（工厂默认来自 config/G6618_cfg.yaml，仅 NT25 / HWT1 白名单可持久化）
  * @author  Kaiser
  *
  * 消费者：app_analog_signal / app_adc / app_3phase_inverter / app_fault（标度）/ app_debug_inverter
@@ -90,19 +90,32 @@ typedef struct {
 const app_hardware_params_t* app_hardware_params_default(void);
 
 /**
- * @brief 加载硬件出厂值，再叠加独立的 NTC R25 记录。只在任务上下文调用。
+ * @brief 加载硬件出厂值，再叠加 NT25 和 HWT1 独立记录。只在任务上下文调用。
  * @param out 目标参数，NULL 时不操作。
  */
 void app_hardware_params_load(app_hardware_params_t* out);
 
 /**
- * @brief 只保存 NTC R25；恢复出厂值时删除覆盖。调用方须保证停机窗口。
+ * @brief 仅操作 NT25 的 NTC R25；恢复出厂值时删除覆盖。调用方须保证停机窗口。
  * @return 0 成功，-1 数值无效或 Flash 操作失败。
  */
 int app_hardware_params_store_ntc_r25(void);
 
 /** @brief 在 app_param_init() 后、启动采样前初始化硬件单例。 */
 void app_hardware_params_init(void);
+
+#define APP_HARDWARE_PULLUP (1U << 0)
+#define APP_HARDWARE_B_VALUE (1U << 1)
+#define APP_HARDWARE_DEADTIME_COMP (1U << 2)
+#define APP_HARDWARE_TUNING_ALL (APP_HARDWARE_PULLUP | APP_HARDWARE_B_VALUE | APP_HARDWARE_DEADTIME_COMP)
+
+/**
+ * @brief 停机窗口保存 HWT1；不操作独立的 NT25。
+ * @param reset_fields 0：保存三项；非零：仅清除指定覆盖位，不提交其他 RAM 修改。
+ * @return 0 成功；-1 参数或存储错误。
+ */
+int app_hardware_params_store_tuning(uint32_t reset_fields);
+
 
 /** @brief 运行期参数单例（只读；消费者统一经此读取；初始化前只读出厂值，避免 ISR 触发 Flash 访问） */
 const app_hardware_params_t* app_hardware_params_current(void);

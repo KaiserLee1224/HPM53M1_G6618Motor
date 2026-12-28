@@ -314,7 +314,7 @@ static int cmd_param_reset(chry_shell_t* csh, const char* target) {
 }
 
 /**
- * @brief 持久化参数到 flash（motor/software 两域，硬件仅 NTC R25）
+ * @brief 持久化参数到 flash（motor/software 两域，硬件仅 NT25 / HWT1）
  * @note flash 写仅停机窗口：FOC 非 OFF 时拒绝（AGENTS.md 通讯子系统约定）
  */
 static int cmd_param_save(chry_shell_t* csh) {
@@ -329,15 +329,16 @@ static int cmd_param_save(chry_shell_t* csh) {
     int rc_motor = app_motor_params_store();
     int rc_software = app_software_params_store();
     int rc_ntc = app_hardware_params_store_ntc_r25();
+    int rc_tuning = app_hardware_params_store_tuning(0U);
 
     csh_printf(
         csh,
-        "param save: motor=%s software=%s ntc.r25_ohm=%s | other hardware RAM only | "
+        "param save: motor=%s software=%s ntc.r25_ohm=%s HWT1(pullup/B/deadtime_comp)=%s | "
         "storage=%s (software.yaml: keep/reset/override; change + reflash)\r\n",
         rc_motor == 0 ? "OK" : "FAIL", rc_software == 0 ? "OK" : "FAIL",
-        rc_ntc == 0 ? "OK" : "FAIL",
+        rc_ntc == 0 ? "OK" : "FAIL", rc_tuning == 0 ? "OK" : "FAIL",
         param_storage_name(app_software_params_default()->storage));
-    return (rc_motor == 0 && rc_software == 0 && rc_ntc == 0) ? 0 : -1;
+    return (rc_motor == 0 && rc_software == 0 && rc_ntc == 0 && rc_tuning == 0) ? 0 : -1;
 }
 
 /**

@@ -17,7 +17,7 @@ enum Retention {
   final String label;
 }
 
-enum _Route { mprm, sprm, fcur, fenc, pid, both, nt25, ram, build }
+enum _Route { mprm, sprm, fcur, fenc, pid, both, nt25, hwt1, ram, build }
 
 // 逐项白名单：新固件出现未知字段时，不能按前缀承诺掉电保持。
 const _routes = <String, _Route>{
@@ -66,16 +66,16 @@ const _routes = <String, _Route>{
   'hardware.vbus_sense.divider_high_ohm': _Route.build,
   'hardware.vbus_sense.divider_low_ohm': _Route.build,
   'hardware.vbus_sense.v_per_volt': _Route.ram,
-  'hardware.ntc.pullup_ohm': _Route.ram,
+  'hardware.ntc.pullup_ohm': _Route.hwt1,
   'hardware.ntc.r25_ohm': _Route.nt25,
-  'hardware.ntc.b_value_k': _Route.ram,
+  'hardware.ntc.b_value_k': _Route.hwt1,
   'hardware.ntc.max_ohm': _Route.ram,
   'hardware.canid_dip.levels': _Route.build,
   'hardware.adc.sample_cycle': _Route.build,
   'hardware.adc.trigger_delay_ns': _Route.build,
   'hardware.inverter.pwm_freq_hz': _Route.build,
   'hardware.inverter.deadtime_ns': _Route.build,
-  'hardware.inverter.deadtime_comp_ns': _Route.ram,
+  'hardware.inverter.deadtime_comp_ns': _Route.hwt1,
   'software.can.baudrate': _Route.sprm,
   'software.can.can_id': _Route.sprm,
   'software.can.rx_control_id': _Route.sprm,
@@ -189,6 +189,7 @@ class ParamPolicy {
     ParamMetaDto meta, {
     int? storage,
     int? firmware,
+    int capabilities = 0,
     bool simulator = false,
   }) {
     final key = meta.name;
@@ -218,6 +219,21 @@ class ParamPolicy {
         key == 'software.storage'
             ? '启动策略由编译时配置决定。请改 G6618_cfg.yaml 并重新构建固件，在线修改不能改变启动策略。'
             : '硬件域不保存此项，重启前的 RAM 改动无法用于下次初始化。请修改固件配置并重新构建。',
+      );
+    }
+    if (route == _Route.hwt1) {
+      if ((capabilities & 0x10) == 0) {
+        return result(
+          Retention.volatile,
+          '设备未声明 HWT1 保存能力，按仅 RAM 处理，断电后丢失。升级至支持 HWT1 的固件后重新写入。',
+        );
+      }
+      final usage = key == 'hardware.inverter.deadtime_comp_ns'
+          ? '补偿在下次 FOC 使能时重载，不改变 PWM 硬件死区。'
+          : 'NTC0 和 NTC1 共用此参数。';
+      return result(
+        Retention.saved,
+        '停机提交后保存至独立记录 HWT1，不受 software.storage 影响。恢复出厂值会清除此项覆盖。$usage',
       );
     }
     if (route == _Route.ram) {

@@ -57,6 +57,8 @@ typedef enum {
 #define MP_CAP_CONTROL     (1UL << 1)
 #define MP_CAP_STREAM      (1UL << 2)
 #define MP_CAP_DFU         (1UL << 3) /* v1.6：支持 CTRL_ENTER_DFU / BOOT_INFO */
+#define MP_CAP_HARDWARE_TUNING (1UL << 4) /* HWT1: NTC pullup/B and deadtime compensation */
+#define MP_CAP_CAN_NODE_ID (1UL << 5) /* PARAM_READ runtime.can.node_id */
 
 /* 响应状态码（响应 payload 首字节） */
 typedef enum {

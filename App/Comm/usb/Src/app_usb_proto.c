@@ -24,6 +24,7 @@
 #include "app_adc.h"
 #include "app_analog_signal.h"
 #include "app_boot.h"
+#include "app_can_service.h"
 #include "app_cogging_identify.h"
 #include "app_cogging_store.h"
 #include "app_current_identify.h"
@@ -57,8 +58,9 @@
 /** 参数名最大长度（含结尾 NUL 的缓冲为 64） */
 #define PROTO_NAME_MAX (63U)
 
-/* 能力位（protocol_spec §6.2）：bit0=PARAM_WRITE，bit1=CONTROL，bit2=STREAM，bit3=DFU */
-#define PROTO_CAPS (MP_CAP_PARAM_WRITE | MP_CAP_CONTROL | MP_CAP_STREAM | MP_CAP_DFU)
+/* 能力位（protocol_spec §6.2）：bit0=PARAM_WRITE，bit1=CONTROL，bit2=STREAM，bit3=DFU，bit4=HWT1，bit5=实际节点 ID */
+#define PROTO_CAPS (MP_CAP_PARAM_WRITE | MP_CAP_CONTROL | MP_CAP_STREAM | MP_CAP_DFU | \
+                    MP_CAP_HARDWARE_TUNING | MP_CAP_CAN_NODE_ID)
 
 /* bulk 写一律非阻塞：本服务跑在 1kHz io 任务内，任何毫秒级阻塞都会推迟
  * 同任务的故障 tick / 终端处理。忙则丢帧（应答进 pending 重试，流直接丢）。 */
@@ -604,14 +606,15 @@ static void proto_apply_live_control_params(void) {
 }
 
 /**
- * @brief PARAM_COMMIT：停机后保存 motor、software 和唯一允许的硬件覆盖 NTC R25
+ * @brief PARAM_COMMIT：停机后保存 motor、software 和硬件白名单 NT25 / HWT1
  */
 static uint16_t proto_param_commit(uint8_t *out) {
     if (app_foc_stop_pending() || (app_foc_get_state() != APP_FOC_STATE_OFF)) {
         return proto_status_only(out, MP_STATUS_LOCKED);
     }
     if ((app_motor_params_store() != 0) || (app_software_params_store() != 0)
-        || (app_hardware_params_store_ntc_r25() != 0)) {
+        || (app_hardware_params_store_ntc_r25() != 0)
+        || (app_hardware_params_store_tuning(0U) != 0)) {
         return proto_status_only(out, MP_STATUS_BUSY);
     }
     proto_apply_live_control_params();
@@ -627,6 +630,7 @@ static uint16_t proto_param_reset(const uint8_t *payload, uint16_t len, uint8_t 
     uint8_t count = 0U;
     uint16_t pos = 1U;
     bool reset_ntc_r25 = false;
+    uint32_t reset_tuning = 0U;
 
     if (app_foc_stop_pending() || (app_foc_get_state() != APP_FOC_STATE_OFF)) {
         return proto_status_only(out, MP_STATUS_LOCKED);
@@ -637,6 +641,7 @@ static uint16_t proto_param_reset(const uint8_t *payload, uint16_t len, uint8_t 
 
     if (count == 0U) {
         reset_ntc_r25 = true;
+        reset_tuning = APP_HARDWARE_TUNING_ALL;
         *app_motor_params_mutable() = *app_motor_params_default();
         *app_hardware_params_mutable() = *app_hardware_params_default();
         *app_software_params_mutable() = *app_software_params_default();
@@ -665,9 +670,15 @@ static uint16_t proto_param_reset(const uint8_t *payload, uint16_t len, uint8_t 
             if ((meta == NULL) || (data == NULL)) {
                 return proto_status_only(out, MP_STATUS_BAD_PARAM);
             }
-            /* 不因重置其他参数而提交未保存的 R25。 */
+            /* 仅清除名单内的硬件覆盖，不提交其他 RAM 改动。 */
             if (strcmp(s_name, "hardware.ntc.r25_ohm") == 0) {
                 reset_ntc_r25 = true;
+            } else if (strcmp(s_name, "hardware.ntc.pullup_ohm") == 0) {
+                reset_tuning |= APP_HARDWARE_PULLUP;
+            } else if (strcmp(s_name, "hardware.ntc.b_value_k") == 0) {
+                reset_tuning |= APP_HARDWARE_B_VALUE;
+            } else if (strcmp(s_name, "hardware.inverter.deadtime_comp_ns") == 0) {
+                reset_tuning |= APP_HARDWARE_DEADTIME_COMP;
             }
             memcpy(data, app_param_meta_factory_data(meta),
                    app_param_meta_type_size(meta->type));
@@ -678,7 +689,8 @@ static uint16_t proto_param_reset(const uint8_t *payload, uint16_t len, uint8_t 
     }
 
     if ((app_motor_params_store() != 0) || (app_software_params_store() != 0)
-        || (reset_ntc_r25 && (app_hardware_params_store_ntc_r25() != 0))) {
+        || (reset_ntc_r25 && (app_hardware_params_store_ntc_r25() != 0))
+        || (reset_tuning && (app_hardware_params_store_tuning(reset_tuning) != 0))) {
         return proto_status_only(out, MP_STATUS_BUSY);
     }
     return proto_status_only(out, MP_STATUS_OK);
@@ -1150,6 +1162,13 @@ static uint16_t proto_dispatch(uint8_t cmd, const uint8_t *payload, uint16_t len
         memcpy(s_name, &payload[1], name_len);
         s_name[name_len] = '\0';
 
+        /* 只读运行时查询，不注册为可写/可复位的配置项。 */
+        if (strcmp(s_name, "runtime.can.node_id") == 0) {
+            out[0] = MP_STATUS_OK;
+            out[1] = MP_TYPE_U32;
+            put_u32(&out[2], app_can_service_get_node_id());
+            return 6U;
+        }
         meta = app_param_meta_find(s_name);
         if (meta == NULL) {
             return proto_status_only(out, MP_STATUS_BAD_PARAM);

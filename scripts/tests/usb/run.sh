@@ -19,6 +19,7 @@ INCLUDES=(
     "-I$OUT/gen"
     "-I$ROOT/Gui/protocol"
     "-I$ROOT/App/Comm/usb/Inc"
+    "-I$ROOT/App/Comm/can/Inc"
     "-I$ROOT/App/Platform/Inc"
     "-I$ROOT/App/Control/Inc"
     "-I$ROOT/App/Control/Identify/Inc"

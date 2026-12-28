@@ -470,10 +470,10 @@ param save
 
 ### 10.3 持久化与 storage
 
-- `param save`：FOC OFF 且无 stop pending；写 `motor` + `software` 到 Flash（MPRM/SPRM），另保存 `hardware.ntc.r25_ohm`（NT25）；其他硬件参数仅在 RAM 生效。
+- `param save`：FOC OFF 且无 stop pending；写 `motor` + `software` 到 Flash（MPRM/SPRM），另保存 `hardware.ntc.r25_ohm`（NT25）及硬件白名单 HWT1（`hardware.ntc.pullup_ohm`、`hardware.ntc.b_value_k`、`hardware.inverter.deadtime_comp_ns`）；其他硬件参数不保存。
 - R25 是 NTC0/NTC1 共用的 25 ℃ 标称阻值，单位 Ω，不是上拉电阻。按实际器件规格设置。升级修复版固件后，旧版未保存的值需重新输入。
 - 停机后执行 `param set hardware.ntc.r25_ohm <阻值Ω>` → `param save`，确认 `ntc.r25_ohm=OK`。重新上电后用 `param get hardware.ntc.r25_ohm` 和 `adc dump` 核对。
-- `param reset hardware.ntc.r25_ohm` 只恢复 RAM；再执行 `param save` 才删除覆盖并跟随固件出厂值。CAN 的 PID 恢复指令和 `software.storage` 不影响 NT25。
+- `param reset hardware.ntc.r25_ohm` 只恢复 RAM；再执行 `param save` 才删除覆盖并跟随固件出厂值。CAN 的 PID 恢复指令和 `software.storage` 不影响 NT25 或 HWT1。单项恢复后执行 `param save` 会同时保存其他白名单项的当前 RAM 值。
 - CDC `param reset`：FOC OFF；只改 RAM，**不写 flash**。重置全部或 motor 会清编码器标定标志。注意：bulk 的 `PARAM_RESET` 会立即尝试写入 motor 和 software，两者不等价。
 - `software.storage` 是编译期策略：`keep` 用 flash；`reset` 忽略已存参数、SPRM/MPRM 回 YAML 并写回、清 FCUR；`override` 仅 SPRM 本次用 YAML，不写回 SPRM。
 - 单改某一项（例如 MIT 增益）建议 `param set` + `param save`，不要整体 `reset software`。

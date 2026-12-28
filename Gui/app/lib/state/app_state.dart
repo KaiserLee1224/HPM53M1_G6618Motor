@@ -63,6 +63,25 @@ class AppState extends ChangeNotifier {
   int protoMinor = 0;
   int capabilities = 0;
 
+  // 只读运行时节点号；software.can.can_id 是拨码失败的备用值，不能用于显示。
+  int? _canNodeId;
+  int? get canNodeId => transport == 'USB' ? _canNodeId : null;
+  bool get supportsCanNodeId => (capabilities & 0x20) != 0;
+
+  Future<void> _readCanNodeId() async {
+    final session = sessionStart;
+    try {
+      final value = await _readParam('runtime.can.node_id');
+      if (_disposed || !connected || session != sessionStart) return;
+      if (value.ty == 1 && value.raw >= 0 && value.raw <= 15) {
+        _canNodeId = value.raw;
+        notifyListeners();
+      }
+    } catch (_) {
+      // 可选查询失败不阻塞连接；下一次读参数时重试。
+    }
+  }
+
   /// Wall-clock start of the current connection session; null when
   /// disconnected.
   DateTime? sessionStart;
@@ -300,6 +319,7 @@ class AppState extends ChangeNotifier {
     meta,
     storage: values['software.storage']?.raw,
     firmware: bootInfo?.version,
+    capabilities: capabilities,
     simulator: transport == 'TCP',
   );
 
@@ -600,6 +620,7 @@ class AppState extends ChangeNotifier {
     protoMajor = 0;
     protoMinor = 0;
     capabilities = 0;
+    _canNodeId = null;
     sessionStart = null;
     sessionUptime = null;
     attempts = 0;
@@ -870,6 +891,11 @@ class AppState extends ChangeNotifier {
   /// is never disturbed, and keep polling alive.
   Future<void> _autoLoadMetas() async {
     try {
+      if (supportsCanNodeId && transport == 'USB') {
+        final session = sessionStart;
+        await _readCanNodeId();
+        if (_disposed || !connected || sessionStart != session) return;
+      }
       await loadMetas();
     } catch (e) {
       _recordFailure(e);
@@ -884,6 +910,10 @@ class AppState extends ChangeNotifier {
     final session = sessionStart;
     var complete = true;
     staged.clear();
+    if (supportsCanNodeId && transport == 'USB' && _canNodeId == null) {
+      await _readCanNodeId();
+      if (_disposed || session != sessionStart) return false;
+    }
     for (final m in metas) {
       try {
         final value = await _readParam(m.name);
@@ -1373,6 +1403,7 @@ class AppState extends ChangeNotifier {
       protoMajor = info.$1;
       protoMinor = info.$2;
       capabilities = info.$3;
+      _canNodeId = null;
       deviceName = _displayDeviceName(info.$4);
       _transport = addr == 'usb' || addr.startsWith('usb:') ? 'USB' : 'TCP';
       connected = true;
@@ -1440,6 +1471,7 @@ class AppState extends ChangeNotifier {
       protoMajor = 0;
       protoMinor = 0;
       capabilities = 0;
+      _canNodeId = null;
       sessionStart = null;
       sessionUptime = null;
       attempts = 0;

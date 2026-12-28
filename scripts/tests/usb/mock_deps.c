@@ -12,6 +12,7 @@
 #include "mock_deps.h"
 
 #include "app_boot.h"
+#include "app_can_service.h"
 #include "app_cogging_identify.h"
 #include "app_cogging_store.h"
 #include "app_current_identify.h"
@@ -26,6 +27,8 @@
 #include <string.h>
 
 mock_state_t g_mock;
+
+uint8_t app_can_service_get_node_id(void) { return 13U; }
 
 void mock_reset(void) {
     memset(&g_mock, 0, sizeof(g_mock));

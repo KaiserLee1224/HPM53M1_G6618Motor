@@ -31,6 +31,97 @@ void main() {
   const pwm = 'hardware.inverter.pwm_freq_hz';
   const rs = 'motor.rs_ohm';
 
+  test('HWT1 只按能力位启用，不改变旧板及白名单以外的项', () {
+    for (final key in [
+      'hardware.ntc.pullup_ohm',
+      b,
+      'hardware.inverter.deadtime_comp_ns',
+    ]) {
+      for (final mode in [0, 1, 2]) {
+        expect(
+          ParamPolicy.resolve(
+            meta(key),
+            capabilities: 0x0f,
+            storage: mode,
+            firmware: 314,
+          ).retention,
+          Retention.volatile,
+        );
+        expect(
+          ParamPolicy.resolve(
+            meta(key),
+            capabilities: 0x3f,
+            storage: mode,
+          ).retention,
+          Retention.saved,
+        );
+      }
+    }
+    expect(
+      ParamPolicy.resolve(
+        meta('hardware.inverter.deadtime_comp_ns', apply: 1),
+        capabilities: 0x3f,
+      ).timing,
+      'FOC OFF',
+    );
+    expect(
+      ParamPolicy.resolve(
+        meta('hardware.ntc.max_ohm'),
+        capabilities: 0x3f,
+      ).retention,
+      Retention.volatile,
+    );
+    expect(
+      ParamPolicy.resolve(
+        meta('hardware.inverter.deadtime_ns', apply: 1),
+        capabilities: 0x3f,
+      ).readOnly,
+      isTrue,
+    );
+  });
+
+  test('实际 CAN ID 含 0 和 15；旧板、越界、断连均不借用备用 ID', () async {
+    for (final id in [0, 13, 15, 16, -1]) {
+      final state = AppState.test();
+      addTearDown(state.dispose);
+      state.onLoadMetas = () {};
+      state.onConnect = (_) async => (1, 0, id < 0 ? 0x0f : 0x3f, 'G6618');
+      final reads = <String>[];
+      state.onParamRead = (name) async {
+        reads.add(name);
+        return ParamValueDto(ty: 1, raw: id);
+      };
+      state.values['software.can.can_id'] = const ParamValueDto(ty: 1, raw: 1);
+      expect(await state.connect('usb'), isTrue);
+      await Future<void>.delayed(Duration.zero);
+      expect(reads, id < 0 ? isEmpty : ['runtime.can.node_id']);
+      expect(state.canNodeId, id >= 0 && id <= 15 ? id : null);
+      await state.disconnect();
+      expect(state.canNodeId, isNull);
+    }
+  });
+
+  test('TCP 不查询节点号；USB 首次失败后可重读，不借用配置 ID', () async {
+    for (final address in ['usb:demo', '127.0.0.1:9000']) {
+      final state = AppState.test();
+      addTearDown(state.dispose);
+      state.onLoadMetas = () {};
+      state.onConnect = (_) async => (1, 0, 0x20, 'G6618');
+      var reads = 0;
+      state.onParamRead = (name) async {
+        expect(name, 'runtime.can.node_id');
+        if (++reads == 1) throw Exception('timeout');
+        return const ParamValueDto(ty: 1, raw: 7);
+      };
+      expect(await state.connect(address), isTrue);
+      await Future<void>.delayed(Duration.zero);
+      expect(state.canNodeId, isNull);
+      await state.readAll();
+      expect(reads, address.startsWith('usb:') ? 2 : 0);
+      expect(state.canNodeId, address.startsWith('usb:') ? 7 : null);
+    }
+  });
+
   test('按启动策略和固件能力区分掉电、覆盖与仅 RAM', () {
     Retention route(String key, {int? mode = 0}) =>
         ParamPolicy.resolve(meta(key), storage: mode).retention;

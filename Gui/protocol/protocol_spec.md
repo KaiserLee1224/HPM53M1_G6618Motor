@@ -230,6 +230,8 @@ A5 5A  01  84  01  0100  02  A0 81
 | 1 | `type` | u8 | `mp_type_t` |
 | 2–5 | `value` | u32 LE | 原始位型，按 `type` 重解释 |
 
+若 `caps & 0x20`，USB Bulk 主机可用同一条 PARAM_READ 查询 `runtime.can.node_id`（19 字节 ASCII，长度前缀 0x13）。成功示例：`00 01 0D 00 00 00`（OK，U32，实际节点 13）。值取自本机 CAN 服务初始化后的节点号（0..15），不是 `software.can.can_id` 的备用配置。无需发送或接收任何 CAN 报文。该只读键不计入元数据表，WRITE 和 RESET 均拒绝。
+
 ### 3.5 `MP_CMD_PARAM_WRITE = 0x05`（按名写参数）
 
 **请求载荷**：
@@ -415,7 +417,9 @@ op 1..5 的最短载荷依次为 5、5、5、13、17 字节；缺字段返回 `B
 | 1 | `CAP_CONTROL` | 支持 `MP_CMD_CTRL_CMD` |
 | 2 | `CAP_STREAM` | 一级流订阅（v1.4 起支持，见 §10） |
 | 3 | `CAP_DFU` | `MP_CMD_BOOT_INFO` 与 `MP_CTRL_ENTER_DFU`（v1.6，见 §12） |
-| 4..31 | — | 保留，v1 恒 `0`；接收端忽略未知位 |
+| 4 | `CAP_HARDWARE_TUNING` | 三项硬件白名单持久化 HWT1，见 §11.2 |
+| 5 | `CAP_CAN_NODE_ID` | 支持 USB Bulk 只读查询 `runtime.can.node_id` |
+| 6..31 | — | 保留，v1 恒 `0`；接收端忽略未知位 |
 
 金帧 `proto_info_resp_sim` 中 `caps = 0x00000003`，即 `CAP_PARAM_WRITE | CAP_CONTROL`。
 
@@ -622,7 +626,7 @@ count u8 | [name_len u8 | name] × count
 出厂默认来自编译进固件的参数表（[G6618_cfg.yaml](../../config/G6618_cfg.yaml) 经生成器转换），不是主机当前文件，也不是上次保存值。
 
 - 全部恢复会覆盖 motor、hardware、software 三域 RAM；按名单恢复先校验所有名称，再逐项复制默认值。全部恢复或恢复电角度零点/方向会清 `electrical_offset_valid`。
-- 随后按顺序写入 **motor、software 两个完整域**，包括未列在名单中的其他 RAM 改动。硬件域仅在全部恢复或名单含 `hardware.ntc.r25_ohm` 时删除 R25 覆盖；其他名单不会连带保存或删除 R25。首个存储错误返回 `BUSY`；已更新的 RAM 或已成功写入的域不自动回滚。
+- 随后按顺序写入 **motor、software 两个完整域**，包括未列在名单中的其他 RAM 改动。硬件域仅在全部恢复或名单含 `hardware.ntc.r25_ohm` 时删除 R25 覆盖；其他名单不会连带保存或删除 R25。HWT1 按名单清除对应覆盖，未选中项保留上次落盘值；全部恢复清除 HWT1。首个存储错误返回 `BUSY`；已更新的 RAM 或已成功写入的域不自动回滚。
 - 此路径不调用 `PARAM_COMMIT` 的控制参数重载函数。成功不意味着所有运行期副本立即刷新；重启生效的参数仍需重启。
 
 ### 9.3 状态码与联锁
@@ -738,9 +742,9 @@ v1.4 起 `caps` bit2 = `CAP_STREAM` 置 1。
 ### 11.2 落盘（`MP_CMD_PARAM_COMMIT = 0x06`）
 
 - FOC 非 OFF 或停机中 → `LOCKED`；
-- 按顺序持久化 motor、software 和 `hardware.ntc.r25_ohm`（Ω，float32，1..1,000,000）。任一存储失败返回 `BUSY`，非原子事务；
-- 硬件域仅 R25 使用独立记录 NT25，其余字段仍只改 RAM。NTC0/NTC1 共用 R25。启动时有效覆盖优先，无记录、版本或校验不符、数值无效时使用固件出厂值；保存出厂值会删除覆盖。
-- 旧固件即使 COMMIT 返回 OK 也不保存 R25。需升级驱动板固件、重新写入，断电重启后用 `PARAM_READ` 核对，不要只看写入后的 RAM 回显；
+- 按顺序持久化 motor、software、`hardware.ntc.r25_ohm`（Ω，float32，1..1,000,000）及 HWT1（能力位 4）。任一存储失败返回 `BUSY`，非原子事务；
+- R25 继续使用独立记录 NT25。HWT1 仅允许 `hardware.ntc.pullup_ohm`（U32，1..1000000 Ω）、`hardware.ntc.b_value_k`（F32，1..100000 K）和 `hardware.inverter.deadtime_comp_ns`（U32，0..5000 ns，FOC OFF 写入）。两路 NTC 共用参数。其他硬件项不保存。启动时有效覆盖优先，无记录、版本或校验不符、数值无效时使用固件出厂值；保存出厂值会删除覆盖。
+- 未支持 NT25 的旧固件不保存 R25；未声明 HWT1 能力的固件不保证保存新增三项。需升级驱动板固件、重新写入，断电重启后用 `PARAM_READ` 核对，不要只看写入后的 RAM 回显；
 - 上述保存均成功后调用 `proto_apply_live_control_params()`，尝试重载电流环模型、速度/摩擦与位置增益；这些重载调用的返回值不进入响应。
 
 ### 11.3 恢复出厂（`MP_CMD_PARAM_RESET = 0x0D`）

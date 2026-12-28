@@ -236,7 +236,8 @@ static void test_info_golden(void) {
     CHECK(resp[1] == 1U);
     CHECK(resp[2] == 0U);
     CHECK(u32_at(resp, 3)
-          == (uint32_t) (MP_CAP_PARAM_WRITE | MP_CAP_CONTROL | MP_CAP_STREAM | MP_CAP_DFU));
+          == (uint32_t) (MP_CAP_PARAM_WRITE | MP_CAP_CONTROL | MP_CAP_STREAM | MP_CAP_DFU |
+                          MP_CAP_HARDWARE_TUNING | MP_CAP_CAN_NODE_ID));
     CHECK(resp[7] == 5U);
     CHECK(memcmp(&resp[8], "G6618", 5U) == 0);
 }
@@ -471,8 +472,7 @@ static void test_ntc_r25_persistence(void) {
     len = build_param_read(req, ntc[0]);
     CHECK(transact(MP_CMD_PARAM_READ, 34U, req, len, &resp, &rlen) == MP_STATUS_OK);
     CHECK(rlen == 6U && resp[1] == MP_TYPE_F32 && f32_at(resp, 2U) == target);
-    CHECK(app_hardware_params_current()->inverter.deadtime_comp_ns ==
-          app_hardware_params_default()->inverter.deadtime_comp_ns);
+    CHECK(app_hardware_params_current()->inverter.deadtime_comp_ns == 150U);
 
     /* 恢复其他字段不能连带提交未保存的 R25。 */
     app_hardware_params_mutable()->ntc.r25_ohm = 47000.0f;
@@ -500,6 +500,69 @@ static void test_ntc_r25_persistence(void) {
     CHECK(transact(MP_CMD_PARAM_RESET, 38U, req, 1U, &resp, &rlen) == MP_STATUS_OK);
     app_hardware_params_init();
     CHECK(app_hardware_params_current()->ntc.r25_ohm == factory);
+    mock_flash_reset();
+}
+
+/** @brief 白名单独立保存、单项复位与只读运行 ID。 */
+static void test_hardware_tuning(void) {
+    static const char* const pullup[] = {"hardware.ntc.pullup_ohm"};
+    const char* beta = "hardware.ntc.b_value_k";
+    const char* compensation = "hardware.inverter.deadtime_comp_ns";
+    const char* node = "runtime.can.node_id";
+    const uint8_t* resp;
+    uint16_t rlen;
+    uint8_t req[64];
+    const float target = 3435.0f;
+    uint32_t bits;
+    memcpy(&bits, &target, sizeof(bits));
+    mock_flash_reset();
+    reset_all();
+    app_hardware_params_init();
+    uint16_t len = build_param_read(req, node);
+    CHECK(transact(MP_CMD_PARAM_READ, 1U, req, len, &resp, &rlen) == MP_STATUS_OK);
+    CHECK(rlen == 6U && resp[1] == MP_TYPE_U32 && u32_at(resp, 2) == 13U);
+    len = build_param_write(req, node, MP_TYPE_U32, 2U);
+    CHECK(transact(MP_CMD_PARAM_WRITE, 2U, req, len, &resp, &rlen) == MP_STATUS_BAD_PARAM);
+    len = build_reset(req, &node, 1U);
+    CHECK(transact(MP_CMD_PARAM_RESET, 11U, req, len, &resp, &rlen) == MP_STATUS_BAD_PARAM);
+    len = build_param_write(req, pullup[0], MP_TYPE_U32, 1000001U);
+    CHECK(transact(MP_CMD_PARAM_WRITE, 12U, req, len, &resp, &rlen) == MP_STATUS_RANGE_ERR);
+    len = build_param_write(req, compensation, MP_TYPE_U32, 5001U);
+    CHECK(transact(MP_CMD_PARAM_WRITE, 13U, req, len, &resp, &rlen) == MP_STATUS_RANGE_ERR);
+    g_mock.foc_state = APP_FOC_STATE_RUN;
+    len = build_param_write(req, compensation, MP_TYPE_U32, 150U);
+    CHECK(transact(MP_CMD_PARAM_WRITE, 14U, req, len, &resp, &rlen) == MP_STATUS_LOCKED);
+    g_mock.foc_state = APP_FOC_STATE_OFF;
+    len = build_param_write(req, beta, MP_TYPE_F32, 0U);
+    CHECK(transact(MP_CMD_PARAM_WRITE, 3U, req, len, &resp, &rlen) == MP_STATUS_RANGE_ERR);
+    len = build_param_write(req, pullup[0], MP_TYPE_U32, 47000U);
+    CHECK(transact(MP_CMD_PARAM_WRITE, 4U, req, len, &resp, &rlen) == MP_STATUS_OK);
+    len = build_param_write(req, beta, MP_TYPE_F32, bits);
+    CHECK(transact(MP_CMD_PARAM_WRITE, 5U, req, len, &resp, &rlen) == MP_STATUS_OK);
+    len = build_param_write(req, compensation, MP_TYPE_U32, 150U);
+    CHECK(transact(MP_CMD_PARAM_WRITE, 6U, req, len, &resp, &rlen) == MP_STATUS_OK);
+    app_hardware_params_mutable()->ntc.max_ohm = 123U;
+    g_mock_flash_fail_key = APP_PARAM_KEY_HARDWARE_TUNING;
+    CHECK(transact(MP_CMD_PARAM_COMMIT, 7U, NULL, 0U, &resp, &rlen) == MP_STATUS_BUSY);
+    g_mock_flash_fail_key = 0U;
+    CHECK(transact(MP_CMD_PARAM_COMMIT, 8U, NULL, 0U, &resp, &rlen) == MP_STATUS_OK);
+    app_hardware_params_init();
+    const app_hardware_params_t* current = app_hardware_params_current();
+    const app_hardware_params_t* factory = app_hardware_params_default();
+    CHECK(current->ntc.max_ohm == factory->ntc.max_ohm);
+    CHECK(current->ntc.pullup_ohm == 47000U && current->ntc.b_value_k == target);
+    CHECK(current->inverter.deadtime_comp_ns == 150U);
+    app_hardware_params_mutable()->ntc.b_value_k = 3500.0f;
+    len = build_reset(req, pullup, 1U);
+    CHECK(transact(MP_CMD_PARAM_RESET, 9U, req, len, &resp, &rlen) == MP_STATUS_OK);
+    app_hardware_params_init();
+    CHECK(current->ntc.pullup_ohm == factory->ntc.pullup_ohm);
+    CHECK(current->ntc.b_value_k == target && current->inverter.deadtime_comp_ns == 150U);
+    req[0] = 0U;
+    CHECK(transact(MP_CMD_PARAM_RESET, 10U, req, 1U, &resp, &rlen) == MP_STATUS_OK);
+    app_hardware_params_init();
+    CHECK(current->ntc.b_value_k == factory->ntc.b_value_k);
+    CHECK(current->inverter.deadtime_comp_ns == factory->inverter.deadtime_comp_ns);
     mock_flash_reset();
 }
 
@@ -943,6 +1006,7 @@ void test_usb_proto(void) {
     test_param_write_encoder_flag();
     test_param_commit();
     test_ntc_r25_persistence();
+    test_hardware_tuning();
     test_param_reset();
     test_fault();
     test_ctrl_start_stop();

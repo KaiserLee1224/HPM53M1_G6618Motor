@@ -164,6 +164,47 @@ Future<void> snapshot(WidgetTester tester, String name) async {
 
 void main() {
   setUpAll(loadFonts);
+  testWidgets('USB 实际 ID 显示在左侧设备信息，ID 0 不是离线', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final state = AppState.test();
+    try {
+      state.onLoadMetas = () {};
+      state.onConnect = (_) async => (1, 0, 0x3f, 'G6618');
+      state.onParamRead = (_) async => const ParamValueDto(ty: 1, raw: 0);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildGuiTheme(),
+          home: RepaintBoundary(
+            key: const Key('capture'),
+            child: HostShell(
+              state: state,
+              lightTheme: false,
+              onToggleTheme: () {},
+            ),
+          ),
+        ),
+      );
+      final row = find.byKey(const Key('can-node-id'));
+      expect(
+        find.descendant(of: row, matching: find.text('—')),
+        findsOneWidget,
+      );
+      await state.connect('usb:demo');
+      await tester.pump();
+      expect(
+        find.descendant(of: row, matching: find.text('0')),
+        findsOneWidget,
+      );
+      expect(tester.getTopRight(row).dx, lessThan(200));
+      await snapshot(tester, 'usb-id-zero');
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      state.dispose();
+    }
+  });
+
   test('wave ranges and phase RMS use measured samples only', () {
     expect(waveRange(1, [double.nan, -128.3, 5]), 129);
     const sample = StatusDto(

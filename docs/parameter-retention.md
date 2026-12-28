@@ -1,22 +1,28 @@
 # G6618 上位机参数：提交、掉电保持与生效时机
 
-适用范围：本分支含 NT25 的驱动板固件（构建 313，基线 6d31a74）通过 USB 参数协议导出的 121 项。下表不是对其他固件、TCP 模拟器、运动指令、整定保存或固件升级的保证。依据是代码路径和生成表核对，未逐项上板断电实测。
+适用范围：本分支支持 NT25 和 HWT1 的驱动板固件（测试构建 315）通过 USB 参数协议导出的 121 项。下表不是对其他固件、TCP 模拟器、运动指令、整定保存或固件升级的保证。依据是代码路径和生成表核对，未逐项上板断电实测。
 
 ## 先看「掉电保持」，再看「何时使用」
 
 | 上位机标签 | 默认 keep 下数量 | 如何理解 |
 |---|---:|---|
-| 可保存 | 91 | 32 项电机参数进 MPRM，59 项软件参数进 SPRM。保存数值不等于控制器立即使用。 |
+| 可保存 | 94 | 32 项电机参数进 MPRM，59 项软件参数进 SPRM，3 项硬件参数进 HWT1。保存数值不等于控制器立即使用。 |
 | 可保存* | 1 | 仅 `hardware.ntc.r25_ohm`，独立 NT25（改回默认值会删除覆盖，后续跟随固件默认值）。旧固件只改 RAM；升级后要重新写入。 |
 | 可能覆盖 | 11 | 5 项电机参数和 6 项软件参数。标定、辨识或 CAN PID 可能优先；不是断定本机存在覆盖。 |
-| 仅 RAM | 7 | 只在本次上电期间有效；即使 COMMIT 返回成功也不会保存这些硬件项。 |
+| 仅 RAM | 4 | 只在本次上电期间有效；即使 COMMIT 返回成功也不会保存这些硬件项。 |
 | 需重编 | 11 | 10 项硬件初始化/派生配置和 `software.storage`。上位机只读，导入跳过；需改构建配置并重新烧录。 |
 
 - **暂存 → 写入 → 提交 → 回读**：暂存仅在本机；PARAM_WRITE 改板上 RAM；PARAM_COMMIT 要求 FOC OFF 且无关断进行中。上位机会逐项核对本次写入的 RAM 原始值，失败保留暂存。ACK 或 RAM 一致均不是冷启动验证。已有一部分写入成功后，失败不会撤销这些 RAM 改动。
-- **不是按字段保存**：面板和 YAML 只写选中字段，但固件依次提交整份 MPRM、SPRM（跳过受 CAN PID 掩码保护的增益）和独立 NT25。即使只改 RAM 项，也可能一并保存设备中其他未提交的改动；跨记录不是原子事务，失败请重读核对。恢复默认也不等于清除独立标定、辨识和 PID 记录。
-- **启动策略**：上位机使用设备回读的 `software.storage` 判断，不使用 YAML 导入值。0/keep 正常加载；1/reset 每次启动重置 MPRM、SPRM，清 FCUR；2/override 本次启动不读 SPRM，MPRM 仍加载。独立 CAN PID 覆盖只在 keep 模式恢复。这两种策略中受影响参数标为「启动忽略」。NT25 独立，不受此策略控制。实际策略以固件编译值为准；其他工具临时写过 storage 后要冷启动重读。
+- **不是按字段保存**：面板和 YAML 只写选中字段，但固件依次提交整份 MPRM、SPRM（跳过受 CAN PID 掩码保护的增益）和独立 NT25、HWT1。即使只改 RAM 项，也可能一并保存设备中其他未提交的改动；跨记录不是原子事务，失败请重读核对。恢复默认也不等于清除独立标定、辨识和 PID 记录。
+- **启动策略**：上位机使用设备回读的 `software.storage` 判断，不使用 YAML 导入值。0/keep 正常加载；1/reset 每次启动重置 MPRM、SPRM，清 FCUR；2/override 本次启动不读 SPRM，MPRM 仍加载。独立 CAN PID 覆盖只在 keep 模式恢复。这两种策略中受影响参数标为「启动忽略」。NT25、HWT1 独立，不受此策略控制。实际策略以固件编译值为准；其他工具临时写过 storage 后要冷启动重读。
 - **信息不足**：协议没有逐项 Flash 能力位、当前覆盖掩码或独立记录有效位。未读到策略、未知字段或 TCP 模拟器不承诺掉电保持。R25 按已知版本及量程辅助识别（新表为 1–1000000 Ω，旧表下限 0），星号不是能力证明；自定义固件须核对实现。
 - **时机**：LIVE 为运行期参数；REBOOT 表示初始化期使用；FOC OFF 表示须停机修改，下一次使能重载，不必为此重启。USB v1 把后两者合并编码，上位机按已核对的字段还原。提交重载表示固件会尝试刷新控制器缓存，协议未回传刷新结果。仅参考、预留、拨码优先等字段不能仅靠数值保存推断控制效果。
+
+## 硬件白名单与电机 ID
+
+- USB 握手能力位 4（0x10）启用 HWT1：NTC 上拉电阻（1–1,000,000 Ω）、B 常数（1–100,000 K）和死区补偿（0–5,000 ns）。未声明此位的旧版按仅 RAM 显示，升级后需要重新写入。数值范围是协议边界，不是推荐设置。两个 NTC 通道共用参数。
+- HWT1 按位记录相对出厂值的覆盖。单项恢复只去掉对应覆盖，不提交其他待保存硬件值。回到出厂值后跟随后续固件默认值。硬件死区 deadtime_ns 不在名单内；deadtime_comp_ns 在 FOC OFF 写入，下一次使能时重载。
+- 左侧「电机 ID」读取已连接驱动板的实际运行节点号（十进制 0–15）。USB Bulk 握手能力位 5（0x20）存在时才查询只读 runtime.can.node_id；它不是第 122 个可编辑参数。无 CAN 线也可读取。未连接、TCP、旧版或查询失败显示「—」，不展示备用配置号。换板后重新连接；读取失败可点参数页「读取」重试。
 
 ## 可能读回旧值的来源
 
@@ -26,7 +32,7 @@
 
 ## 逐项清单
 
-下表按 **keep + 支持 NT25** 统计。时机列基于固件元数据并结合实际使用点修正；「—」表示没有该字段可用的在线持久化通路。
+下表按 **keep + 支持 NT25、HWT1** 统计。时机列基于固件元数据并结合实际使用点修正；「—」表示没有该字段可用的在线持久化通路。
 
 | 参数全名 | 时机 / 用途 | 记录及优先来源 | 掉电保持 |
 |---|---|---|---|
@@ -75,16 +81,16 @@
 | `hardware.vbus_sense.divider_high_ohm` | 编译期 | — | 需重编 |
 | `hardware.vbus_sense.divider_low_ohm` | 编译期 | — | 需重编 |
 | `hardware.vbus_sense.v_per_volt` | LIVE | — | 仅 RAM |
-| `hardware.ntc.pullup_ohm` | LIVE | — | 仅 RAM |
+| `hardware.ntc.pullup_ohm` | LIVE | HWT1 | 可保存 |
 | `hardware.ntc.r25_ohm` | LIVE | NT25 | 可保存* |
-| `hardware.ntc.b_value_k` | LIVE | — | 仅 RAM |
+| `hardware.ntc.b_value_k` | LIVE | HWT1 | 可保存 |
 | `hardware.ntc.max_ohm` | LIVE | — | 仅 RAM |
 | `hardware.canid_dip.levels` | 编译期 | — | 需重编 |
 | `hardware.adc.sample_cycle` | 编译期 | — | 需重编 |
 | `hardware.adc.trigger_delay_ns` | 编译期 | — | 需重编 |
 | `hardware.inverter.pwm_freq_hz` | 编译期 | — | 需重编 |
 | `hardware.inverter.deadtime_ns` | 编译期 | — | 需重编 |
-| `hardware.inverter.deadtime_comp_ns` | FOC OFF | — | 仅 RAM |
+| `hardware.inverter.deadtime_comp_ns` | FOC OFF | HWT1 | 可保存 |
 | `software.can.baudrate` | REBOOT | SPRM | 可保存 |
 | `software.can.can_id` | 拨码优先 | SPRM | 可保存 |
 | `software.can.rx_control_id` | 预留 | SPRM | 可保存 |
@@ -159,4 +165,4 @@
 3. 对需要变更的项提交，记录分类和 RAM 回读值；完全断电、重新供电、重连并点「读取」，逐项比较。R25 应与实际热敏电阻匹配；旧固件需先升级，不应以 RAM 回读代替该步骤。
 4. 若仍回到旧值，依次核查 storage、FENC、FCUR、CAN PID；对仅参考、预留、拨码优先项另查实际消费路径。恢复原配置后重复冷启动核对，再恢复正常运行。
 
-代码依据：[元数据](../scripts/gen_params.py) · [USB 写入和提交](../App/Comm/usb/Src/app_usb_proto.c) · [启动顺序](../App/Logic/app_logic.c) · [MPRM](../App/Control/Src/app_motor_params.c) · [SPRM / PID 掩码](../App/Platform/Src/app_software_params.c) · [CAN PID](../App/Control/Src/app_pid.c) · [NT25](../App/Platform/Src/app_hardware_params.c) · [上位机策略](../Gui/app/lib/state/param_policy.dart)。
+代码依据：[元数据](../scripts/gen_params.py) · [USB 写入和提交](../App/Comm/usb/Src/app_usb_proto.c) · [启动顺序](../App/Logic/app_logic.c) · [MPRM](../App/Control/Src/app_motor_params.c) · [SPRM / PID 掩码](../App/Platform/Src/app_software_params.c) · [CAN PID](../App/Control/Src/app_pid.c) · [NT25 / HWT1](../App/Platform/Src/app_hardware_params.c) · [上位机策略](../Gui/app/lib/state/param_policy.dart)。
