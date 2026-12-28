@@ -622,7 +622,7 @@ count u8 | [name_len u8 | name] × count
 出厂默认来自编译进固件的参数表（[G6618_cfg.yaml](../../config/G6618_cfg.yaml) 经生成器转换），不是主机当前文件，也不是上次保存值。
 
 - 全部恢复会覆盖 motor、hardware、software 三域 RAM；按名单恢复先校验所有名称，再逐项复制默认值。全部恢复或恢复电角度零点/方向会清 `electrical_offset_valid`。
-- 随后按顺序写入 **motor、software 两个完整域**，包括未列在名单中的其他 RAM 改动。hardware 不落盘。首个存储错误返回 `BUSY`；已更新的 RAM 或已成功写入的域不自动回滚。
+- 随后按顺序写入 **motor、software 两个完整域**，包括未列在名单中的其他 RAM 改动。硬件域仅在全部恢复或名单含 `hardware.ntc.r25_ohm` 时删除 R25 覆盖；其他名单不会连带保存或删除 R25。首个存储错误返回 `BUSY`；已更新的 RAM 或已成功写入的域不自动回滚。
 - 此路径不调用 `PARAM_COMMIT` 的控制参数重载函数。成功不意味着所有运行期副本立即刷新；重启生效的参数仍需重启。
 
 ### 9.3 状态码与联锁
@@ -630,13 +630,13 @@ count u8 | [name_len u8 | name] × count
 | 场景 | 返回 `status` |
 | :--- | :--- |
 | FOC OFF、名单合法且存储成功 | `MP_STATUS_OK (0x00)` |
-| FOC 非 OFF（在解析名单前判断） | `MP_STATUS_LOCKED (0x04)` |
+| FOC 非 OFF 或停机挂起（在解析名单前判断） | `MP_STATUS_LOCKED (0x04)` |
 | 名单含未知名（或名字编码截断） | `MP_STATUS_BAD_PARAM (0x02)` |
 | 落盘失败 | `MP_STATUS_BUSY (0x03)` |
 
 要点：
 
-- `PARAM_RESET` 仅检查 FOC OFF；不像 `PARAM_COMMIT` 那样额外检查停机挂起。两者都没有独立的故障锁存位判断；
+- `PARAM_RESET` 与 `PARAM_COMMIT` 均要求 FOC OFF 且无停机挂起。两者都没有独立的故障锁存位判断；
 - **不做部分恢复**：名单中任一名字未知时整体拒绝并返回 `BAD_PARAM`，不改变任何参数；
 - **仅恢复**：本命令只把参数写回出厂默认，不涉及控制/故障状态（`fault_flags`、
   `latched_flags`、`motor_running` 等不受影响）。
@@ -738,14 +738,16 @@ v1.4 起 `caps` bit2 = `CAP_STREAM` 置 1。
 ### 11.2 落盘（`MP_CMD_PARAM_COMMIT = 0x06`）
 
 - FOC 非 OFF 或停机中 → `LOCKED`；
-- 按顺序持久化 motor + software 两域；hardware 不持久化。任一存储失败返回 `BUSY`，非原子事务；
-- 两域均成功后调用 `proto_apply_live_control_params()`，尝试重载电流环模型、速度/摩擦与位置增益；这些重载调用的返回值不进入响应。
+- 按顺序持久化 motor、software 和 `hardware.ntc.r25_ohm`（Ω，float32，1..1,000,000）。任一存储失败返回 `BUSY`，非原子事务；
+- 硬件域仅 R25 使用独立记录 NT25，其余字段仍只改 RAM。NTC0/NTC1 共用 R25。启动时有效覆盖优先，无记录、版本或校验不符、数值无效时使用固件出厂值；保存出厂值会删除覆盖。
+- 旧固件即使 COMMIT 返回 OK 也不保存 R25。需升级驱动板固件、重新写入，断电重启后用 `PARAM_READ` 核对，不要只看写入后的 RAM 回显；
+- 上述保存均成功后调用 `proto_apply_live_control_params()`，尝试重载电流环模型、速度/摩擦与位置增益；这些重载调用的返回值不进入响应。
 
 ### 11.3 恢复出厂（`MP_CMD_PARAM_RESET = 0x0D`）
 
 - `count = 0` 或空载荷 = 恢复全部三个域；否则按名单逐项恢复；
 - 先整体校验名单，任一未知名 → `BAD_PARAM`，**不做部分恢复**；
-- FOC 非 OFF → `LOCKED`；
+- FOC 非 OFF 或停机挂起 → `LOCKED`；
 - **与终端的差异**：本命令恢复后**立即落盘**；终端 `param reset` 只改 RAM。
 
 ### 11.4 控制（`MP_CMD_CTRL_CMD = 0x08`）

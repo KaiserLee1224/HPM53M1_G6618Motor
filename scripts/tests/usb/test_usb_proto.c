@@ -18,6 +18,7 @@
 
 #include "app_hardware_params.h"
 #include "app_motor_params.h"
+#include "app_param.h"
 #include "app_param_meta.h"
 #include "app_software_params.h"
 #include "motor_proto.h"
@@ -28,6 +29,8 @@
 #include <string.h>
 
 extern bool g_mock_flash_fail_store;
+extern uint32_t g_mock_flash_fail_key;
+void mock_flash_reset(void);
 
 #define SOF0 (0xA5U)
 #define SOF1 (0x5AU)
@@ -428,6 +431,76 @@ static void test_param_commit(void) {
     g_mock_flash_fail_store = true;
     CHECK(transact(MP_CMD_PARAM_COMMIT, 21U, NULL, 0U, &resp, &rlen) == MP_STATUS_BUSY);
     g_mock_flash_fail_store = false;
+}
+
+/** @brief 上位机 WRITE/COMMIT 后重新初始化硬件域，从 USB 回读验证掉电保持。 */
+static void test_ntc_r25_persistence(void) {
+    static const char *const ntc[] = {"hardware.ntc.r25_ohm"};
+    static const char *const other[] = {"motor.pole_pairs"};
+    const uint8_t *resp;
+    uint16_t rlen;
+    uint8_t req[64];
+    const float factory = app_hardware_params_default()->ntc.r25_ohm;
+    const float target = 10000.0f;
+    uint32_t bits;
+    memcpy(&bits, &target, sizeof(bits));
+
+    mock_flash_reset();
+    reset_all();
+    g_mock.foc_state = APP_FOC_STATE_OFF;
+    CHECK(factory != target);
+    uint16_t len = build_param_write(req, ntc[0], MP_TYPE_F32, 0U);
+    CHECK(transact(MP_CMD_PARAM_WRITE, 30U, req, len, &resp, &rlen) == MP_STATUS_RANGE_ERR);
+    CHECK(app_hardware_params_current()->ntc.r25_ohm == factory);
+    len = build_param_write(req, ntc[0], MP_TYPE_F32, bits);
+    CHECK(transact(MP_CMD_PARAM_WRITE, 31U, req, len, &resp, &rlen) == MP_STATUS_OK);
+    CHECK(app_hardware_params_current()->ntc.r25_ohm == target);
+    app_hardware_params_init();
+    CHECK(app_hardware_params_current()->ntc.r25_ohm == factory); /* WRITE 只改 RAM */
+
+    CHECK(transact(MP_CMD_PARAM_WRITE, 32U, req, len, &resp, &rlen) == MP_STATUS_OK);
+    g_mock_flash_fail_key = APP_PARAM_KEY_NTC_R25;
+    CHECK(transact(MP_CMD_PARAM_COMMIT, 39U, NULL, 0U, &resp, &rlen) == MP_STATUS_BUSY);
+    app_hardware_params_init();
+    CHECK(app_hardware_params_current()->ntc.r25_ohm == factory);
+    g_mock_flash_fail_key = 0U;
+    CHECK(transact(MP_CMD_PARAM_WRITE, 40U, req, len, &resp, &rlen) == MP_STATUS_OK);
+    app_hardware_params_mutable()->inverter.deadtime_comp_ns = 150U;
+    CHECK(transact(MP_CMD_PARAM_COMMIT, 33U, NULL, 0U, &resp, &rlen) == MP_STATUS_OK);
+    app_hardware_params_init();
+    len = build_param_read(req, ntc[0]);
+    CHECK(transact(MP_CMD_PARAM_READ, 34U, req, len, &resp, &rlen) == MP_STATUS_OK);
+    CHECK(rlen == 6U && resp[1] == MP_TYPE_F32 && f32_at(resp, 2U) == target);
+    CHECK(app_hardware_params_current()->inverter.deadtime_comp_ns ==
+          app_hardware_params_default()->inverter.deadtime_comp_ns);
+
+    /* 恢复其他字段不能连带提交未保存的 R25。 */
+    app_hardware_params_mutable()->ntc.r25_ohm = 47000.0f;
+    len = build_reset(req, other, 1U);
+    CHECK(transact(MP_CMD_PARAM_RESET, 35U, req, len, &resp, &rlen) == MP_STATUS_OK);
+    app_hardware_params_init();
+    CHECK(app_hardware_params_current()->ntc.r25_ohm == target);
+
+    len = build_reset(req, ntc, 1U);
+    g_mock.stop_pending = true;
+    CHECK(transact(MP_CMD_PARAM_RESET, 41U, req, len, &resp, &rlen) == MP_STATUS_LOCKED);
+    CHECK(app_hardware_params_current()->ntc.r25_ohm == target);
+    g_mock.stop_pending = false;
+    g_mock_flash_fail_key = APP_PARAM_KEY_NTC_R25;
+    CHECK(transact(MP_CMD_PARAM_RESET, 42U, req, len, &resp, &rlen) == MP_STATUS_BUSY);
+    app_hardware_params_init();
+    CHECK(app_hardware_params_current()->ntc.r25_ohm == target);
+    g_mock_flash_fail_key = 0U;
+    CHECK(transact(MP_CMD_PARAM_RESET, 36U, req, len, &resp, &rlen) == MP_STATUS_OK);
+    app_hardware_params_init();
+    CHECK(app_hardware_params_current()->ntc.r25_ohm == factory);
+    app_hardware_params_mutable()->ntc.r25_ohm = target;
+    CHECK(transact(MP_CMD_PARAM_COMMIT, 37U, NULL, 0U, &resp, &rlen) == MP_STATUS_OK);
+    req[0] = 0U;
+    CHECK(transact(MP_CMD_PARAM_RESET, 38U, req, 1U, &resp, &rlen) == MP_STATUS_OK);
+    app_hardware_params_init();
+    CHECK(app_hardware_params_current()->ntc.r25_ohm == factory);
+    mock_flash_reset();
 }
 
 static void test_param_reset(void) {
@@ -869,6 +942,7 @@ void test_usb_proto(void) {
     test_param_write_foc_off();
     test_param_write_encoder_flag();
     test_param_commit();
+    test_ntc_r25_persistence();
     test_param_reset();
     test_fault();
     test_ctrl_start_stop();

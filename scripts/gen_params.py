@@ -89,7 +89,7 @@ SCHEMA = {
         ("vbus_sense.divider_low_ohm", "vbus_sense.divider_low_ohm", "u32", 1, None),
         ("vbus_sense.v_per_volt", "vbus_sense.v_per_volt", "f32", 1.0, None),
         ("ntc.pullup_ohm", "ntc.pullup_ohm", "u32", 1, None),
-        ("ntc.r25_ohm", "ntc.r25_ohm", "f32", 0.0, None),
+        ("ntc.r25_ohm", "ntc.r25_ohm", "f32", 1.0, 1000000.0),
         ("ntc.b_value_k", "ntc.b_value_k", "f32", 0.0, None),
         ("ntc.max_ohm", "ntc.max_ohm", "f32", 0.0, None),
         ("canid_dip.levels", "canid_dip.levels", "u8", 1, 255),

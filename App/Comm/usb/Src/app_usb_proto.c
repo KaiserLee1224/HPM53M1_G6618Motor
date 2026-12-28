@@ -604,13 +604,14 @@ static void proto_apply_live_control_params(void) {
 }
 
 /**
- * @brief PARAM_COMMIT：镜像终端 param save（FOC OFF + 非停机中；hardware 不持久化）
+ * @brief PARAM_COMMIT：停机后保存 motor、software 和唯一允许的硬件覆盖 NTC R25
  */
 static uint16_t proto_param_commit(uint8_t *out) {
     if (app_foc_stop_pending() || (app_foc_get_state() != APP_FOC_STATE_OFF)) {
         return proto_status_only(out, MP_STATUS_LOCKED);
     }
-    if ((app_motor_params_store() != 0) || (app_software_params_store() != 0)) {
+    if ((app_motor_params_store() != 0) || (app_software_params_store() != 0)
+        || (app_hardware_params_store_ntc_r25() != 0)) {
         return proto_status_only(out, MP_STATUS_BUSY);
     }
     proto_apply_live_control_params();
@@ -625,8 +626,9 @@ static uint16_t proto_param_commit(uint8_t *out) {
 static uint16_t proto_param_reset(const uint8_t *payload, uint16_t len, uint8_t *out) {
     uint8_t count = 0U;
     uint16_t pos = 1U;
+    bool reset_ntc_r25 = false;
 
-    if (app_foc_get_state() != APP_FOC_STATE_OFF) {
+    if (app_foc_stop_pending() || (app_foc_get_state() != APP_FOC_STATE_OFF)) {
         return proto_status_only(out, MP_STATUS_LOCKED);
     }
     if (len > 0U) {
@@ -634,6 +636,7 @@ static uint16_t proto_param_reset(const uint8_t *payload, uint16_t len, uint8_t 
     }
 
     if (count == 0U) {
+        reset_ntc_r25 = true;
         *app_motor_params_mutable() = *app_motor_params_default();
         *app_hardware_params_mutable() = *app_hardware_params_default();
         *app_software_params_mutable() = *app_software_params_default();
@@ -662,6 +665,10 @@ static uint16_t proto_param_reset(const uint8_t *payload, uint16_t len, uint8_t 
             if ((meta == NULL) || (data == NULL)) {
                 return proto_status_only(out, MP_STATUS_BAD_PARAM);
             }
+            /* 不因重置其他参数而提交未保存的 R25。 */
+            if (strcmp(s_name, "hardware.ntc.r25_ohm") == 0) {
+                reset_ntc_r25 = true;
+            }
             memcpy(data, app_param_meta_factory_data(meta),
                    app_param_meta_type_size(meta->type));
             if (proto_is_encoder_calib_param(s_name)) {
@@ -670,7 +677,8 @@ static uint16_t proto_param_reset(const uint8_t *payload, uint16_t len, uint8_t 
         }
     }
 
-    if ((app_motor_params_store() != 0) || (app_software_params_store() != 0)) {
+    if ((app_motor_params_store() != 0) || (app_software_params_store() != 0)
+        || (reset_ntc_r25 && (app_hardware_params_store_ntc_r25() != 0))) {
         return proto_status_only(out, MP_STATUS_BUSY);
     }
     return proto_status_only(out, MP_STATUS_OK);

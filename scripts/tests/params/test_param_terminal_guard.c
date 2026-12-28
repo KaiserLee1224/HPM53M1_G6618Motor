@@ -90,6 +90,27 @@ int test_param_terminal_guard(void) {
         fails++;
     }
 
+    /* R25 实时更新；保存必须停机，单项恢复后再保存才能撤销覆盖。 */
+    app_hardware_params_init();
+    if (cmd_param_set(NULL, "hardware.ntc.r25_ohm", "47000") != 0 ||
+        cmd_param_save(NULL) == 0) {
+        fails++;
+    }
+    s_foc_state = APP_FOC_STATE_OFF;
+    if (cmd_param_save(NULL) != 0) {
+        fails++;
+    }
+    app_hardware_params_init();
+    if (app_hardware_params_current()->ntc.r25_ohm != 47000.0f ||
+        cmd_param_reset(NULL, "hardware.ntc.r25_ohm") != 0 ||
+        cmd_param_save(NULL) != 0) {
+        fails++;
+    }
+    app_hardware_params_init();
+    if (app_hardware_params_current()->ntc.r25_ohm != app_hardware_params_default()->ntc.r25_ohm) {
+        fails++;
+    }
+
     *app_motor_params_mutable() = *app_motor_params_default();
     *app_software_params_mutable() = *app_software_params_default();
     return fails;

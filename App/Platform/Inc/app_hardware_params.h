@@ -1,6 +1,6 @@
 /**
  * @file    app_hardware_params.h
- * @brief   硬件电路参数（工厂默认，来源 config/hardware.yaml）
+ * @brief   硬件电路参数（工厂默认来自 config/G6618_cfg.yaml，仅 NTC R25 可持久化）
  * @author  Kaiser
  *
  * 消费者：app_analog_signal / app_adc / app_3phase_inverter / app_fault（标度）/ app_debug_inverter
@@ -89,13 +89,22 @@ typedef struct {
 /** @brief 工厂默认参数（只读，指向生成常量） */
 const app_hardware_params_t* app_hardware_params_default(void);
 
-/** @brief 加载参数：工厂默认 +（将来）flash 覆盖 */
+/**
+ * @brief 加载硬件出厂值，再叠加独立的 NTC R25 记录。只在任务上下文调用。
+ * @param out 目标参数，NULL 时不操作。
+ */
 void app_hardware_params_load(app_hardware_params_t* out);
 
-/** @brief 初始化运行期单例（boot 时调用一次；幂等） */
+/**
+ * @brief 只保存 NTC R25；恢复出厂值时删除覆盖。调用方须保证停机窗口。
+ * @return 0 成功，-1 数值无效或 Flash 操作失败。
+ */
+int app_hardware_params_store_ntc_r25(void);
+
+/** @brief 在 app_param_init() 后、启动采样前初始化硬件单例。 */
 void app_hardware_params_init(void);
 
-/** @brief 运行期参数单例（只读；消费者统一经此读取；未初始化时自动初始化） */
+/** @brief 运行期参数单例（只读；消费者统一经此读取；初始化前只读出厂值，避免 ISR 触发 Flash 访问） */
 const app_hardware_params_t* app_hardware_params_current(void);
 
 /** @brief 运行期参数单例（可写；仅 Shell param 命令等调试路径使用） */

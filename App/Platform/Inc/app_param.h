@@ -35,6 +35,7 @@ extern "C" {
 #define APP_PARAM_KEY_FOC_ENCODER \
     (0x46454E43U)                           /* "FENC"：FOC 电角度零点/方向（app_motor_identify） */
 #define APP_PARAM_KEY_FOC_CURRENT (0x46435552U) /* "FCUR"：等效Rs/Ld及PI */
+#define APP_PARAM_KEY_NTC_R25     (0x4E543235U) /* "NT25"：NTC 25°C 标称阻值覆盖 */
 #define APP_PARAM_KEY_MOTION      (0x4D4F544EU) /* "MOTN"：游标安装相位与轴端零位 */
 #define APP_PARAM_KEY_MOTOR_PARAMS \
     (0x4D50524DU)                               /* "MPRM"：电机参数在线改记忆（app_param_record） */

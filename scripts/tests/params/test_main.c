@@ -6,6 +6,7 @@
  * Copyright (c) 2026 Alliance HardwareGroup
  * SPDX-License-Identifier: BSD-3-Clause
  */
+#include "app_hardware_params.h"
 #include "app_motor_params.h"
 #include "app_param.h"
 #include "app_param_record.h"
@@ -238,11 +239,38 @@ static void test_motor_params_load_inertia_migration(void) {
     CHECK(out.protection.stall_ms == 550U);
 }
 
+/** @brief 即使 CRC 正确，旧版本、非有限或越界的 R25 也不能参与温度换算。 */
+static void test_ntc_r25_records(void) {
+    mock_flash_reset();
+    const float factory = app_hardware_params_default()->ntc.r25_ohm;
+    const float target = 47000.0f;
+    const float invalid[] = {0.0f, -1.0f, NAN, INFINITY, 1000001.0f};
+    CHECK(app_param_record_store(APP_PARAM_KEY_NTC_R25, &target, sizeof(target), 2U) == 0);
+    app_hardware_params_init();
+    CHECK(app_hardware_params_current()->ntc.r25_ohm == factory);
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        CHECK(app_param_record_store(APP_PARAM_KEY_NTC_R25, &invalid[i], sizeof(float), 1U) == 0);
+        app_hardware_params_init();
+        CHECK(app_hardware_params_current()->ntc.r25_ohm == factory);
+        app_hardware_params_mutable()->ntc.r25_ohm = invalid[i];
+        CHECK(app_hardware_params_store_ntc_r25() != 0);
+    }
+    app_hardware_params_mutable()->ntc.r25_ohm = target;
+    CHECK(app_hardware_params_store_ntc_r25() == 0);
+    app_hardware_params_init();
+    CHECK(app_hardware_params_current()->ntc.r25_ohm == target);
+    app_hardware_params_mutable()->ntc.r25_ohm = factory;
+    CHECK(app_hardware_params_store_ntc_r25() == 0);
+    float saved;
+    CHECK(app_param_record_load(APP_PARAM_KEY_NTC_R25, &saved, sizeof(saved), 1U) != 0);
+}
+
 int main(void) {
     printf("Params host tests\n");
     test_param_record();
     test_store_before_init();
     CHECK(test_param_terminal_guard() == 0);
+    test_ntc_r25_records();
     test_observer_params_migration();
     test_motor_params_load_inertia_migration();
     test_params_persistence();
