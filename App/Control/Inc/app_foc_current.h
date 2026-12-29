@@ -235,9 +235,10 @@ bool app_foc_current_is_tripped(void);
 
 /**
  * @brief 输出零矢量（duty = 0.5/0.5/0.5），不改变算法状态
+ * @return 0 成功，-1 PWM 提交失败
  * @note 命令式零矢量（使能/关闭/待机）：不改变 valid/fault_count
  */
-void app_foc_current_zero_vector(void);
+int app_foc_current_zero_vector(void);
 
 /**
  * @brief 保护式零矢量：零矢量 + 快照 valid=false + fault_count++

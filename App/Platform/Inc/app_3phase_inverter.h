@@ -102,7 +102,7 @@ int app_3phase_inverter_gate_power_off(void);
 bool app_3phase_inverter_gate_power_is_on(void);
 
 /**
- * @brief 三相占空比更新（热路径：无打印/无动态分配，逐相限幅 [0,1]）。
+ * @brief 三相占空比更新（热路径：无打印/无动态分配，超出 [0,1] 拒绝整组）。
  * @return 0 成功，-1 参数/状态错误
  */
 int app_3phase_inverter_set_duty_abc(float duty_u, float duty_v, float duty_w);

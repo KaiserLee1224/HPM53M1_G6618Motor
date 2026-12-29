@@ -155,6 +155,9 @@ void app_foc_run_once(void);
  */
 void app_foc_isr_step(void);
 
+/** @brief 运行中保护零矢量提交失败，硬关桥并锁存故障。 */
+void app_foc_output_failure(void);
+
 /**
  * @brief 使能（OFF → READY）：检查故障/ADC/编码器/参数 → 使能逆变桥
  * @return 0 = 成功；-1 = 拒绝

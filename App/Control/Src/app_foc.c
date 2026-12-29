@@ -380,6 +380,14 @@ static void app_foc_isr_emergency(void) {
     g_foc_fault_request = 1U;
 }
 
+FOC_ATTR_RAMFUNC
+void app_foc_output_failure(void) {
+    if (s_state != APP_FOC_STATE_OFF) {
+        app_foc_isr_emergency();
+        s_state = APP_FOC_STATE_FAULT;
+    }
+}
+
 /**
  * @brief FOC 快速路径（ADC0 PMT 完成中断内调用）：编码器同步采样 + 角度链 + 电流环
  * @note 固定 30kHz。PWM1 CMP10 同一触发点同时启动三相电流 ADC（PMT）与转子 SPI 帧（HDMA 写
@@ -826,12 +834,12 @@ int app_foc_enable(void) {
     /* 注：app_3phase_inverter_enable() 内含 +12V 栅极供电稳定等待（约 10ms 阻塞）。
      * 该窗口内桥处于关闭态（PWM 未启动），无电流风险；但 30kHz 环与 L2/L3 保护暂停。
      * 与既有 V/F 启动路径同构；非阻塞桥使能为 v2 项（spec §10）。 */
+    /* 先预装零矢量再释放强制关断；整组被拒时保持桥关闭。 */
+    if (app_foc_current_zero_vector() != 0) return -1;
     /* 清除调试 inv 可能遗留的逐相强制关断（否则该相输出被屏蔽） */
     for (uint8_t i = 0U; i < (uint8_t)APP_3PHASE_COUNT; i++) {
         (void)app_3phase_inverter_release((app_3phase_id_t)i);
     }
-    /* 输出未使能时先把占空比放到零矢量，避免 PWM 启动瞬间沿用旧矢量。 */
-    app_foc_current_zero_vector();
     if (app_3phase_inverter_enable() != 0) {
         return -1;
     }

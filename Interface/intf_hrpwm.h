@@ -140,6 +140,8 @@ typedef struct {
          * @return 0 = 成功；-1 = 失败
          */
         int (*set_duty)(intf_hrpwm_ch_t ch, float duty);
+        /** @brief 同实例三对中心对齐输出；全量预检后连续写比较值。 */
+        int (*set_three)(const intf_hrpwm_ch_t channels[3], const float duty[3]);
 
         /**
          * @brief 直接设置占空比（不经约束）
@@ -308,6 +310,14 @@ int intf_hrpwm_init_pair(intf_hrpwm_ch_t ch, const intf_hrpwm_pair_cfg_t *cfg);
  * @return 0 = 成功；-1 = 失败
  */
 int intf_hrpwm_set_duty(intf_hrpwm_ch_t ch, float duty);
+
+/**
+ * @brief 集中提交同实例三个独立配对，不承诺硬件同时锁存。
+ * @param channels 三个逻辑通道
+ * @param duty 三个归一化占空比
+ * @return 0 成功，-1 拒绝整组且未写入
+ */
+int intf_hrpwm_set_three(const intf_hrpwm_ch_t channels[3], const float duty[3]);
 
 /**
  * @brief 直接设置占空比（不经约束）

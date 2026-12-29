@@ -295,4 +295,18 @@ void test_foc_speed_observer(void) {
         app_foc_disable();
     }
     g_mock_fault_actions_enabled = 0;
+    /* 未能预置零矢量时不使能。运行中连保护零矢量也提交失败则必须撤桥。 */
+    extern int g_mock_duty_error;
+    g_mock_duty_error = 1;
+    CHECK(app_foc_enable() != 0);
+    CHECK(app_foc_get_state() == APP_FOC_STATE_OFF);
+    g_mock_duty_error = 0;
+    CHECK(app_foc_enable() == 0);
+    g_mock_duty_error = 1;
+    mock_advance_cycle(16000U);
+    app_foc_isr_step();
+    CHECK(app_foc_isr_inhibited());
+    CHECK(app_foc_get_state() == APP_FOC_STATE_FAULT);
+    g_mock_duty_error = 0;
+    app_foc_disable();
 }

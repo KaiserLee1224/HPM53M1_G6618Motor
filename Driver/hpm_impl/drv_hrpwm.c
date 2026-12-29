@@ -827,6 +827,45 @@ static int hrpwm_init_pair(intf_hrpwm_ch_t ch, const intf_hrpwm_pair_cfg_t* cfg)
 }
 
 /**
+ * @brief 独立中心对齐配对批量提交。极性在 init_pair 设置；移相模式不走此路径。
+ * @param channels 三个逻辑通道（含虚拟通道）
+ * @param duty 归一化占空比
+ * @return 0 成功；校验失败时不修改缓存和寄存器
+ */
+ATTR_RAMFUNC
+static int hrpwm_set_three(const intf_hrpwm_ch_t channels[3], const float duty[3]) {
+    const hrpwm_channel_map_t* maps[3];
+    hrpwm_cmp_pair_t compare[3];
+    if (channels == NULL || duty == NULL) return -1;
+    for (uint8_t i = 0; i < 3; ++i) {
+        maps[i] = hrpwm_get_channel_map(channels[i]);
+        if (maps[i] == NULL || maps[i]->instance >= HRPWM_INSTANCE_COUNT
+            || maps[i]->instance != maps[0]->instance || !hrpwm_is_valid_duty(duty[i])
+            || maps[i]->pwm_index >= HRPWM_OUTPUTS_PER_INST) return -1;
+    }
+    if (maps[0] == maps[1] || maps[0] == maps[2] || maps[1] == maps[2]) return -1;
+
+    hrpwm_instance_state_t* instance = &s_hrpwm_instances[maps[0]->instance];
+    PWM_Type* base = instance->base;
+    uint32_t reload = hrpwm_get_full_reload(maps[0]->instance);
+    if (base == NULL || reload == 0U || instance->phase.active) return -1;
+    for (uint8_t i = 0; i < 3; ++i) {
+        const hrpwm_channel_state_t* channel = &instance->channels[maps[i]->pwm_index];
+        if (!channel->configured || channel->align != INTF_HRPWM_ALIGN_CENTER) return -1;
+        compare[i] = hrpwm_calc_center_aligned_cmp(reload, duty[i]);
+    }
+
+    /* 保留 on_modify；不写 SHLK/UNLK、CHCFG 或采样触发 CMP10。 */
+    hrpwm_write_cmp_pair(base, maps[0]->cmp_start_index, &compare[0]);
+    hrpwm_write_cmp_pair(base, maps[1]->cmp_start_index, &compare[1]);
+    hrpwm_write_cmp_pair(base, maps[2]->cmp_start_index, &compare[2]);
+    for (uint8_t i = 0; i < 3; ++i) {
+        instance->channels[maps[i]->pwm_index].duty = duty[i];
+    }
+    return 0;
+}
+
+/**
  * @brief 设置占空比（拒绝移相目标通道，联动更新移相参考）
  * @param ch 逻辑通道号
  * @param duty 占空比
@@ -1642,6 +1681,7 @@ static const intf_hrpwm_t s_hrpwm_ops_pwm0 = {
     .instance_id = 0,
     .init_pair = hrpwm_init_pair,
     .set_duty = hrpwm_set_duty,
+    .set_three = hrpwm_set_three,
     .set_duty_direct = hrpwm_set_duty_direct,
     .set_duty_direct_dual = hrpwm_set_duty_direct_dual,
     .set_frequency = hrpwm_set_frequency_pwm0,
@@ -1668,6 +1708,7 @@ static const intf_hrpwm_t s_hrpwm_ops_pwm1 = {
     .instance_id = 1,
     .init_pair = hrpwm_init_pair,
     .set_duty = hrpwm_set_duty,
+    .set_three = hrpwm_set_three,
     .set_duty_direct = hrpwm_set_duty_direct,
     .set_duty_direct_dual = hrpwm_set_duty_direct_dual,
     .set_frequency = hrpwm_set_frequency_pwm1,

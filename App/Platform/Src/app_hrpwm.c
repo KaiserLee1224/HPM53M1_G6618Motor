@@ -11,6 +11,7 @@
  */
 
 #include "app_hrpwm.h"
+#include <stddef.h>
 
 #include "intf_hrpwm.h"
 
@@ -95,6 +96,17 @@ void app_hrpwm_init(void) {
         /* PWM configured but NOT started — ADC calibrates in quiet environment first */
     }
     app_hrpwm_set_phase(HRPWM_INST_0, HRPWM_PAIR_A, HRPWM_PAIR_B, 180.0f);
+}
+
+APP_HRPWM_ATTR_RAMFUNC
+int app_hrpwm_set_three(const hrpwm_pair_t pairs[3], const float duty[3]) {
+    intf_hrpwm_ch_t channels[3];
+    if (pairs == NULL || duty == NULL) return -1;
+    for (uint8_t i = 0; i < 3; ++i) {
+        if ((unsigned)pairs[i] >= HRPWM_PAIR_COUNT) return -1;
+        channels[i] = hrpwm_pair_channel(pairs[i]);
+    }
+    return intf_hrpwm_set_three(channels, duty);
 }
 
 APP_HRPWM_ATTR_RAMFUNC

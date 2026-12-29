@@ -98,7 +98,10 @@ int app_software_params_store(void) {
     return 0;
 }
 
+int g_mock_duty_error;
+
 int app_3phase_inverter_set_duty_abc(float duty_u, float duty_v, float duty_w) {
+    if (g_mock_duty_error) return -1;
     g_mock_duty[0] = duty_u;
     g_mock_duty[1] = duty_v;
     g_mock_duty[2] = duty_w;

@@ -57,6 +57,14 @@ void app_hrpwm_init(void);
 void app_hrpwm_set_duty(hrpwm_pair_t pair, float duty);
 
 /**
+ * @brief 一次提交三相比较值
+ * @param pairs 三个配对号
+ * @param duty 三个归一化占空比
+ * @return 0 成功，-1 整组拒绝
+ */
+int app_hrpwm_set_three(const hrpwm_pair_t pairs[3], const float duty[3]);
+
+/**
  * @brief 直接设置配对占空比（不经约束）
  * @param pair 配对
  * @param duty 占空比 [0.0, 1.0]

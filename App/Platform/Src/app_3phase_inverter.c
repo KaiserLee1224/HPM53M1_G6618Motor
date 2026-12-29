@@ -187,15 +187,13 @@ void app_3phase_inverter_disable(void) {
     s_gate_power_on = false;
 }
 
-APP_ATTR_RAMFUNC /* 25kHz FOC ISR 输出点 */
+APP_ATTR_RAMFUNC /* 30kHz FOC ISR 输出点 */
 int app_3phase_inverter_set_duty_abc(float duty_u, float duty_v, float duty_w) {
     const float duty_in[APP_3PHASE_COUNT] = {duty_u, duty_v, duty_w};
 
+    if (app_hrpwm_set_three(s_phase_pair, duty_in) != 0) return -1;
     for (uint8_t i = 0U; i < (uint8_t)APP_3PHASE_COUNT; i++) {
-        float duty = inverter_clamp_duty(duty_in[i]);
-
-        app_hrpwm_set_duty(s_phase_pair[i], duty);
-        s_duty[i] = duty;
+        s_duty[i] = duty_in[i];
     }
 
     return 0;

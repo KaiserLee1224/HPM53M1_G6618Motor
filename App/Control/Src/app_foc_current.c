@@ -503,7 +503,12 @@ int app_foc_current_vtest_step_fresh(float i_u_a, float i_v_a, float i_w_a, floa
         app_foc_current_zero_vector();
         return -1;
     }
-    (void)app_3phase_inverter_set_duty_abc(duty[0], duty[1], duty[2]);
+    if (app_3phase_inverter_set_duty_abc(duty[0], duty[1], duty[2]) != 0) {
+        app_foc_current_vtest_stop();
+        app_foc_current_protect_reason(APP_FOC_PROT_DUTY);
+        app_foc_current_protect();
+        return -1;
+    }
 
     /* 快照：命令电压 + 按命令角度换算的 d/q 测量（供符号/映射/标度核对） */
     {
@@ -615,8 +620,13 @@ bool app_foc_current_is_tripped(void) { return s_tripped; }
 bool app_foc_current_is_ready(void) { return s_ready; }
 
 APP_ATTR_RAMFUNC
-void app_foc_current_zero_vector(void) {
-    (void)app_3phase_inverter_set_duty_abc(0.5f, 0.5f, 0.5f);
+int app_foc_current_zero_vector(void) {
+    if (app_3phase_inverter_set_duty_abc(0.5f, 0.5f, 0.5f) != 0) {
+        app_foc_current_protect_reason(APP_FOC_PROT_DUTY);
+        g_foc_current_snapshot.valid = false;
+        app_foc_output_failure();
+        return -1;
+    }
     g_foc_current_snapshot.duty_u = 0.5f;
     g_foc_current_snapshot.duty_v = 0.5f;
     g_foc_current_snapshot.duty_w = 0.5f;
@@ -624,7 +634,7 @@ void app_foc_current_zero_vector(void) {
     g_foc_current_snapshot.v_q_v = 0.0f;
     g_foc_current_snapshot.saturated = false;
     g_foc_current_snapshot.v_scale = 1.0f;
-    /* 命令式零矢量（使能/关闭/待机）：不改变 valid/fault_count */
+    return 0;
 }
 
 /** 保护路径分原因计数（.noncacheable.bss：Ozone/RTT 观测） */

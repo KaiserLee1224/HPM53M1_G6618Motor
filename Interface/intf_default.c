@@ -75,6 +75,16 @@ int intf_hrpwm_set_duty(intf_hrpwm_ch_t ch, float duty)
 }
 
 ATTR_RAMFUNC
+int intf_hrpwm_set_three(const intf_hrpwm_ch_t channels[3], const float duty[3])
+{
+    if (!channels || !duty) return -1;
+    const intf_hrpwm_t *ops = hrpwm_get_ops_by_ch(channels[0]);
+    if (!ops || !ops->set_three || ops != hrpwm_get_ops_by_ch(channels[1])
+        || ops != hrpwm_get_ops_by_ch(channels[2])) return -1;
+    return ops->set_three(channels, duty);
+}
+
+ATTR_RAMFUNC
 int intf_hrpwm_set_duty_direct(intf_hrpwm_ch_t ch, float duty)
 {
     const intf_hrpwm_t *ops = hrpwm_get_ops_by_ch(ch);
