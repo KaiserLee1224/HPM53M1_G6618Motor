@@ -194,6 +194,29 @@ void test_id_encoder(void) {
         CHECK(id4.init(&id4, &bad) == -1);
     }
 
+    /* 模拟摆线机构正向死点、反向可动，以及驻留末拍的短促回弹。 */
+    for (int i = 0; i < 2; ++i) {
+        id_encoder_t gear;
+        id_encoder_out_t result = {0};
+        float direction = i ? -1.0f : 1.0f;
+        id_encoder_ctor(&gear);
+        CHECK(gear.init(&gear, &cfg) == 0);
+        gear.reset(&gear);
+        for (int j = 0; j < 2000 && !result.done && !result.failed; ++j) {
+            float command = result.theta_e_cmd;
+            if (i && result.phase == ID_ENCODER_PHASE_DIR && command > 0.0f) command = 0.0f;
+            float position = sim_rotor_rad(command, 0.03f, direction, 10.0f);
+            if ((gear._phase == ID_ENCODER_PHASE_SWEEP_FWD
+                 || gear._phase == ID_ENCODER_PHASE_SWEEP_REV)
+                && gear._t_ms == 4.0f) position += 0.004f;
+            id_encoder_in_t sample = {.dt_s = 0.001f, .theta_m_raw_rad = foc_wrap_2pi(position)};
+            gear.step(&gear, &sample, &result);
+        }
+        CHECK(result.done && !result.failed);
+        CHECK_NEAR(result.direction, direction, 1e-6f);
+        CHECK_NEAR(foc_wrap_pm_pi(result.offset_rad - 0.03f), 0.0f, 0.005f);
+    }
+
     /* 方向判定无效：转子始终不动 → FAILED(DIR) */
     {
         id_encoder_t id5;

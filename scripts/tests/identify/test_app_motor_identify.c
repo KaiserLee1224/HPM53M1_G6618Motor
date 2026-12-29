@@ -265,6 +265,26 @@ void test_app_motor_identify_verify_coast(void) {
     CHECK_NEAR(res.probe_current_a, 0.0f, 1e-6f); /* 未进探针段 */
     CHECK(g_mock_calib_end_count == 1);           /* 失败路径仍退出 CALIB */
 
+    /* 单拍低于旧静止门而 20ms 累计已有明显爬行，不可把漂移当探针行程。 */
+    mock_reset(1.234f, 1.0f);
+    g_mock_verify_drift_e_rad_per_ms = 0.004f;
+    CHECK(app_motor_identify_start() == 0);
+    CHECK(run_until_idle(60000) < 60000);
+    app_motor_identify_get_result(&res);
+    CHECK(res.failed && res.fail_reason == APP_IDENTIFY_REASON_VERIFY);
+    CHECK_NEAR(res.probe_current_a, 0.0f, 1e-6f);
+
+    /* 摆线减速器卸载回弹超过探针位移门槛：换向前重新取基准，不得假通过。 */
+    extern bool g_mock_probe_recoil;
+    mock_reset(1.234f, 1.0f);
+    g_mock_probe_stuck = true;
+    g_mock_probe_recoil = true;
+    CHECK(app_motor_identify_start() == 0);
+    CHECK(run_until_idle(60000) < 60000);
+    app_motor_identify_get_result(&res);
+    CHECK(res.failed && res.fail_reason == APP_IDENTIFY_REASON_VERIFY);
+    CHECK_NEAR(res.probe_rev_rad, 0.0f, 1e-5f);
+
     /* 2) 无拖动：同一零点应通过探针验收 */
     mock_reset(1.234f, 1.0f);
     CHECK(app_motor_identify_start() == 0);

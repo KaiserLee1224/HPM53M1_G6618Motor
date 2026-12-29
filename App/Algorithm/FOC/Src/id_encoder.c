@@ -58,6 +58,8 @@ static void id_encoder_reset(id_encoder_t* self) {
     self->_c_sum_rev = 0.0f;
     self->_acc_n = 0U;
     self->_acc_n_rev = 0U;
+    self->_direction_retry = false;
+    self->_tail_count = 0U;
     self->_theta_m_start = 0.0f;
     self->_mech_travel = 0.0f;
     self->_theta_m_sweep_start = 0.0f;
@@ -112,8 +114,16 @@ static bool id_encoder_sweep_step(id_encoder_t* self, const id_encoder_in_t* in,
         if (self->_t_ms >= self->_cfg.sweep_step_ms) {
             if (foc_finite(in->theta_m_raw_rad)) {
                 float p = (float)self->_cfg.pole_pairs;
-                float delta = foc_wrap_pm_pi(self->_theta_cmd
-                                             - p * self->_direction * in->theta_m_raw_rad);
+                /* 同一驻留点末三拍相对最新角解包再取中值；跨零不平均到 π。
+                 * 仅去除孤立偏差，不跨点平滑，不压低真实正反向回差。 */
+                float measured = in->theta_m_raw_rad;
+                if (self->_tail_count == 2U) {
+                    float first = foc_wrap_pm_pi(self->_tail_angle[0] - measured);
+                    float second = foc_wrap_pm_pi(self->_tail_angle[1] - measured);
+                    if (first > 0.0f && second > 0.0f) measured += fminf(first, second);
+                    if (first < 0.0f && second < 0.0f) measured += fmaxf(first, second);
+                }
+                float delta = foc_wrap_pm_pi(self->_theta_cmd - p * self->_direction * measured);
 
                 if (fwd) {
                     self->_s_sum += sinf(delta);
@@ -127,6 +137,13 @@ static bool id_encoder_sweep_step(id_encoder_t* self, const id_encoder_in_t* in,
             }
             self->_t_ms = 0.0f;
             self->_step_idx++;
+            self->_tail_count = 0U;
+        } else if (foc_finite(in->theta_m_raw_rad)) {
+            if (self->_tail_count > 0U) self->_tail_angle[1] = self->_tail_angle[0];
+            self->_tail_angle[0] = in->theta_m_raw_rad;
+            if (self->_tail_count < 2U) self->_tail_count++;
+        } else {
+            self->_tail_count = 0U;
         }
         return false;
     }
@@ -242,8 +259,27 @@ static void id_encoder_step(id_encoder_t* self, const id_encoder_in_t* in,
             float delta = foc_wrap_pm_pi(in->theta_m_raw_rad - self->_theta_m_start);
             float expected = self->_cfg.dir_step_rad / (float)self->_cfg.pole_pairs;
 
+            if (!foc_finite(delta)) {
+                self->_fail = ID_ENCODER_FAIL_NONFINITE;
+                self->_phase = ID_ENCODER_PHASE_FAILED;
+                break;
+            }
+            if (self->_direction_retry && self->_theta_cmd == 0.0f) {
+                /* 回中等待结束，重新取基准，不能把回弹算进反向行程。 */
+                self->_theta_m_start = in->theta_m_raw_rad;
+                self->_theta_cmd = -self->_cfg.dir_step_rad;
+                self->_t_ms = 0.0f;
+                break;
+            }
+            if (self->_direction_retry) delta = -delta;
             if (fabsf(delta) < (ID_ENCODER_DIR_MIN_RATIO * expected)) {
-                /* 转子未跟随（摩擦/电流不足/编码器异常）：明确失败 */
+                if (!self->_direction_retry) {
+                    self->_direction_retry = true;
+                    self->_theta_cmd = 0.0f;
+                    self->_t_ms = 0.0f;
+                    break;
+                }
+                /* 两侧均无足够行程，拒绝方向判定；超时上限不变。 */
                 self->_fail = ID_ENCODER_FAIL_DIR;
                 self->_phase = ID_ENCODER_PHASE_FAILED;
                 break;
@@ -393,6 +429,8 @@ void id_encoder_ctor(id_encoder_t* self) {
     self->_c_sum_rev = 0.0f;
     self->_acc_n = 0U;
     self->_acc_n_rev = 0U;
+    self->_direction_retry = false;
+    self->_tail_count = 0U;
     self->_theta_m_start = 0.0f;
     self->_mech_travel = 0.0f;
     self->_theta_m_sweep_start = 0.0f;

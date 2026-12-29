@@ -114,6 +114,7 @@ static bool s_identify_rotor_seq_valid;   /**< 序号基线已建立 */
 
 /* 验证段状态 */
 static uint32_t s_verify_ms;
+static float s_verify_anchor_rad; /**< 停稳窗口起点，防止单拍过门但持续爬行 */
 static float s_verify_sum_deg;
 static float s_verify_max_deg;
 static float s_verify_first_deg;
@@ -160,7 +161,8 @@ static void identify_fail(app_identify_fail_t reason) {
 static bool identify_read_theta_m(float* theta_m_rad) {
     app_encoder_rotor_snapshot_t enc;
 
-    if ((app_encoder_get_rotor_snapshot(&enc) != 0) || !enc.valid) {
+    if ((app_encoder_get_rotor_snapshot(&enc) != 0) || !enc.valid || enc.jumped
+        || enc.read_failed || enc.consecutive_fail != 0U || !foc_finite(enc.rad)) {
         return false;
     }
     if (s_identify_rotor_seq_valid && (enc.seq == s_identify_rotor_seq)) {
@@ -388,13 +390,16 @@ static void identify_step_verify(const app_foc_current_snapshot_t* snap) {
 
     /* 段 1：零电流滑行 + 停稳确认。给探针一个干净初值 —— 否则残余速度会叠加到
      * 探针行程上，双向判据失真。零电流下无误差转矩，扫描残速只受摩擦衰减。 */
-    if (s_verify_phase == 0U) {
+    if (s_verify_phase == 0U || s_verify_phase == 3U) {
         if (identify_read_theta_m(&theta_m)) {
             if (s_verify_theta_valid
                 && (fabsf(foc_wrap_pm_pi(theta_m - s_verify_theta_prev))
-                    < APP_IDENTIFY_VERIFY_STILL_RAD)) {
+                    < APP_IDENTIFY_VERIFY_STILL_RAD)
+                && fabsf(foc_wrap_pm_pi(theta_m - s_verify_anchor_rad))
+                       < 4.0f * APP_IDENTIFY_VERIFY_STILL_RAD) {
                 s_verify_still_ms++;
             } else {
+                s_verify_anchor_rad = theta_m;
                 s_verify_still_ms = 0U;
             }
             s_verify_theta_prev = theta_m;
@@ -404,11 +409,21 @@ static void identify_step_verify(const app_foc_current_snapshot_t* snap) {
             return;
         }
         if (s_verify_still_ms >= APP_IDENTIFY_VERIFY_STILL_MS) {
-            s_verify_phase = 1U;
+            if (s_verify_phase == 3U) {
+                /* 每次换向/换档都重新确认停稳，消除减速器弹性释放的假行程。 */
+                s_probe_theta_prev = theta_m;
+                s_verify_phase = 2U;
+            } else {
+                s_verify_phase = 1U;
+            }
             s_verify_ms = 0U;
             return;
         }
         if (s_verify_ms >= APP_IDENTIFY_VERIFY_COAST_MAX_MS) {
+            if (s_verify_phase == 3U) {
+                identify_verify_fail();
+                return;
+            }
             /* 零电流仍停不下来：轴被外部拖动/编码器角跳变，探针数据不可信。
              * drift 字段此时为 0（残差未采样），失败原因看 VERIFY + 本注释。 */
             identify_verify_fill_resid();
@@ -438,6 +453,15 @@ static void identify_step_verify(const app_foc_current_snapshot_t* snap) {
         }
         s_verify_count++;
         if (s_verify_ms >= APP_IDENTIFY_VERIFY_RESID_MS) {
+            if (!identify_read_theta_m(&theta_m)) {
+                identify_fail(APP_IDENTIFY_REASON_ENCODER);
+                return;
+            }
+            if (fabsf(foc_wrap_pm_pi(theta_m - s_verify_theta_prev))
+                >= 4.0f * APP_IDENTIFY_VERIFY_STILL_RAD) {
+                identify_verify_fail();
+                return;
+            }
             s_verify_phase = 2U;
             s_verify_ms = 0U;
         }
@@ -487,6 +511,9 @@ static void identify_step_verify(const app_foc_current_snapshot_t* snap) {
             s_probe_rev_travel += delta;
         }
         s_probe_theta_prev = theta_m;
+    } else {
+        identify_fail(APP_IDENTIFY_REASON_ENCODER);
+        return;
     }
 
     /* 本方向行程已够即停：避免自由轴在 2A/4A 下继续高速多圈旋转。 */
@@ -522,7 +549,14 @@ static void identify_step_verify(const app_foc_current_snapshot_t* snap) {
         identify_verify_fail();
         return;
     }
-    (void)app_foc_calib_set_current(0.0f, 0.0f);
+    if (app_foc_calib_set_current(0.0f, 0.0f) != 0) {
+        identify_fail(APP_IDENTIFY_REASON_STATE);
+        return;
+    }
+    s_verify_phase = 3U;
+    s_verify_still_ms = 0U;
+    s_verify_ms = 0U;
+    s_verify_theta_valid = false;
 }
 
 bool app_motor_identify_is_active(void) { return s_identify_result.active; }

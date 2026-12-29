@@ -40,6 +40,8 @@ float g_mock_applied_dir;
 float g_mock_off_true;
 float g_mock_dir_true;
 float g_mock_current_scale; /**< 实测电流 = 给定 × scale（过流注入） */
+bool g_mock_probe_recoil; /**< 静摩擦未克服；卸流瞬间回弹，不是反向电流的有效行程 */
+static bool s_probe_loaded;
 bool g_mock_probe_stuck;    /**< 编码器模式下转子卡死（验证失败注入） */
 float g_mock_probe_min_a;   /**< q 探针最小起动力 [A]（自适应升流测试） */
 float g_mock_verify_drift_e_rad_per_ms; /**< VERIFY 段外部拖动 [rad 电角/ms]（停稳段测试） */
@@ -82,6 +84,8 @@ void mock_reset(float off_true, float dir_true) {
     g_mock_dir_true = dir_true;
     g_mock_current_scale = 1.0f;
     g_mock_probe_stuck = false;
+    g_mock_probe_recoil = false;
+    s_probe_loaded = false;
     g_mock_probe_min_a = 0.0f;
     g_mock_verify_drift_e_rad_per_ms = 0.0f;
     g_mock_snap_invalid = false;
@@ -125,6 +129,10 @@ void mock_plant_step(void) {
      * 所以用显式拖动来覆盖 VERIFY 的零电流停稳段。 */
     if (!s_forced && (g_mock_verify_drift_e_rad_per_ms != 0.0f)) {
         s_beta = foc_wrap_2pi(s_beta + g_mock_verify_drift_e_rad_per_ms);
+    }
+    if (!s_forced && g_mock_probe_recoil) {
+        if (s_probe_loaded && mag == 0.0f) s_beta = foc_wrap_2pi(s_beta - 0.6f);
+        s_probe_loaded = s_iq > 0.0f;
     }
     if (mag > 0.0f) {
         float alpha;

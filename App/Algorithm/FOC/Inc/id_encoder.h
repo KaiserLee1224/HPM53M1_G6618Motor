@@ -138,6 +138,9 @@ struct id_encoder {
     float _t_ms;               /**< 当前阶段计时 [ms] */
     float _elapsed_ms;         /**< 总计时 [ms] */
     float _theta_cmd;          /**< 当前强制角 [rad] */
+    bool _direction_retry;     /**< 正向行程不足：回中后仅允许一次等幅反向判向 */
+    uint8_t _tail_count;       /**< 本驻留点有效历史样本数，上限 2 */
+    float _tail_angle[2];      /**< 调制步末三点圆周中值滤波的前两点 */
     uint16_t _step_idx;        /**< 扫描步索引 */
     float _s_sum, _c_sum;      /**< 正向扫描 sin/cos 累加 */
     float _s_sum_rev, _c_sum_rev; /**< 反向扫描 sin/cos 累加 */
