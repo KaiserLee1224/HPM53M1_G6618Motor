@@ -483,6 +483,12 @@ void test_foc_current(void) {
         foc_current_track_clip(&controller, 0.0f, 0.8f, 0.25f, 0.0f);
         CHECK_NEAR(controller._integ_d, 0.0f, 1e-6f);
         CHECK_NEAR(controller._integ_q, before_q, 1e-6f);
+        /* 反转给定已使圆限幅后的积分到达对侧边界，二次钳位不能再把积分推过界。 */
+        controller._integ_d = -1.0f;
+        controller._integ_q = 1.0f;
+        foc_current_track_clip(&controller, 1.0f, -1.0f, 0.2f, -0.2f);
+        CHECK_NEAR(controller._integ_d, -1.0f, 1e-6f);
+        CHECK_NEAR(controller._integ_q, 1.0f, 1e-6f);
         controller.reset(&controller);
         in.i_d_ref = 0.0f;
         in.i_q_ref = 1.0f;

@@ -147,21 +147,22 @@ static void foc_current_set_r_ff(foc_current_t* self, uint8_t enable) {
 }
 
 /** @brief 只阻止加深饱和的积分；回算只消耗同向存量，不让大前馈产生反向积分。 */
-static inline float track_axis(float integral, float increment, float loss, float gain) {
-    if (loss * increment > 0.0f) increment = 0.0f;
-    if (loss * integral > 0.0f) {
-        float corrected = integral - gain * loss;
-        integral = (corrected * integral > 0.0f) ? corrected : 0.0f;
+static inline float track_axis(float previous, float candidate, float loss, float gain) {
+    if (loss * (candidate - previous) > 0.0f) candidate = previous;
+    /* 先接受卸载，再仅向零回算。过零后不再扣减，保持已有积分限幅。 */
+    if (loss * candidate > 0.0f) {
+        float corrected = candidate - gain * loss;
+        return (corrected * candidate > 0.0f) ? corrected : 0.0f;
     }
-    return integral + increment;
+    return candidate;
 }
 
 FOC_ATTR_RAMFUNC
 void foc_current_track_clip(foc_current_t* self, float previous_d, float previous_q,
                             float loss_d, float loss_q) {
     const float gain = 1.0f - self->_aw_decay;
-    self->_integ_d = track_axis(previous_d, self->_integ_d - previous_d, loss_d, gain);
-    self->_integ_q = track_axis(previous_q, self->_integ_q - previous_q, loss_q, gain);
+    self->_integ_d = track_axis(previous_d, self->_integ_d, loss_d, gain);
+    self->_integ_q = track_axis(previous_q, self->_integ_q, loss_q, gain);
 }
 
 /**
@@ -293,8 +294,10 @@ static int foc_current_step(foc_current_t* self, const foc_current_in_t* in,
         self->_integ_q += self->_kits * eq;
     } else if (!fb_invalid) {
         const float gain = 1.0f - self->_aw_decay;
-        self->_integ_d = track_axis(self->_integ_d, self->_kits * ed, request_d - vd, gain);
-        self->_integ_q = track_axis(self->_integ_q, self->_kits * eq, request_q - vq, gain);
+        self->_integ_d = track_axis(self->_integ_d, self->_integ_d + self->_kits * ed,
+                                    request_d - vd, gain);
+        self->_integ_q = track_axis(self->_integ_q, self->_integ_q + self->_kits * eq,
+                                    request_q - vq, gain);
     } else {
         self->_integ_d *= self->_aw_decay;
         self->_integ_q *= self->_aw_decay;
