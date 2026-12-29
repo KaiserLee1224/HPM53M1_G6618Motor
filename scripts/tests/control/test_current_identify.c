@@ -38,6 +38,8 @@ void test_current_identify(void) {
     CHECK(app_current_identify_start() == 0);
     float current = 0;
     bool rs_edge_injected = false;
+    unsigned rs_disturbed_blocks = 0;
+    unsigned pi_captures = 0;
     unsigned ld_corrupt_blocks = 0;
     for (unsigned tick = 0; tick < 60000 && app_current_identify_is_active(); ++tick) {
         app_current_identify_result_t live;
@@ -51,7 +53,16 @@ void test_current_identify(void) {
                     0, 0, ref, 0, current, -0.5f * current, -0.5f * current, 24, NULL, NULL)
                 == 0);
         }
-        if (live.state == APP_CURRENT_IDENTIFY_RS && !rs_edge_injected) {
+        /* 整个平台受到短时横轴扰动；只能在同一电压重新稳定后整窗重采。 */
+        if (live.state == APP_CURRENT_IDENTIFY_RS && rs_disturbed_blocks < 20U) {
+            uint16_t n;
+            id_rl_sample_t* samples = (id_rl_sample_t*)app_foc_current_identify_data(&n);
+            if (n == APP_FOC_IDENTIFY_SAMPLES) {
+                for (unsigned j = 0; j < n; ++j)
+                    samples[j].i_q_a += 0.35f;
+                ++rs_disturbed_blocks;
+            }
+        } else if (live.state == APP_CURRENT_IDENTIFY_RS && !rs_edge_injected) {
             uint16_t n;
             const id_rl_sample_t* captured = app_foc_current_identify_data(&n);
             if (n == APP_FOC_IDENTIFY_SAMPLES) {
@@ -60,6 +71,15 @@ void test_current_identify(void) {
                 for (unsigned j = 0; j < n; ++j)
                     samples[j].i_d_a += 0.2f;
                 rs_edge_injected = true;
+            }
+        }
+        if (live.state == APP_CURRENT_IDENTIFY_PI) {
+            uint16_t n;
+            id_rl_sample_t* samples = (id_rl_sample_t*)app_foc_current_identify_data(&n);
+            if (n == APP_FOC_IDENTIFY_SAMPLES && ++pi_captures == 16U) {
+                /* 最后一个样本才无效：前面过大的数据也不能进入均值。 */
+                samples[2].i_d_a = 100.0f;
+                samples[n - 1U].valid = false;
             }
         }
         if (live.state == APP_CURRENT_IDENTIFY_LD && ld_corrupt_blocks < 128) {
@@ -97,6 +117,8 @@ void test_current_identify(void) {
     CHECK(result.r_ff_step_on.passed);
     CHECK(result.bandwidth_retries == 0U);
     CHECK(result.ld_extra_batches > 0);
+    CHECK(result.rs_resettles == 1U && rs_edge_injected);
+    CHECK(pi_captures == 33U); /* 16 对 × 两个前馈相位 + 1 对重采 */
     CHECK_NEAR(result.pi_baseline_a, 1.0f, 0.05f); /* 阶跃 1.0→3.5A */
     CHECK(!result.ladder_stalled);
     CHECK(result.pi_baseline_rms_a < 0.05f);
@@ -158,6 +180,7 @@ void test_current_identify(void) {
     CHECK(result.failed);
     CHECK(result.failure_stage == APP_CURRENT_IDENTIFY_RS);
     CHECK(result.detail == APP_CURRENT_IDENTIFY_DETAIL_Q_CURRENT);
+    CHECK(result.rs_resettles == 1U);
     CHECK(result.capture_count >= 2500);
     app_foc_disable();
     mock_params_reset();

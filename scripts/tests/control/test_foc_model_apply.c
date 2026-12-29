@@ -77,5 +77,16 @@ void test_foc_model_apply_enable(void) {
     app_foc_current_reset();
     CHECK(run_id_one_amp(&v_d) == 0);
     CHECK_NEAR(v_d, 0.5f, 1e-4f);
+    CHECK(app_foc_calib_begin() == 0);
+    CHECK(app_foc_calib_trial_pi(0.3f, 100, 0.22f, 120e-6f) == 0);
+    CHECK(app_foc_calib_trial_pi(0.2f, 80, 0.22f, 120e-6f) == 0);
+    CHECK(app_foc_calib_trial_pi(0.2f, 80, NAN, 120e-6f) != 0);
+    CHECK(app_foc_calib_trial_r_ff(1U) == 0);
+    CHECK(run_id_one_amp(&v_d) == 0);
+    CHECK_NEAR(v_d, 0.22f, 1e-4f);
+    CHECK_NEAR(app_motor_params_current()->rs_ohm, 0.5f, 1e-6f);
+    app_foc_calib_end();
+    CHECK(run_id_one_amp(&v_d) == 0);
+    CHECK_NEAR(v_d, 0.5f, 1e-4f);
     app_foc_disable();
 }

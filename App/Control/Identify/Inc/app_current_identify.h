@@ -75,6 +75,7 @@ typedef struct {
     float excitation_theta_rad; /**< 实际固定激励角 */
     float rs_window_drift_a; /**< 后半窗口均值减前半窗口均值 */
     uint8_t ld_extra_batches; /**< 残差过大时追加64块次数，最多每种脉宽一次 */
+    uint8_t rs_resettles;      /**< Rs 同压重新稳定后整窗重采次数，每平台最多一次 */
     uint8_t capture_retries;  /**< PI 阶段捕获无效样本重试次数（瞬态保护拍恢复） */
     uint8_t age_runs;         /**< 保留结果的代龄：其后失败运行的次数（0=最新一轮） */
 } app_current_identify_result_t;

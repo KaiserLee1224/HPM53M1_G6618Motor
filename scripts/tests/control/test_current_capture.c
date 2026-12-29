@@ -15,7 +15,7 @@ void test_current_capture(void) {
     CHECK(app_foc_calib_capture(0.4f, true) != 0);
     CHECK(app_foc_enable() == 0);
     CHECK(app_foc_calib_begin() == 0);
-    CHECK(app_foc_calib_trial_pi(0.7f, 200) == 0);
+    CHECK(app_foc_calib_trial_pi(0.7f, 200, 0.2f, 120e-6f) == 0);
     CHECK(app_foc_current_vtest_start(0.5f,0,1)!=0);
     CHECK(app_foc_calib_capture(0.4f, true) == 0);
     CHECK(app_foc_calib_capture(0.4f, true) != 0);
@@ -52,12 +52,12 @@ void test_current_capture(void) {
     CHECK_NEAR(g_foc_current_snapshot.v_d_v, 0.6f, 1e-5f); /* 脉冲返回恒压，不返回PI */
     app_foc_calib_end();
     CHECK(app_foc_calib_begin() == 0);
-    CHECK(app_foc_calib_trial_pi(0.7f, 200) == 0);
+    CHECK(app_foc_calib_trial_pi(0.7f, 200, 0.2f, 120e-6f) == 0);
     CHECK(app_foc_calib_capture(0.4f, true) == 0);
     app_foc_disable(); /* 正在捕获期间关闭，下一次运行不得残留脉冲 */
     app_foc_current_identify_data(&count);
     CHECK(count == 0);
-    CHECK(app_foc_calib_trial_pi(0.7f, 200) != 0);
+    CHECK(app_foc_calib_trial_pi(0.7f, 200, 0.2f, 120e-6f) != 0);
     CHECK(app_foc_enable()==0);
     CHECK(app_foc_calib_begin()==0);
     CHECK(app_foc_calib_capture(0,false)==0);

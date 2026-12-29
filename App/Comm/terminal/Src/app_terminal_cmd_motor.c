@@ -516,8 +516,9 @@ static void cal_rl_emit(const app_current_identify_result_t* result) {
         (double)result->ld_rejected_residual_a);
     app_terminal_cmd_emit("Ld pulse: half4=%.2fuH half8=%.2fuH (128 samples x64..128 blocks; segment integral)\r\n",
                            (double)(result->ld_half4_h*1e6f), (double)(result->ld_half8_h*1e6f));
-    app_terminal_cmd_emit("robustness: Rs half-window drift=%.4fA Ld extra_batches=%u\r\n",
-        (double)result->rs_window_drift_a,(unsigned)result->ld_extra_batches);
+    app_terminal_cmd_emit("robustness: Rs half-window drift=%.4fA resettles=%u Ld extra_batches=%u\r\n",
+        (double)result->rs_window_drift_a, (unsigned)result->rs_resettles,
+        (unsigned)result->ld_extra_batches);
     app_terminal_cmd_emit("PI trial: bw=%.0fHz Kp=%.5f Ki=%.3f passed=%u retry=%u rise=%.3fms overshoot=%.1f%% raw=%.1f%% error=%.4fA ripple=%.4fA rms=%.4fA\r\n",
         (double)result->trial_bandwidth_hz, (double)result->trial_kp, (double)result->trial_ki,
         (unsigned)result->trial_step.passed, (unsigned)result->bandwidth_retries,

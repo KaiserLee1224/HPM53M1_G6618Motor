@@ -131,6 +131,7 @@ static bool s_identify_voltage_mode;
 static float s_identify_voltage;
 static float s_identify_previous_voltage;
 static bool s_identify_trial_active;
+static float s_pretrial_resistance, s_pretrial_ld, s_pretrial_lq;
 static bool s_identify_r_ff_override_active;
 static bool s_identify_r_ff_override;
 static float s_identify_kp, s_identify_ki;
@@ -176,8 +177,18 @@ int app_foc_current_identify_pulse(float amplitude, uint16_t half_period) {
     s_identify_amplitude=amplitude;
     return 0;
 }
-int app_foc_current_identify_pi(float kp, float ki) {
-    if (!s_ready || !foc_finite(kp) || !foc_finite(ki) || kp <= 0 || ki <= 0) return -1;
+int app_foc_current_identify_pi(float kp, float ki, float rs_ohm, float ld_h) {
+    if (!s_ready || !foc_finite(kp) || !foc_finite(ki) || kp <= 0 || ki <= 0
+        || !foc_finite(rs_ohm) || !foc_finite(ld_h) || rs_ohm <= 0 || ld_h <= 0)
+        return -1;
+    /* 梯级降带宽和 R·I A/B 多次调用，只保存首次试验前的运行模型。 */
+    if (!s_identify_trial_active) {
+        s_pretrial_resistance = s_current._r;
+        s_pretrial_ld = s_current._ld;
+        s_pretrial_lq = s_current._lq;
+    }
+    if (s_current.set_model(&s_current, rs_ohm, ld_h, ld_h, s_current._lambda) != 0)
+        return -1;
     s_current.reset(&s_current);
     s_identify_kp = kp; s_identify_ki = ki;
     s_identify_trial_active = true;
@@ -297,6 +308,7 @@ void app_foc_current_init(void) {
     cfg.aw_decay = 0.99f;
 
     foc_current_ctor(&s_current);
+    s_identify_trial_active = false;
     s_ready = (s_current.init(&s_current, &cfg) == 0);
     s_current_kd = 0.0f;
     foc_dt_comp_reload();
@@ -416,6 +428,8 @@ void app_foc_current_reset(void) {
     s_identify_capture_active = false;
     s_identify_voltage_mode = false;
     if (s_identify_trial_active && s_ready) {
+        (void)s_current.set_model(&s_current, s_pretrial_resistance, s_pretrial_ld,
+                                  s_pretrial_lq, s_current._lambda);
         const app_software_params_t* sw = app_software_params_current();
         s_current.set_gains(&s_current, sw->control.current_loop.kp, sw->control.current_loop.ki);
         s_current._kd = s_current_kd;

@@ -45,8 +45,11 @@ static float s_ladder_first_severity;  /**< 首档归一化超调 max(os/0.2, ra
 static float s_ladder_first_bw_hz, s_ladder_first_kp, s_ladder_first_ki; /**< 目标带宽首档增益 */
 static double s_phase_sum[3];
 static double s_pi_baseline_sum, s_pi_baseline_variance_sum;
+static double s_pi_pending_mean, s_pi_pending_variance;
 static const float s_current_identify_targets[] = {2, 3, 4, 3, 2};
 static float s_current_identify_bias_voltage;
+static bool s_rs_resettling;
+#define CURRENT_IDENTIFY_RS_RESETTLE_MS (200U)
 static uint16_t s_current_identify_blocks;
 static uint8_t s_current_identify_repeats;
 static uint16_t s_ld_target_blocks;
@@ -151,6 +154,12 @@ static void current_identify_stage(app_current_identify_state_t state, float ref
         current_identify_finish(2);
     }
 }
+/** @brief 不能用最近一次有效角替代当前被拒绝的采样。 */
+static bool current_identify_rotor_valid(const app_encoder_rotor_snapshot_t* rotor) {
+    return rotor->valid && !rotor->jumped && !rotor->read_failed
+           && rotor->consecutive_fail == 0U && foc_finite(rotor->rad);
+}
+
 int app_current_identify_start(void) {
     float offset, direction;
     float bandwidth = app_software_params_current()->control.current_loop.bandwidth_rad_s;
@@ -163,7 +172,7 @@ int app_current_identify_start(void) {
     if (s_current_identify_result.active || app_foc_get_state() != APP_FOC_STATE_READY
         || app_hardware_params_current()->inverter.pwm_freq_hz == 0)
         return -1;
-    if (app_encoder_get_rotor_snapshot(&rotor) || !rotor.valid || !foc_finite(rotor.rad))
+    if (app_encoder_get_rotor_snapshot(&rotor) || !current_identify_rotor_valid(&rotor))
         return -1;
     if (app_foc_calib_begin())
         return -1;
@@ -188,6 +197,7 @@ int app_current_identify_start(void) {
     s_ladder_first_bw_hz = s_ladder_first_kp = s_ladder_first_ki = 0;
     s_pi_baseline_sum = s_pi_baseline_variance_sum = 0;
     s_current_identify_index = 0;
+    s_rs_resettling = false;
     s_current_identify_voltage_base = app_motor_params_current()->rs_ohm * 2.0f;
     s_current_identify_origin_rotor = rotor.rad;
     float theta =
@@ -278,16 +288,16 @@ void app_current_identify_run_once(void) {
     intf_sys_irq_restore(status);
     app_encoder_rotor_snapshot_t rotor;
     int rotor_rc = app_encoder_get_rotor_snapshot(&rotor);
+    bool rotor_valid = rotor_rc == 0 && current_identify_rotor_valid(&rotor);
     result->theta_delta_rad =
-        rotor_rc == 0 && rotor.valid
+        rotor_valid
             ? remainderf(rotor.rad - s_current_identify_origin_rotor, 6.283185307f)
                   * app_motor_params_current()->pole_pairs
             : 0;
     /* 不可信数据/明显转动拒绝辨识，不执行关机。 */
-    if (!snapshot.valid || !foc_finite(snapshot.theta_e_rad) || rotor_rc || !rotor.valid
-        || !foc_finite(rotor.rad)
+    if (!snapshot.valid || !foc_finite(snapshot.theta_e_rad) || !rotor_valid
         || fabsf(result->theta_delta_rad) > APP_CURRENT_IDENTIFY_MOVEMENT_MAX_RAD) {
-        result->detail = !snapshot.valid || !foc_finite(snapshot.theta_e_rad)
+        result->detail = !snapshot.valid || !foc_finite(snapshot.theta_e_rad) || !rotor_valid
                            ? APP_CURRENT_IDENTIFY_DETAIL_SNAPSHOT
                            : APP_CURRENT_IDENTIFY_DETAIL_MOVEMENT;
         current_identify_finish(2);
@@ -347,7 +357,8 @@ void app_current_identify_run_once(void) {
     case APP_CURRENT_IDENTIFY_SETTLE:
         /* 独立低带宽积分调压，参考ODrive ResistanceMeasurementControlLaw。
          * 仅校准任务使用均值，冻结后采集平台；不借用正式电流PI。 */
-        if (s_current_identify_ticks % 5U == 0U && s_current_identify_ticks < 600) {
+        if (!s_rs_resettling && s_current_identify_ticks % 5U == 0U
+            && s_current_identify_ticks < 600U) {
             float voltage =
                 s_current_identify_bias_voltage
                 + 0.005f
@@ -358,7 +369,7 @@ void app_current_identify_run_once(void) {
                 break;
             }
         }
-        if (s_current_identify_ticks < 600)
+        if (s_current_identify_ticks < (s_rs_resettling ? CURRENT_IDENTIFY_RS_RESETTLE_MS : 600U))
             break;
         if (app_foc_calib_capture(0, false)) {
             result->detail = APP_CURRENT_IDENTIFY_DETAIL_PORT;
@@ -407,19 +418,26 @@ void app_current_identify_run_once(void) {
         /* q 轴零偏在同一固定坐标系、零电压阶段已测量；Rs 平台只应按
          * 相对增量判角度/相序错误，否则 0.17A 零偏会把 0.25A 阈值误触发。 */
         float q_zero = foc_finite(result->zero_q_mean_a) ? result->zero_q_mean_a : 0.0f;
-        if (fabsf(q_mean - q_zero) > 0.25f) {
-            result->detail = APP_CURRENT_IDENTIFY_DETAIL_Q_CURRENT;
-            current_identify_finish(2);
-            break;
-        }
+        bool excessive_q = fabsf(q_mean - q_zero) > 0.25f;
         result->rs_window_drift_a =
             (float)((s_current_identify_sum - 2 * s_current_identify_first_half_sum)
                     / (CURRENT_IDENTIFY_BLOCKS / 2U));
-        if (fabsf(result->rs_window_drift_a) > 0.15f) {
-            result->detail = APP_CURRENT_IDENTIFY_DETAIL_RIPPLE;
+        if (excessive_q || fabsf(result->rs_window_drift_a) > 0.15f) {
+            /* 只允许一次同压延时：不重新调压、不续租、不拼接窗口。
+             * 跳变、位移超限和无效帧在进入此分支前已被拒绝。 */
+            if (!s_rs_resettling) {
+                s_rs_resettling = true;
+                ++result->rs_resettles;
+                current_identify_stage(APP_CURRENT_IDENTIFY_SETTLE,
+                                       s_current_identify_targets[s_current_identify_index]);
+                break;
+            }
+            result->detail = excessive_q ? APP_CURRENT_IDENTIFY_DETAIL_Q_CURRENT
+                                         : APP_CURRENT_IDENTIFY_DETAIL_RIPPLE;
             current_identify_finish(2);
             break;
         }
+        s_rs_resettling = false;
         s_current_identify_currents[s_current_identify_index] = result->capture_mean_a;
         s_current_identify_voltages[s_current_identify_index] =
             (float)(s_current_identify_voltage_sum / s_current_identify_blocks);
@@ -541,7 +559,7 @@ void app_current_identify_run_once(void) {
         if (s_current_identify_ticks == 1 && s_current_identify_repeats == 0) {
             float kp, ki;
             if (id_rl_pi(result->rs_ohm, result->ld_h, result->trial_bandwidth_hz, &kp, &ki)
-                || app_foc_calib_trial_pi(kp, ki)) {
+                || app_foc_calib_trial_pi(kp, ki, result->rs_ohm, result->ld_h)) {
                 current_identify_finish(3);
                 break;
             }
@@ -589,8 +607,8 @@ void app_current_identify_run_once(void) {
             return;
         }
         double mean = sum / count;
-        s_pi_baseline_sum += mean;
-        s_pi_baseline_variance_sum += fmax(0, square / count - mean * mean);
+        s_pi_pending_mean = mean;
+        s_pi_pending_variance = fmax(0, square / count - mean * mean);
         s_pi_baseline_armed = false;
         /* 同一临界区提交阶跃与捕获，避免ISR在两次发布之间运行。 */
         status = intf_sys_irq_save();
@@ -610,35 +628,30 @@ void app_current_identify_run_once(void) {
         if (count != APP_FOC_IDENTIFY_SAMPLES)
             break;
         id_rl_step_result_t step;
-        {
-            bool capture_ok = true;
-            for (unsigned i = 0; i < count; ++i) {
-                if (!data[i].valid) {
-                    capture_ok = false;
-                    break;
-                }
-                s_current_identify_average[i].i_d_a += data[i].i_d_a / CURRENT_IDENTIFY_REPEATS;
-                s_current_identify_average[i].i_q_a += data[i].i_q_a / CURRENT_IDENTIFY_REPEATS;
-                s_current_identify_average[i].valid = true;
+        /* 先验证整段再累加，基线与阶跃成对提交。末样本无效也不污染前 15 对。 */
+        bool step_valid = true;
+        for (unsigned i = 0; i < count; ++i) {
+            if (!data[i].valid || !foc_finite(data[i].i_d_a) || !foc_finite(data[i].i_q_a)) {
+                step_valid = false;
+                break;
             }
-            if (!capture_ok) {
-                /* 阶跃捕获含无效样本（瞬态保护拍）：重试整个 16 拍阶跃周期
-                 * （平均/基线清零重跑）；重试耗尽才按数据失败退出。
-                 * RI 相位同样适用（s_ri_test_phase 保持，重跑该相位）。 */
-                if (s_pi_capture_retries < CURRENT_IDENTIFY_PI_CAPTURE_RETRY_MAX) {
-                    s_pi_capture_retries++;
-                    result->capture_retries = s_pi_capture_retries;
-                    current_identify_average_clear();
-                    s_pi_baseline_sum = 0;
-                    s_pi_baseline_variance_sum = 0;
-                    s_pi_baseline_armed = false;
-                    current_identify_stage(APP_CURRENT_IDENTIFY_PI_SETTLE, CURRENT_IDENTIFY_PI_BASE_A);
-                    break;
-                }
-                result->detail = APP_CURRENT_IDENTIFY_DETAIL_CAPTURE_INVALID;
-                current_identify_finish(2);
-                return;
+        }
+        if (!step_valid) {
+            if (s_pi_capture_retries < CURRENT_IDENTIFY_PI_CAPTURE_RETRY_MAX) {
+                result->capture_retries = ++s_pi_capture_retries;
+                current_identify_stage(APP_CURRENT_IDENTIFY_PI_SETTLE, CURRENT_IDENTIFY_PI_BASE_A);
+                break;
             }
+            result->detail = APP_CURRENT_IDENTIFY_DETAIL_CAPTURE_INVALID;
+            current_identify_finish(2);
+            return;
+        }
+        s_pi_baseline_sum += s_pi_pending_mean;
+        s_pi_baseline_variance_sum += s_pi_pending_variance;
+        for (unsigned i = 0; i < count; ++i) {
+            s_current_identify_average[i].i_d_a += data[i].i_d_a / CURRENT_IDENTIFY_REPEATS;
+            s_current_identify_average[i].i_q_a += data[i].i_q_a / CURRENT_IDENTIFY_REPEATS;
+            s_current_identify_average[i].valid = true;
         }
         if (++s_current_identify_repeats < CURRENT_IDENTIFY_REPEATS) {
             current_identify_stage(APP_CURRENT_IDENTIFY_PI_SETTLE, CURRENT_IDENTIFY_PI_BASE_A);

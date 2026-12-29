@@ -262,8 +262,8 @@ void app_foc_set_speed_observer_enable(bool enable);
 int app_foc_calib_begin(void);
 /** @brief CALIB专用同步捕获，可选有限d轴电压脉冲 */
 int app_foc_calib_capture(float voltage, bool voltage_mode);
-/** @brief CALIB专用临时PI，不修改正式软件参数 */
-int app_foc_calib_trial_pi(float kp, float ki);
+/** @brief CALIB 临时 PI 与本轮 R/L 模型；结束后恢复，不改正式参数 */
+int app_foc_calib_trial_pi(float kp, float ki, float rs_ohm, float ld_h);
 /** @brief 校准期临时强制 R*I 前馈，不修改用户配置；0成功 */
 int app_foc_calib_trial_r_ff(uint8_t enable);
 /** @brief 有限恒压租约；voltage<0退出恒压，周期数由ADC拍数计数 */

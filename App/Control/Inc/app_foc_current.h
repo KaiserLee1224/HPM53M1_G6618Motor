@@ -21,8 +21,8 @@ extern "C" {
 #define APP_FOC_IDENTIFY_SAMPLES (128U)
 /** @brief 校准同步捕获；仅由FOC校准端口在临界区调用 */
 int app_foc_current_identify_arm(float voltage, bool voltage_mode);
-/** @brief 临时增益；仅由FOC校准端口在临界区调用 */
-int app_foc_current_identify_pi(float kp, float ki);
+/** @brief 临时增益及模型；仅由FOC校准端口在临界区调用 */
+int app_foc_current_identify_pi(float kp, float ki, float rs_ohm, float ld_h);
 /** @brief CALIB内部有限恒压租约 */
 int app_foc_current_identify_voltage(float voltage, uint32_t cycles);
 /** @brief CALIB内部临时强制 R*I 前馈开关（不修改用户配置；0=关闭，1=开启） */

@@ -1232,9 +1232,10 @@ int app_foc_calib_capture(float voltage, bool voltage_mode) {
     return rc;
 }
 
-int app_foc_calib_trial_pi(float kp, float ki) {
+int app_foc_calib_trial_pi(float kp, float ki, float rs_ohm, float ld_h) {
     uint32_t st = intf_sys_irq_save();
-    int rc = s_state == APP_FOC_STATE_CALIB ? app_foc_current_identify_pi(kp, ki) : -1;
+    int rc = s_state == APP_FOC_STATE_CALIB
+                 ? app_foc_current_identify_pi(kp, ki, rs_ohm, ld_h) : -1;
     intf_sys_irq_restore(st);
     return rc;
 }
