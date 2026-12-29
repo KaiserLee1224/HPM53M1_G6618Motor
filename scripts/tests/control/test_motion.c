@@ -653,6 +653,7 @@ void test_motion_output_direction(void) {
     app_motion_step();
     CHECK(app_motion_position_gains(1.0f, 0.0f) == 0);
     CHECK(app_motion_position(.5f, 0, 0) == 0);
+    mock_advance_cycle(32000U);
     app_motion_tick();
     app_motion_get_snapshot(&snap);
     CHECK(snap.vel_cmd_rad_s < 0);
@@ -1000,14 +1001,26 @@ void test_motion_ramp_and_limit(void) {
 void test_motion_position_trajectory(void) {
     pos_setup_ex(0, 0, 1.0f, 10.0f, 0, 0); /* filter=0：无轨迹时 pos_sp 会立刻等于 input */
     CHECK(app_motion_position(0.2f, 0, 0) == 0);
-    app_motion_tick();
+    pos_run_ticks(1);
     app_motion_snapshot_t snapshot;
     app_motion_get_snapshot(&snapshot);
     CHECK(snapshot.pos_setpoint_rad > 0.0f);
     CHECK(snapshot.pos_setpoint_rad < 0.05f);
 
+    /* 运动中用本拍角度；坏拍不得推进轨迹。 */
+    pos_run_ticks(600);
+    app_motion_get_snapshot(&snapshot);
+    CHECK(snapshot.active && snapshot.angle_valid);
+    CHECK_NEAR(snapshot.pos_now_rad, snapshot.shaft_rad, 1.0e-7f);
+    float last_setpoint = snapshot.pos_setpoint_rad;
+    extern int g_mock_output_failure;
+    g_mock_output_failure = 1;
+    pos_run_ticks(1);
+    g_mock_output_failure = 0;
+    app_motion_get_snapshot(&snapshot);
+    CHECK_NEAR(snapshot.pos_setpoint_rad, last_setpoint, 1.0e-9f);
     /* 轨迹应逐步收敛到目标 */
-    pos_run_ticks(4500);
+    pos_run_ticks(3900);
     app_motion_get_snapshot(&snapshot);
     CHECK_NEAR(snapshot.shaft_rad, 0.2f, 0.03f);
     CHECK(app_motion_stop() == 0);

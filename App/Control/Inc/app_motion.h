@@ -104,7 +104,7 @@ void app_motion_step(void);
 /**
  * @brief 单一 15kHz motion 控制拍：位置模式先算位置，再统一推进速度/力矩
  *
- * 顺序固定为 position_step → motion_step；速度/力矩模式不进入位置算法。
+ * 顺序固定为采样与校验 → 执行确认 → 位置 → 速度/力矩；速度/力矩模式不进入位置算法。
  * 后续多圈位置、MIT 等指令只在位置分支上扩展，不改变底层速度/电流链。
  */
 void app_motion_tick(void);
@@ -217,8 +217,8 @@ int app_motion_set_iq_max(float iq_a);
  */
 int app_motion_position_gains(float pos_gain, float filter_bandwidth_rad_s);
 /**
- * @brief 15kHz 位置控制入口：滤波 + 位置 P；由 app_motion_tick 在位置模式调用
- * @note 角度/速度取自上一拍反馈快照，零 SPI；速度/力矩模式不调用。
+ * @brief 15kHz 位置控制入口：滤波 + 位置 P；由 app_motion_step 在位置模式调用
+ * @note 角度/速度取自本拍反馈快照，零 SPI；速度/力矩模式不调用。
  */
 void app_motion_position_step(void);
 /** @brief 辨识期挂起/恢复摩擦前馈（速度模式FF置零，PI全权；不改参数） */

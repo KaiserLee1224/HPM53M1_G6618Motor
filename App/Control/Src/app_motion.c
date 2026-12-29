@@ -1009,13 +1009,7 @@ int app_motion_stop(void) {
 }
 APP_ATTR_RAMFUNC
 void app_motion_tick(void) {
-    /* 单一 15kHz 实时入口：位置模式先产生速度设定，再由速度环消费。
-     * 位置使用上一拍反馈快照（1/15kHz 延迟）；随后 app_motion_step 刷新反馈并算速度。
-     * 速度/力矩模式完全跳过位置分支，避免无谓的位置滤波/轨迹/游标解算。
-     * 后续多圈/MIT 等模式在此按 mode 分发；当前只有 POSITION 需要前置位置解算。 */
-    if (s_motion.active && (s_motion.mode == APP_MOTION_MODE_POSITION)) {
-        app_motion_position_step();
-    }
+    /* 单一入口：反馈通过校验后才推进轨迹，坏拍不会消耗设定点。 */
     app_motion_step();
 }
 
@@ -1307,6 +1301,11 @@ void app_motion_step(void) {
     s_velocity_pi.saturated = !execution_ours || execution.current_limited
                            || execution.voltage_saturated || execution.request_expired
                            || s_motion.speed_limited;
+    /* 本拍位置与速度共用同一次取样、连续角和上一请求的执行确认。
+     * 所有拒帧/失权路径已返回；非位置模式不推进位置状态。 */
+    if (s_motion.mode == APP_MOTION_MODE_POSITION) {
+        app_motion_position_step();
+    }
     float motion_iq_limit = s_motion_iq_max_a;
     if ((s_cmd_iq_limit_a > 0.0f) && (s_cmd_iq_limit_a < motion_iq_limit)) {
         motion_iq_limit = s_cmd_iq_limit_a;
@@ -1506,7 +1505,7 @@ void app_motion_step(void) {
 APP_ATTR_RAMFUNC
 void app_motion_position_step(void) {
     /* ODrive 级联：滤波输入（input_pos/input_vel）→ 位置P → 速度目标。
-     * 反馈（shaft_rad 单圈绝对角）取自上一拍 app_motion_step 的反馈快照；
+     * 反馈（shaft_rad 单圈绝对角）取自本拍 app_motion_step 的反馈快照；
      * 单 tick 内 position→velocity 串行，零 SPI。 */
     if (!s_motion.active || s_motion.mode != APP_MOTION_MODE_POSITION || !s_motion.feedback_valid)
         return;
