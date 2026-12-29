@@ -281,6 +281,8 @@ void test_foc_speed_observer(void) {
         for (unsigned j = 1; j <= 300; ++j) {
             mock_advance_cycle(16000U);
             app_foc_isr_step();
+            if (j == 31U) CHECK(!app_foc_encoder_loss_latched());
+            if (j >= 32U) CHECK(app_foc_encoder_loss_latched());
             if (j == 3 || j == 260) {
                 app_foc_get_snapshot(&snap);
                 CHECK(!snap.valid);
@@ -292,7 +294,9 @@ void test_foc_speed_observer(void) {
         app_foc_isr_step();
         app_foc_get_snapshot(&snap);
         CHECK(!snap.valid);
+        CHECK(app_foc_encoder_loss_latched());
         app_foc_disable();
+        CHECK(!app_foc_encoder_loss_latched());
     }
     g_mock_fault_actions_enabled = 0;
     /* 未能预置零矢量时不使能。运行中连保护零矢量也提交失败则必须撤桥。 */

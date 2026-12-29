@@ -40,6 +40,7 @@
 static app_motion_snapshot_t s_motion;
 static volatile bool s_output_tracking; /**< 齿槽标定期间为速度模式维护输出角 */
 static volatile bool s_cogging_output_required; /**< 输出角表启用时速度模式也维护输出角 */
+static app_motion_reason_t s_feedback_reject; /**< 本拍反馈拒绝原因，不与命令状态混用 */
 static volatile bool s_report_tracking; /**< CAN 位置反馈：任意模式维护输出角 */
 static volatile float s_cmd_iq_limit_a; /**< 本命令附加 iq 上限[A]（0 = 不额外限制） */
 volatile float g_motion_shaft_angle_rad __attribute__((section(".noncacheable.bss")));
@@ -279,6 +280,7 @@ static void motion_clear_output(app_motion_reason_t reason) {
 /** @brief 硬撤销：反馈/参数失效终止活动并提交零请求，不自动恢复 */
 APP_ATTR_RAMFUNC
 static void motion_abort(app_motion_reason_t reason) {
+    s_feedback_reject = reason;
     s_motion.angle_valid = false;
     s_motion.feedback_valid = false;
     s_motion.calibrating = false;
@@ -293,6 +295,7 @@ static void motion_abort(app_motion_reason_t reason) {
 /** @brief 反馈拒绝：active期间质量类坏拍在保持窗口内零力矩容忍，超限/参数类硬撤销 */
 APP_ATTR_RAMFUNC
 static void motion_reject(app_motion_reason_t reason) {
+    s_feedback_reject = reason;
     s_motion.angle_valid = false;
     s_have_nearest = false;
     bool holdable = reason == APP_MOTION_REASON_SAMPLE || reason == APP_MOTION_REASON_DUPLICATE
@@ -335,6 +338,7 @@ void app_motion_init(void) {
     s_motion = (app_motion_snapshot_t){0};
     s_output_tracking = false;
     s_cogging_output_required = false;
+    s_feedback_reject = APP_MOTION_REASON_NONE;
     s_report_tracking = false;
     s_cmd_iq_limit_a = 0.0f;
     g_motion_shaft_angle_rad = 0;
@@ -1273,6 +1277,8 @@ void app_motion_step(void) {
     app_cogging_set_motion_active(s_motion.active);
     s_motion.feedback_valid = true;
     s_motion.angle_valid = angle_valid;
+    s_feedback_reject = angle_valid ? APP_MOTION_REASON_NONE
+                                   : (pair_ok ? APP_MOTION_REASON_VERNIER : APP_MOTION_REASON_SAMPLE);
     s_motion.angle_known |= angle_valid;
     s_motion.good_count++;
     s_hold_samples = 0;
@@ -1615,7 +1621,20 @@ void app_motion_get_report(app_motion_report_t* out) {
     if (out == NULL)
         return;
     uint32_t state = intf_sys_irq_save();
-    out->valid = s_motion.calibrated && s_motion.angle_valid && motion_feedback_fresh();
+    if (!s_motion.calibrated) {
+        out->quality = APP_MOTION_REPORT_UNCALIBRATED;
+    } else if (!s_motion.angle_valid || !s_motion.feedback_valid) {
+        switch (s_feedback_reject) {
+        case APP_MOTION_REASON_SAMPLE: out->quality = APP_MOTION_REPORT_SAMPLE; break;
+        case APP_MOTION_REASON_DUPLICATE: out->quality = APP_MOTION_REPORT_DUPLICATE; break;
+        case APP_MOTION_REASON_VERNIER: out->quality = APP_MOTION_REPORT_VERNIER; break;
+        case APP_MOTION_REASON_TIMING: out->quality = APP_MOTION_REPORT_TIMING; break;
+        default: out->quality = APP_MOTION_REPORT_INVALID; break;
+        }
+    } else {
+        out->quality = motion_feedback_fresh() ? APP_MOTION_REPORT_OK : APP_MOTION_REPORT_STALE;
+    }
+    out->valid = out->quality == APP_MOTION_REPORT_OK;
     out->shaft_rad = s_motion.angle_known ? s_motion.shaft_rad : 0.0f;
     out->speed_rad_s = s_motion.speed_rad_s;
     out->output_direction = s_motion.output_direction;

@@ -66,6 +66,14 @@ uint32_t app_can_service_get_dropped(void);
 
 /** @brief 协议/服务统计（诊断） */
 typedef struct {
+    uint32_t err_f_count;         /**< 实际编码为 ERR=F 的帧（含角度有效、故障锁存） */
+    uint32_t last_f_cycle;        /**< 最近 F 帧的时戳 */
+    uint32_t last_f_latched;      /**< 最近 F 帧的原始锁存位，含注入 */
+    uint8_t last_f_data[8];       /**< 最近 F 帧发送前的原始数据 */
+    uint8_t last_f_quality;       /**< app_motion_report_quality_t */
+    bool last_f_valid;            /**< 运动位置是否有效 */
+    bool last_f_encoder_loss;     /**< 换相丢失独立锁存 */
+    bool last_f_stall_hold;       /**< 堵转 HOLD */
     uint32_t invalid_feedback; /**< 无效反馈帧累计 */
     uint32_t first_invalid_cycle; /**< 首次无效反馈时戳 */
     uint8_t first_invalid_data[8]; /**< 发送前的原始 8 字节 */

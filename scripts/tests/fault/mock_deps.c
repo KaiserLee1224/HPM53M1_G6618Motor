@@ -75,6 +75,12 @@ void mock_set_vbus_fast(float v) { s_mock_vbus_fast = v; }
 float app_analog_signal_vbus_fast(void) { return s_mock_vbus_fast; }
 
 /* ---- app_encoder ---- */
+static app_encoder_pair_stats_t s_pairs;
+void app_encoder_get_pair_stats(app_encoder_pair_stats_t* out) { *out = s_pairs; }
+void mock_pair_counts(uint32_t produced, uint32_t accepted) {
+    s_pairs.output_sample_count = produced;
+    s_pairs.valid_pair_count = accepted;
+}
 static uint32_t s_mock_enc_err;
 uint32_t app_encoder_get_error_count(app_encoder_id_t id) {
     (void)id;

@@ -1370,7 +1370,7 @@ void test_motion_angle_report_required(void) {
     CHECK_NEAR(snapshot.shaft_rad, last, 1e-6f);
     app_motion_report_t report;
     app_motion_get_report(&report);
-    CHECK(!report.valid);
+    CHECK(!report.valid && report.quality == APP_MOTION_REPORT_SAMPLE);
     CHECK_NEAR(report.shaft_rad, last, 1e-6f);
     g_mock_output_failure = 0;
     pos_run_ticks(3U);
@@ -1381,7 +1381,7 @@ void test_motion_angle_report_required(void) {
     extern void mock_advance_cycle(uint32_t);
     mock_advance_cycle(240001);
     app_motion_get_report(&report);
-    CHECK(!report.valid);
+    CHECK(!report.valid && report.quality == APP_MOTION_REPORT_STALE);
     app_motion_set_angle_report_required(false);
     CHECK(app_motion_stop() == 0);
     app_foc_disable();

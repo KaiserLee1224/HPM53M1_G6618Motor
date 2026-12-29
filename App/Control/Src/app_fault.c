@@ -59,6 +59,10 @@ typedef struct {
     uint16_t vbus_uv_cnt;                     /**< 欠压去抖计数 */
     uint16_t adc_stall_cnt;                   /**< PMT 帧停滞计数 */
     uint16_t settle_ticks;                    /**< 上电静默期计数 */
+    uint32_t enc_pair_last;      /**< 上一健康窗口结束时的双路采样数 */
+    uint32_t enc_valid_last;     /**< 上一健康窗口结束时的有效配对数 */
+    uint16_t enc_clean_ticks;    /**< 只统计有新、完整配对的 1 kHz 窗口 */
+    volatile bool enc_pinned;   /**< 外部显式上报或带动作，不可自动降级 */
     uint32_t enc_err_last;                    /**< 编码器错误计数基线 */
     uint32_t seq_last;                        /**< ADC 帧序号基线 */
 
@@ -290,6 +294,8 @@ static bool fault_conditions_ok(void) {
 /** @brief 全量复位故障状态（1kHz 保护节拍 / clear 路径） */
 APP_ATTR_RAMFUNC
 static void fault_reset_all(void) {
+    s_fault_ctx.enc_clean_ticks = 0U;
+    s_fault_ctx.enc_pinned = false;
     s_fault_ctx.latched = 0U;
     s_fault_ctx.active = 0U;
     s_fault_ctx.first = 0U;
@@ -408,6 +414,46 @@ void app_fault_process(void) {
     (void)s_rms[2].step(&s_rms[2], v.i_w_a);
 }
 
+/* 只区分健康事件与有效故障，不修改历史记录、策略、保护门控或控制权。 */
+#define APP_FAULT_ENC_CLEAN_TICKS (100U)
+
+/** @brief 历史读错恢复必须看到新数据，不能用 CAN 帧数或静默时长代替。 */
+APP_ATTR_RAMFUNC
+static void fault_encoder_health(uint32_t delta, bool adc_fresh) {
+    bool burst = delta >= (uint32_t)s_fault_ctx.enc_err_delta;
+    if (burst) {
+        fault_raise(APP_FAULT_ENC_READ, 0U);
+    }
+    if (!(s_fault_ctx.latched & APP_FAULT_ENC_READ) || s_fault_ctx.enc_pinned)
+        return;
+    if (app_fault_get_policy(APP_FAULT_ENC_READ) != APP_FLT_ACT_WARN) {
+        s_fault_ctx.enc_pinned = true;
+        return;
+    }
+    if (!burst && s_fault_ctx.enc_clean_ticks == APP_FAULT_ENC_CLEAN_TICKS)
+        return; /* 本次事件已恢复，新突发重新计时。 */
+
+    app_encoder_pair_stats_t pair;
+    app_encoder_get_pair_stats(&pair);
+    uint32_t samples = pair.output_sample_count - s_fault_ctx.enc_pair_last;
+    uint32_t accepted = pair.valid_pair_count - s_fault_ctx.enc_valid_last;
+    s_fault_ctx.enc_pair_last = pair.output_sample_count;
+    s_fault_ctx.enc_valid_last = pair.valid_pair_count;
+    if (delta != 0U || !adc_fresh || samples == 0U || samples != accepted
+        || (s_injected & APP_FAULT_ENC_READ) != 0U) {
+        s_fault_ctx.enc_clean_ticks = 0U;
+    } else {
+        ++s_fault_ctx.enc_clean_ticks;
+    }
+}
+
+bool app_fault_encoder_warn_recovered(void) {
+    return (s_fault_ctx.latched & APP_FAULT_ENC_READ) != 0U
+           && (s_injected & APP_FAULT_ENC_READ) == 0U && !s_fault_ctx.enc_pinned
+           && s_fault_ctx.enc_clean_ticks == APP_FAULT_ENC_CLEAN_TICKS
+           && app_fault_get_policy(APP_FAULT_ENC_READ) == APP_FLT_ACT_WARN;
+}
+
 APP_ATTR_RAMFUNC
 void app_fault_tick(void) {
     uint32_t seq;
@@ -514,9 +560,7 @@ void app_fault_tick(void) {
         fault_raise(APP_FAULT_ADC_TIMEOUT, 0U);
     }
 
-    if (delta >= (uint32_t)s_fault_ctx.enc_err_delta) {
-        fault_raise(APP_FAULT_ENC_READ, 0U);
-    }
+    fault_encoder_health(delta, s_fault_ctx.adc_stall_cnt == 0U);
 
     /* ---- 条件恢复时清除 active（latched 保持锁存；ENC_READ 为事件型仅经清除解除） ---- */
     for (uint8_t i = 0U; i < APP_FAULT_OC_COUNT; i++) {
@@ -827,7 +871,12 @@ int app_fault_inject(uint32_t code, bool on) {
 APP_ATTR_RAMFUNC
 void app_fault_raise(uint32_t code) {
     if (code != 0U) {
-        fault_raise(fault_code_bit(code), 0U);
+        /* 30 kHz FOC 连续失去换相基准与健康计数共用同一位。
+         * 即使已锁存也必须记录此来源，直到显式清故障。 */
+        uint32_t bit = fault_code_bit(code);
+        if (bit == APP_FAULT_ENC_READ)
+            s_fault_ctx.enc_pinned = true;
+        fault_raise(bit, 0U);
     }
 }
 

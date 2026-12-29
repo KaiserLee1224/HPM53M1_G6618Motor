@@ -1163,6 +1163,8 @@ float app_foc_get_iq_ref(void) { return s_i_q_ref_cmd; }
 FOC_ATTR_RAMFUNC
 app_foc_state_t app_foc_get_state(void) { return s_state; }
 
+bool app_foc_encoder_loss_latched(void) { return s_encoder_loss_latched; }
+
 bool app_foc_is_active(void) { return (s_state != APP_FOC_STATE_OFF); }
 
 void app_foc_get_snapshot(app_foc_current_snapshot_t* out) { app_foc_current_get_snapshot(out); }

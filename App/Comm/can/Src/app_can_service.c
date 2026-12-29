@@ -156,8 +156,6 @@ static void can_send_feedback(void) {
     app_motion_report_t snap;
     app_foc_current_snapshot_t current;
     const app_motor_params_t* motor = app_motor_params_current();
-    app_foc_state_t state = app_foc_get_state();
-    bool enabled = (state == APP_FOC_STATE_READY) || (state == APP_FOC_STATE_RUN);
     uint8_t data[8];
     float pos_rad = 0.0f;
     float vel_rad_s = 0.0f;
@@ -165,10 +163,20 @@ static void can_send_feedback(void) {
 
     app_motion_get_report(&snap);
     bool valid = snap.valid;
+    /* 故障、换相锁和状态取同一快照。历史健康 WARN 只影响回报，不清锁存。 */
+    uint32_t irq = intf_sys_irq_save();
+    app_foc_state_t state = app_foc_get_state();
+    uint32_t latched = app_fault_get_latched();
+    bool loss = app_foc_encoder_loss_latched();
+    bool recovered = (latched & APP_FAULT_ENC_READ) && app_fault_encoder_warn_recovered();
+    bool stall_hold = ((latched & APP_FAULT_STALL) != 0U)
+                      && (app_fault_get_policy(APP_FAULT_STALL) == APP_FLT_ACT_HOLD);
+    intf_sys_irq_restore(irq);
+    bool enabled = (state == APP_FOC_STATE_READY) || (state == APP_FOC_STATE_RUN);
     float dir = (snap.output_direction < 0.0f) ? -1.0f : 1.0f;
     /* 失效时保留本标定最后位置，仅供显示；ERR 仍明确报错，速度/力矩归零。 */
     pos_rad = foc_wrap_pm_pi(snap.shaft_rad * dir);
-    if (valid) {
+    if (valid && !loss) {
         app_foc_current_get_snapshot(&current);
         vel_rad_s = snap.speed_rad_s * dir;
         if ((motor->kt_nm_per_a > 0.0f) && (motor->reducer_ratio > 0.0f)) {
@@ -176,15 +184,24 @@ static void can_send_feedback(void) {
         }
     }
 
-    bool stall_hold = ((app_fault_get_latched() & APP_FAULT_STALL) != 0U)
-                      && (app_fault_get_policy(APP_FAULT_STALL) == APP_FLT_ACT_HOLD);
-    uint8_t err = app_can_dm_err_from_fault(app_fault_get_latched(), valid, enabled, stall_hold);
+    uint32_t reported = recovered ? latched & ~(uint32_t)APP_FAULT_ENC_READ : latched;
+    uint8_t err = app_can_dm_err_from_fault(reported, valid && !loss, enabled, stall_hold);
 
     if (app_can_dm_encode_feedback(data, s_node_id, err, pos_rad, vel_rad_s, torque_nm,
                                    can_temp_u8(ADC_CH_NTC0), can_temp_u8(ADC_CH_NTC1),
                                    NULL)
         != 8U) {
         return;
+    }
+    if (err == 0xFU) {
+        ++s_stats.err_f_count;
+        s_stats.last_f_cycle = intf_clock_get_cycle();
+        s_stats.last_f_latched = latched;
+        s_stats.last_f_quality = (uint8_t)snap.quality;
+        s_stats.last_f_valid = valid;
+        s_stats.last_f_encoder_loss = loss;
+        s_stats.last_f_stall_hold = stall_hold;
+        memcpy(s_stats.last_f_data, data, sizeof(data));
     }
     if (!valid && s_stats.invalid_feedback++ == 0U) {
         s_stats.first_invalid_cycle = intf_clock_get_cycle();

@@ -226,6 +226,8 @@ int app_foc_set_angle_source(app_foc_angle_source_t src, float theta_e_rad);
  * @return 状态枚举
  */
 app_foc_state_t app_foc_get_state(void);
+/** @brief 读取独立的换相丢失锁存；通用故障清除不代表换相已恢复。 */
+bool app_foc_encoder_loss_latched(void);
 
 /**
  * @brief 是否活动（!= OFF；供 Debug/Comm 互斥判断）

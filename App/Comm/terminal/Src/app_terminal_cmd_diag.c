@@ -29,6 +29,9 @@
 #include "app_debug_hrpwm.h"
 #include "app_debug_profiler.h"
 #include "app_encoder.h"
+#include "app_fault.h"
+#include "app_foc.h"
+#include "app_motion.h"
 #include "intf_clock.h"
 
 #include <string.h>
@@ -220,6 +223,20 @@ static int cmd_profiler(int argc, char** argv) {
     return 0;
 }
 
+/** @brief 区分反馈无效、未标定与角度有效但故障锁存。 */
+static const char* can_position_quality(app_motion_report_quality_t quality) {
+    switch (quality) {
+    case APP_MOTION_REPORT_OK: return "ok";
+    case APP_MOTION_REPORT_UNCALIBRATED: return "uncalibrated";
+    case APP_MOTION_REPORT_SAMPLE: return "sample";
+    case APP_MOTION_REPORT_DUPLICATE: return "duplicate";
+    case APP_MOTION_REPORT_VERNIER: return "vernier";
+    case APP_MOTION_REPORT_TIMING: return "timing";
+    case APP_MOTION_REPORT_STALE: return "stale";
+    default: return "invalid";
+    }
+}
+
 /**
  * @brief 命令 can：CAN 协议与看门狗状态
  *
@@ -292,6 +309,22 @@ static int cmd_can(int argc, char** argv) {
     for (unsigned i = 0; i < 8; ++i)
         csh_printf(csh, "%02X", (unsigned)proto.first_invalid_data[i]);
     csh_printf(csh, "\r\n");
+    app_motion_report_t report;
+    app_motion_get_report(&report);
+    csh_printf(csh, "     now: pos=%s latch=0x%08X loss=%u enc_recovered=%u errF=%u\r\n",
+               can_position_quality(report.quality), (unsigned)app_fault_get_latched(),
+               (unsigned)app_foc_encoder_loss_latched(), (unsigned)app_fault_encoder_warn_recovered(),
+               (unsigned)proto.err_f_count);
+    if (proto.err_f_count != 0U) {
+        csh_printf(csh, "     lastF@%u pos=%s valid=%u latch=0x%08X loss=%u hold=%u raw=",
+                   (unsigned)proto.last_f_cycle,
+                   can_position_quality((app_motion_report_quality_t)proto.last_f_quality),
+                   (unsigned)proto.last_f_valid, (unsigned)proto.last_f_latched,
+                   (unsigned)proto.last_f_encoder_loss, (unsigned)proto.last_f_stall_hold);
+        for (unsigned i = 0; i < 8; ++i)
+            csh_printf(csh, "%02X", (unsigned)proto.last_f_data[i]);
+        csh_printf(csh, "\r\n");
+    }
     return 0;
 }
 

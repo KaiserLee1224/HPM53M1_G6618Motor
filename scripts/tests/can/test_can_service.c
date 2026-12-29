@@ -21,6 +21,10 @@
 static intf_can_irq_callback_t s_irq;
 static unsigned s_pending, s_sent, s_commands;
 static bool s_valid, s_hold;
+static bool s_encoder_recovered, s_encoder_loss;
+static app_foc_state_t s_foc_state = APP_FOC_STATE_RUN;
+bool app_fault_encoder_warn_recovered(void) { return s_encoder_recovered; }
+bool app_foc_encoder_loss_latched(void) { return s_encoder_loss; }
 static unsigned s_release_count;
 static app_software_params_t s_software;
 static app_motor_params_t s_motor;
@@ -93,7 +97,7 @@ int app_fault_clear(void) { return 0; }
 void app_fault_raise(uint32_t code) { s_fault |= code; }
 bool app_fault_actions_enabled(void) { return false; }
 app_fault_action_t app_fault_get_policy(uint32_t code) { (void)code; return APP_FLT_ACT_WARN; }
-app_foc_state_t app_foc_get_state(void) { return APP_FOC_STATE_RUN; }
+app_foc_state_t app_foc_get_state(void) { return s_foc_state; }
 int app_foc_enable(void) { return 0; }
 int app_foc_request_fault_stop(uint32_t code) { (void)code; return 0; }
 void app_foc_current_get_snapshot(app_foc_current_snapshot_t* out) {
@@ -122,6 +126,18 @@ int app_motion_mit(float pos, float vel, float kp, float kd, float torque) {
 }
 int app_motion_position_limited(float pos, float vel, float torque, float limit) {
     (void)pos; (void)vel; (void)torque; (void)limit; return 0;
+}
+
+/** @brief 通过 MCAN 接收替身发送 0x123，核对节点 3 的 0x183 回报。 */
+static uint8_t feedback_node_three(void) {
+    unsigned sent = s_sent;
+    s_rx_id = 0x123;
+    s_dlc = 8;
+    s_pending = 1;
+    s_irq(3, INTF_CAN_EVENT_RX_FIFO0_NEW_MSG, NULL);
+    app_can_service_step();
+    CHECK(s_sent == sent + 1 && s_last_tx.id == 0x183 && s_last_tx.dlc == 8);
+    return s_last_tx.data[0];
 }
 
 /** @brief 单次 IRQ 后没有后续报文，余帧仍须按序送达。 */
@@ -231,5 +247,30 @@ void test_can_service(void) {
     s_irq(3,INTF_CAN_EVENT_BUS_OFF,NULL);
     app_can_service_step();
     CHECK(!s_edit);
+    app_can_service_init(3);
+    s_valid = true;
+    s_fault = APP_FAULT_ENC_READ;
+    CHECK(feedback_node_three() == 0xF3);
+    s_encoder_recovered = true;
+    CHECK(feedback_node_three() == 0x13);
+    CHECK(s_fault == APP_FAULT_ENC_READ); /* 不清历史锁存 */
+    s_foc_state = APP_FOC_STATE_OFF;
+    CHECK(feedback_node_three() == 0x03);
+    s_foc_state = APP_FOC_STATE_RUN;
+    s_valid = false;
+    CHECK(feedback_node_three() == 0xF3);
+    s_valid = true;
+    s_fault |= APP_FAULT_ADC_TIMEOUT;
+    CHECK(feedback_node_three() == 0xF3);
+    s_fault = APP_FAULT_ENC_READ | APP_FAULT_OC_TRIP;
+    CHECK(feedback_node_three() == 0xA3);
+    s_fault = 0;
+    s_encoder_loss = true; /* 即使通用故障被清除，未 OFF 前换相锁仍禁止回 OK */
+    CHECK(feedback_node_three() == 0xF3);
+    app_can_service_get_stats(&stats);
+    CHECK(stats.err_f_count == 4U && stats.invalid_feedback == 1U);
+    CHECK(stats.last_f_data[0] == 0xF3 && stats.last_f_encoder_loss);
+    CHECK(stats.last_f_latched == 0U && stats.last_f_valid);
+    CHECK(s_last_tx.data[3] == 0x7F && s_last_tx.data[4] == 0xF7 && s_last_tx.data[5] == 0xFF);
     app_can_deinit();
 }

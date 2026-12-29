@@ -244,6 +244,18 @@ typedef enum {
 /** @brief 观测一致副本 */
 void app_motion_get_snapshot(app_motion_snapshot_t* out);
 
+/** @brief 本次回报的位置质量，独立于历史命令拒绝原因。 */
+typedef enum {
+    APP_MOTION_REPORT_OK = 0,
+    APP_MOTION_REPORT_UNCALIBRATED,
+    APP_MOTION_REPORT_SAMPLE,
+    APP_MOTION_REPORT_DUPLICATE,
+    APP_MOTION_REPORT_VERNIER,
+    APP_MOTION_REPORT_TIMING,
+    APP_MOTION_REPORT_STALE,
+    APP_MOTION_REPORT_INVALID
+} app_motion_report_quality_t;
+
 /** @brief 通讯专用紧凑反馈，不将最后已知位置当作实时测量。 */
 typedef struct {
     float shaft_rad;          /**< 同一标定下最后已知单圈角，无基准为零 */
@@ -254,6 +266,7 @@ typedef struct {
     bool continuous_valid;    /**< 多圈基准有效 */
     bool active;              /**< 运动指令活动中 */
     app_motion_mode_t mode;   /**< 当前运动模式 */
+    app_motion_report_quality_t quality; /**< 与 valid 同一临界区快照 */
 } app_motion_report_t;
 
 /** @brief 原子读取通讯反馈

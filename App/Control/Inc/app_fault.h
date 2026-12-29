@@ -152,6 +152,8 @@ uint32_t app_fault_get_codes(void);
  * @return 锁存故障位图
  */
 uint32_t app_fault_get_latched(void);
+/** @brief 仅健康窗口触发的编码器 WARN 是否已连续恢复；不改变 active/latched 或动作。 */
+bool app_fault_encoder_warn_recovered(void);
 
 /**
  * @brief 首故障码

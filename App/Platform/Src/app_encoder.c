@@ -271,6 +271,7 @@ int app_encoder_get_output_raw(uint16_t* raw) {
     *raw = s_output_raw;
     return 0;
 }
+APP_ATTR_RAMFUNC
 void app_encoder_get_pair_stats(app_encoder_pair_stats_t* out) {
     if(out!=NULL) {
         uint32_t state=intf_sys_irq_save();

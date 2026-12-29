@@ -60,6 +60,37 @@ void test_fault_policy_defaults(void) {
     mock_enc_set_error_count(APP_FAULT_SETTLE_TICKS_DEFAULT + 5);
     app_fault_tick();
     CHECK(app_fault_get_latched() & APP_FAULT_ENC_READ);
+    extern void mock_pair_counts(uint32_t, uint32_t);
+    CHECK(!app_fault_encoder_warn_recovered());
+    /* 任务还在运行但双编码器未刷新：不能靠计时恢复。 */
+    for (unsigned i = 1; i <= 110; ++i) {
+        mock_set_sequence(i + 1000U);
+        app_fault_tick();
+    }
+    CHECK(!app_fault_encoder_warn_recovered());
+    /* 中间一拍无效，再从零累计。双路的绝对累计值允许不同。 */
+    for (unsigned i = 1; i <= 155; ++i) {
+        mock_set_sequence(i + 2000U);
+        mock_pair_counts(i * 30U, i * 30U - (i >= 55U ? 1U : 0U));
+        app_fault_tick();
+        CHECK(app_fault_encoder_warn_recovered() == (i == 155U));
+    }
+    CHECK(app_fault_get_latched() & APP_FAULT_ENC_READ);
+    CHECK(app_fault_get_codes() & APP_FAULT_ENC_READ);
+    app_fault_set_policy(APP_FAULT_ENC_READ, APP_FLT_ACT_TRIP);
+    CHECK(!app_fault_encoder_warn_recovered());
+    app_fault_set_policy(APP_FAULT_ENC_READ, APP_FLT_ACT_WARN);
+    mock_enc_set_error_count(APP_FAULT_SETTLE_TICKS_DEFAULT + 7U);
+    app_fault_tick();
+    CHECK(!app_fault_encoder_warn_recovered());
+    /* 即便健康告警已锁存，同一位上的 FOC 硬丢角事件仍必须升级并保持。 */
+    app_fault_raise(APP_FAULT_ENC_READ);
+    for (unsigned i = 156; i <= 300; ++i) {
+        mock_set_sequence(i + 2000U);
+        mock_pair_counts(i * 30U, i * 30U - 1U);
+        app_fault_tick();
+    }
+    CHECK(!app_fault_encoder_warn_recovered());
     mock_enc_set_error_count(0);
     setup();
 
