@@ -173,7 +173,9 @@ void app_pid_init(void) {
     app_software_params_pid_mask(0);
     s_ready = app_foc_current_is_ready();
     if (!app_pid_off() || !app_pid_read(&s_factory)) {
+        /* 无启动基线时禁止读写；不能在后续失能时拿运行期增益补作出厂值。 */
         s_ready = false;
+        s_restore_error = true;
         return;
     }
     s_applied = s_factory;

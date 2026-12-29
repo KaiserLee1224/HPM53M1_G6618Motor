@@ -26,6 +26,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "app_3phase_inverter.h"
 #include "app_adc.h"
 #include "app_analog_signal.h"
 #include "app_boot.h"
@@ -37,7 +38,6 @@
 #include "app_debug_encoder.h"
 #include "app_debug_flash.h"
 #include "app_debug_foc.h"
-#include "app_debug_inverter.h"
 #include "app_debug_rtt.h"
 #include "app_debug_uart.h"
 #include "app_encoder.h"
@@ -175,8 +175,9 @@ void app_init(void) {
     /* 8. Flash 自检（XPI NOR：属性 + 末尾扇区破坏性读写测试） */
     app_debug_flash_init();
 
-    /* 9. 三相半桥输出自检（PWM1：默认频率 / 50% 持续输出） */
-    app_debug_inverter_init();
+    /* 9. 仅配置三相桥。PID 基线采集要求 PWM 输出和栅极电源都关闭；
+     *    ADC 初始化会单独启动 PWM1 计数器，采样不需要使能桥臂。 */
+    app_3phase_inverter_init(NULL);
 
     /* 10. 故障保护（在 ADC 之前：提供 WDOG 阈值与回调） */
     app_fault_init(NULL);
@@ -236,7 +237,7 @@ void app_init(void) {
                          released ? "4-slot (CANID released)" : "5-slot (CANID kept)");
     }
 
-    /* 12. 电流零点标定（须在无电流状态：桥臂零矢量且未旋转） */
+    /* 12. 电流零点标定（须在无电流状态：桥臂关闭且未旋转） */
     if (app_analog_signal_calibrate_offsets() == 0) {
         app_debug_printf("[ADC] zero calibration: OK\r\n");
     } else {
@@ -338,7 +339,7 @@ void app_init(void) {
 
     /* 15. USB 终端最后连接（USB0 CDC 虚拟串口；CherrySH Terminal，1kHz 慢任务轮询）
      *
-     * 必须放在所有启动自检之后：flash 破坏性读写、逆变桥输出自检等会长时间
+     * 必须放在所有启动自检之后：flash 破坏性读写等会长时间
      * 关闭全局中断，若主机已开始枚举会被打断（表现为偶发"不枚举/设备描述符
      * 请求失败"，只能重插）。USB 初始化后只进入任务循环，不再有 ms 级阻塞操作。
      */

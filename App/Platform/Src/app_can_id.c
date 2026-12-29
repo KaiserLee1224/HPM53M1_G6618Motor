@@ -31,7 +31,7 @@
 #define APP_CAN_ID_INLIER_WINDOW (256U)
 /** 有效样本下限 */
 #define APP_CAN_ID_MIN_SAMPLES (5U)
-/** 上电稳定等待 [ms]：boot 期间三相桥自检仍在开关，先让 ADC1 序列稳定 */
+/** 上电稳定等待 [ms]：先让 ADC1 序列稳定 */
 #define APP_CAN_ID_SETTLE_MS (2U)
 
 /* 相邻两档中点（raw，>= 进档）：按**电压从低到高**排列，ID0 以下无阈值 */
@@ -78,7 +78,7 @@ uint8_t app_can_id_read(void) {
     uint8_t inlier_count = 0U;
     uint16_t median;
 
-    /* boot 期间三相桥自检仍在 50% 开关，CANID 是无电容的高阻网络：
+    /* CANID 是无电容的高阻网络：
      * 上电前几帧可能带离群值，先让 ADC1 序列稳定运行一段再采样。 */
     intf_clock_delay_ms(APP_CAN_ID_SETTLE_MS);
 

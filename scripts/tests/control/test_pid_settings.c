@@ -47,6 +47,43 @@ static uint32_t command(uint8_t op, uint8_t tid, uint8_t id, uint32_t data, uint
     return data;
 }
 
+/** @brief 节点 4：启动时桥带电不能记录基线；正常启动后停机可重新调参。 */
+static void test_boot_and_stop(void) {
+    g_mock_inverter_enabled = g_mock_pid_gate_on = 1;
+    startup();
+    app_can_pid_init(480000000U);
+    g_mock_inverter_enabled = g_mock_pid_gate_on = 0;
+    /* 晚到的失能不能把运行期缓存冒充出厂值；STATUS 要能区分启动失败。 */
+    CHECK(command(0x0B, 4, 0, 0, 0) == (1UL << 19));
+    command(1, 3, 0x20, 0, 7);
+    command(8, 7, 0x20, 0, 7);
+    command(2, 10, 0, 0x40, 6);
+
+    startup();
+    app_can_pid_init(480000000U);
+    CHECK(app_pid_off());
+    CHECK(command(0x0B, 4, 0, 0, 0) == 0);
+    CHECK(command(0x0C, 5, 0, 0, 0) == 0x1FF);
+    CHECK(command(1, 3, 0x20, 0, 0) == 0x42020000U); /* 速度 Kp = 32.5 */
+    CHECK(app_foc_enable() == 0);
+    CHECK(app_motion_stop() == 0);
+    CHECK(app_foc_stop_pending());
+    command(2, 9, 0, 0x40, 6);
+    for (unsigned i = 0; i < 3000 && app_foc_stop_pending(); ++i) {
+        app_foc_run_once();
+    }
+    CHECK(app_pid_off());
+    CHECK(command(8, 7, 0x20, 0, 0) == 0x42020000U);
+    int writes = g_pid_program_count;
+    CHECK(command(2, 10, 0, 0x40, 0) == 0x40); /* 位 6 是位置 Kp */
+    command(3, 10, 0x30, 0x41C00000U, 0);
+    command(4, 10, 0, 0x40, 0);
+    CHECK(command(1, 11, 0x30, 0, 0) == 0x41C00000U);
+    CHECK(command(8, 11, 0x30, 0, 0) == 0x41C80000U);
+    CHECK(command(1, 12, 0x20, 0, 0) == 0x42020000U);
+    CHECK(g_pid_program_count == writes);
+}
+
 /** @brief 事务拒绝、预写、提交、幂等、恢复与所有 9 个映射。 */
 static void test_protocol(void) {
     startup();
@@ -118,6 +155,7 @@ static void test_protocol(void) {
 
 void test_pid_settings(void) {
     mock_intf_flash_reset();
+    test_boot_and_stop();
     test_protocol();
     uint8_t* data = mock_pid_flash();
     const unsigned start = BOOT_SLOT_GAP_ADDR - BOOT_FLASH_BASE;
