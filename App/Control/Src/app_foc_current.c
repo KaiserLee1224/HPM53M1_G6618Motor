@@ -783,6 +783,8 @@ int app_foc_current_run_fresh(float theta_e_rad, float omega_e_rad_s, float i_d_
 
     bool identify_open = s_identify_voltage_cycles > 0
                          || (s_identify_capture_active && s_identify_voltage_mode);
+    const float previous_d = s_current._integ_d;
+    const float previous_q = s_current._integ_q;
     if (!identify_open
         && s_current.step(&s_current, &in, &out) != 0) {
         app_foc_current_protect_reason(APP_FOC_PROT_PI);
@@ -820,10 +822,11 @@ int app_foc_current_run_fresh(float theta_e_rad, float omega_e_rad_s, float i_d_
      * 触发 Q_CURRENT 误判（实测 150ns 即偏移 ~0.8A）。
      * vtest/诊断路径不走此处。 */
     {
-        int mod_rc;
+        float loss[3];
+        float duty_comp[3];
+        const float* compensation = NULL;
 
         if ((s_dt_comp_duty > 0.0f) && (app_foc_get_state() != APP_FOC_STATE_CALIB)) {
-            float duty_comp[3];
 
             s_i_sign_u = foc_dt_comp_sign(s_i_sign_u, i_u_a);
             s_i_sign_v = foc_dt_comp_sign(s_i_sign_v, i_v_a);
@@ -831,15 +834,28 @@ int app_foc_current_run_fresh(float theta_e_rad, float omega_e_rad_s, float i_d_
             duty_comp[0] = (float)s_i_sign_u * s_dt_comp_duty;
             duty_comp[1] = (float)s_i_sign_v * s_dt_comp_duty;
             duty_comp[2] = (float)s_i_sign_w * s_dt_comp_duty;
-            mod_rc = foc_modulation_step_comp(&mod_cfg, v_alpha, v_beta, v_bus, duty_comp, duty,
-                                              &v_scale);
-        } else {
-            mod_rc = foc_modulation_step(&mod_cfg, v_alpha, v_beta, v_bus, duty, &v_scale);
+            compensation = duty_comp;
         }
-        if (mod_rc != 0) {
+        if (foc_modulation_track(&mod_cfg, v_alpha, v_beta, v_bus, compensation,
+                                 duty, &v_scale, loss) != 0) {
             app_foc_current_protect_reason(APP_FOC_PROT_MOD);
             app_foc_current_protect();
             return -1;
+        }
+        /* 不把死区补偿本身当作饱和；只反馈零序消除后的实际钳位损失。 */
+        if (v_scale < 1.0f || loss[0] != loss[1] || loss[1] != loss[2]) {
+            if (!identify_open) {
+                float alpha, beta, loss_d, loss_q;
+                foc_clarke(loss[0], loss[1], loss[2], &alpha, &beta);
+                foc_park_sc(alpha * v_bus, beta * v_bus, s_out, c_out, &loss_d, &loss_q);
+                loss_d += (1.0f - v_scale) * out.v_d;
+                loss_q += (1.0f - v_scale) * out.v_q;
+                float bound = in.v_max;
+                float prior_d = previous_d > bound ? bound : (previous_d < -bound ? -bound : previous_d);
+                float prior_q = previous_q > bound ? bound : (previous_q < -bound ? -bound : previous_q);
+                foc_current_track_clip(&s_current, prior_d, prior_q, loss_d, loss_q);
+            }
+            out.saturated = true;
         }
     }
 

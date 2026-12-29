@@ -462,6 +462,34 @@ void test_foc_current(void) {
         CHECK_NEAR(out.v_q, 1.0f, 1e-5f);
     }
 
+    /* q 轴前馈占尽母线：无 d 轴电压损失时仍可积分，q 轴反向误差立即卸载。 */
+    {
+        foc_current_t controller;
+        foc_current_out_t out;
+        foc_current_cfg_t trial = cfg;
+        trial.kp = 0.0f;
+        trial.bemf_ff_en = 1U;
+        trial.lambda = 0.1f;
+        foc_current_ctor(&controller);
+        CHECK(controller.init(&controller, &trial) == 0);
+        controller._integ_q = 0.8f;
+        foc_current_in_t in = {.v_max = 1.0f, .i_max = 5.0f,
+            .omega_e_rad_s = 20.0f, .i_d_ref = 1.0f, .i_q_ref = -1.0f};
+        CHECK(controller.step(&controller, &in, &out) == 0);
+        CHECK(out.saturated);
+        CHECK_NEAR(controller._integ_d, trial.ki * ts, 1e-6f);
+        CHECK(controller._integ_q <= 0.8f - trial.ki * ts);
+        float before_q = controller._integ_q;
+        foc_current_track_clip(&controller, 0.0f, 0.8f, 0.25f, 0.0f);
+        CHECK_NEAR(controller._integ_d, 0.0f, 1e-6f);
+        CHECK_NEAR(controller._integ_q, before_q, 1e-6f);
+        controller.reset(&controller);
+        in.i_d_ref = 0.0f;
+        in.i_q_ref = 1.0f;
+        for (int i = 0; i < 200; ++i) controller.step(&controller, &in, &out);
+        CHECK_NEAR(controller._integ_q, 0.0f, 1e-6f);
+    }
+
     /* 非法配置：aw_decay 越界 / 非有限增益与时间常数 */
     {
         foc_current_t c7;

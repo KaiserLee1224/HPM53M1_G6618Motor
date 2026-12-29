@@ -12,6 +12,17 @@
 #include "foc_modulation.h"
 
 void test_foc_modulation(void) {
+    {
+        foc_modulation_cfg_t config = {.duty_max = 0.9f, .v_bus_min = 9.0f};
+        float duty[3], loss[3], scale;
+        const float correction[3] = {0.02f, -0.02f, 0.0f};
+        CHECK(foc_modulation_track(&config, 12.6f, 0.0f, 24.0f, correction, duty,
+                                   &scale, loss) == 0);
+        CHECK_NEAR(scale, 1.0f, 1e-6f);
+        CHECK_NEAR(loss[0], 0.01375f, 1e-6f);
+        CHECK_NEAR(loss[1], -0.01375f, 1e-6f);
+        CHECK_NEAR(loss[2], 0.0f, 1e-6f);
+    }
     foc_modulation_cfg_t cfg = {.duty_max = 0.885f, .v_bus_min = 9.0f};
     float d[3];
     float scale;

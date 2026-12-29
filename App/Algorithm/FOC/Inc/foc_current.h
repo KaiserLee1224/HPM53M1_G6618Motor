@@ -5,7 +5,7 @@
  *
  * 设计（spec §3.4）：
  *   1) 给定圆形限幅（保角）→ 2) PI → 3) 前馈（R·I / 解耦可选）
- *   → 4) 圆形电压限幅（保角）→ 5) 抗饱和（未饱和累加 / 饱和衰减 + 积分单独限幅）
+ *   → 4) 圆形电压限幅（保角）→ 5) 抗饱和（逐轴条件积分及限幅残差回算 + 积分单独限幅）
  *
  * Copyright (c) 2026 Alliance HardwareGroup
  * SPDX-License-Identifier: BSD-3-Clause
@@ -31,7 +31,7 @@ typedef struct {
     float l_d;             /**< d 轴电感 [H]（前馈模型） */
     float l_q;             /**< q 轴电感 [H]（前馈模型） */
     float lambda;          /**< 永磁磁链 [Wb]（前馈模型） */
-    float aw_decay;        /**< 饱和时积分衰减系数（0,1]；1.0 = 冻结 */
+    float aw_decay;        /**< 坏帧积分保留系数（0,1]；1−此值为逐拍回算增益 */
     float r_ohm;           /**< 相电阻 [Ω]（R·I 前馈模型） */
     uint8_t r_ff_en;       /**< R·I 前馈开关（0/1） */
     uint8_t wl_ff_en;      /**< ωL 交叉耦合前馈开关（0/1） */
@@ -152,6 +152,17 @@ struct foc_current {
  * @brief 构造对象（绑定方法并清零状态）
  */
 void foc_current_ctor(foc_current_t* self);
+
+/**
+ * @brief 对已执行 step 的同拍调制损失再做抗饱和修正，不重复积分。
+ * @param self 已初始化控制器
+ * @param previous_d 限幅到本拍母线范围的拍前 d 轴积分
+ * @param previous_q 同上，q 轴
+ * @param loss_d 调制另行损失的 d 轴电压（指令减可执行）
+ * @param loss_q 同上，q 轴
+ */
+void foc_current_track_clip(foc_current_t* self, float previous_d, float previous_q,
+                            float loss_d, float loss_q);
 
 #ifdef __cplusplus
 }

@@ -36,9 +36,9 @@ static inline float foc_max3(float a, float b, float c) {
 }
 
 FOC_ATTR_RAMFUNC
-static int foc_modulation_step_impl(const foc_modulation_cfg_t* cfg, float v_alpha, float v_beta,
+int foc_modulation_track(const foc_modulation_cfg_t* cfg, float v_alpha, float v_beta,
                                     float v_bus_v, const float duty_comp_abc[3],
-                                    float duty_abc[3], float* v_scale_out) {
+                                    float duty_abc[3], float* v_scale_out, float loss[3]) {
     float vu, vv, vw, vmax, vmin, span, span_max, scale = 1.0f, offset, inv_vbus;
 
     if ((cfg == NULL) || (duty_abc == NULL)) {
@@ -92,11 +92,13 @@ static int foc_modulation_step_impl(const foc_modulation_cfg_t* cfg, float v_alp
     }
 
     for (uint8_t i = 0U; i < 3U; i++) {
+        const float requested = duty_abc[i];
         if (duty_abc[i] > cfg->duty_max) {
             duty_abc[i] = cfg->duty_max;
         } else if (duty_abc[i] < (1.0f - cfg->duty_max)) {
             duty_abc[i] = 1.0f - cfg->duty_max;
         }
+        if (loss != NULL) loss[i] = requested - duty_abc[i];
     }
 
     if (v_scale_out != NULL) {
@@ -108,13 +110,13 @@ static int foc_modulation_step_impl(const foc_modulation_cfg_t* cfg, float v_alp
 FOC_ATTR_RAMFUNC
 int foc_modulation_step(const foc_modulation_cfg_t* cfg, float v_alpha, float v_beta,
                         float v_bus_v, float duty_abc[3], float* v_scale_out) {
-    return foc_modulation_step_impl(cfg, v_alpha, v_beta, v_bus_v, NULL, duty_abc, v_scale_out);
+    return foc_modulation_track(cfg, v_alpha, v_beta, v_bus_v, NULL, duty_abc, v_scale_out, NULL);
 }
 
 FOC_ATTR_RAMFUNC
 int foc_modulation_step_comp(const foc_modulation_cfg_t* cfg, float v_alpha, float v_beta,
                              float v_bus_v, const float duty_comp_abc[3], float duty_abc[3],
                              float* v_scale_out) {
-    return foc_modulation_step_impl(cfg, v_alpha, v_beta, v_bus_v, duty_comp_abc, duty_abc,
-                                    v_scale_out);
+    return foc_modulation_track(cfg, v_alpha, v_beta, v_bus_v, duty_comp_abc, duty_abc,
+                                    v_scale_out, NULL);
 }

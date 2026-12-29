@@ -146,6 +146,24 @@ static void foc_current_set_r_ff(foc_current_t* self, uint8_t enable) {
     self->_r_ff = (enable != 0U) ? 1U : 0U;
 }
 
+/** @brief 只阻止加深饱和的积分；回算只消耗同向存量，不让大前馈产生反向积分。 */
+static inline float track_axis(float integral, float increment, float loss, float gain) {
+    if (loss * increment > 0.0f) increment = 0.0f;
+    if (loss * integral > 0.0f) {
+        float corrected = integral - gain * loss;
+        integral = (corrected * integral > 0.0f) ? corrected : 0.0f;
+    }
+    return integral + increment;
+}
+
+FOC_ATTR_RAMFUNC
+void foc_current_track_clip(foc_current_t* self, float previous_d, float previous_q,
+                            float loss_d, float loss_q) {
+    const float gain = 1.0f - self->_aw_decay;
+    self->_integ_d = track_axis(previous_d, self->_integ_d - previous_d, loss_d, gain);
+    self->_integ_q = track_axis(previous_q, self->_integ_q - previous_q, loss_q, gain);
+}
+
 /**
  * @brief 单步
  */
@@ -244,6 +262,8 @@ static int foc_current_step(foc_current_t* self, const foc_current_in_t* in,
 
     /* 4) 圆形电压限幅（保角；常用路径仅平方比较，避免 sqrtf） */
     vmax = (foc_finite(in->v_max) && (in->v_max > 0.0f)) ? in->v_max : 0.0f;
+    const float request_d = vd;
+    const float request_q = vq;
     mag2 = vd * vd + vq * vq;
     if (mag2 > vmax * vmax) {
         mag = foc_sqrtf(mag2);
@@ -256,16 +276,21 @@ static int foc_current_step(foc_current_t* self, const foc_current_in_t* in,
     }
 
     /* 4b) 反馈不可信：强制零电压并按饱和处理（本拍积分衰减，不产生驱动） */
-    if (fb_invalid) {
+    if (fb_invalid || !foc_finite(mag2)) {
+        fb_invalid = true;
         vd = 0.0f;
         vq = 0.0f;
         saturated = true;
     }
 
-    /* 5) 抗饱和：未饱和累加 / 饱和衰减；积分单独限幅 */
+    /* 5) 正常拍不作回算；圆限幅逐轴回算，坏帧只泄放。 */
     if (!saturated) {
         self->_integ_d += self->_kits * ed;
         self->_integ_q += self->_kits * eq;
+    } else if (!fb_invalid) {
+        const float gain = 1.0f - self->_aw_decay;
+        self->_integ_d = track_axis(self->_integ_d, self->_kits * ed, request_d - vd, gain);
+        self->_integ_q = track_axis(self->_integ_q, self->_kits * eq, request_q - vq, gain);
     } else {
         self->_integ_d *= self->_aw_decay;
         self->_integ_q *= self->_aw_decay;

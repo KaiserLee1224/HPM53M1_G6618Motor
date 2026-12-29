@@ -28,6 +28,22 @@ typedef struct {
 } foc_modulation_cfg_t;
 
 /**
+ * @brief 同 foc_modulation_step_comp，另返回补偿后逐相钳位损失。
+ * @param cfg 调制配置
+ * @param v_alpha α 电压
+ * @param v_beta β 电压
+ * @param v_bus_v 母线电压
+ * @param duty_comp_abc 可选三相补偿
+ * @param duty_abc 最终占空比
+ * @param v_scale_out 可选矢量缩放
+ * @param loss 可选钳位前减钳位后占空比，不含矢量缩放损失
+ * @return 0 成功，-1 输入无效
+ */
+int foc_modulation_track(const foc_modulation_cfg_t* cfg, float v_alpha, float v_beta,
+                         float v_bus_v, const float duty_comp_abc[3], float duty_abc[3],
+                         float* v_scale_out, float loss[3]);
+
+/**
  * @brief 单步调制：αβ 电压 → 三相占空比
  * @param cfg 配置
  * @param v_alpha α 轴电压 [V]
