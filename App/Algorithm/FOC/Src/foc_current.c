@@ -203,8 +203,12 @@ static int foc_current_step(foc_current_t* self, const foc_current_in_t* in,
         } else if (id_ref < -imax) {
             id_ref = -imax;
         }
-        iq_limit = imax * imax - id_ref * id_ref;
-        iq_limit = (iq_limit > 0.0f) ? foc_sqrtf(iq_limit) : 0.0f;
+        /* 常规转矩、速度和位置模式 Id*=0，精确退化为一维限幅。 */
+        iq_limit = imax;
+        if (id_ref != 0.0f) {
+            float remaining = imax * imax - id_ref * id_ref;
+            iq_limit = remaining > 0.0f ? foc_sqrtf(remaining) : 0.0f;
+        }
         if (iq_ref > iq_limit) {
             iq_ref = iq_limit;
         } else if (iq_ref < -iq_limit) {

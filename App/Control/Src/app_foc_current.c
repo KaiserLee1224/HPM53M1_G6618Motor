@@ -671,9 +671,11 @@ void app_foc_current_protect(void) {
 }
 
 /* 分段耗时观测（Ozone/RTT；cycle） */
+#if defined(APP_FOC_PROFILE_STAGES)
 volatile uint32_t g_foc_cyc_read __attribute__((section(".noncacheable.bss")));
 volatile uint32_t g_foc_cyc_pi __attribute__((section(".noncacheable.bss")));
 volatile uint32_t g_foc_cyc_mod __attribute__((section(".noncacheable.bss")));
+#endif
 
 float app_foc_current_get_v_scale(void) {
     return g_foc_current_snapshot.v_scale;
@@ -687,8 +689,10 @@ APP_ATTR_RAMFUNC /* 30kHz 电流环主体（ADC0 PMT ISR） */
 int app_foc_current_run_fresh(float theta_e_rad, float omega_e_rad_s, float i_d_ref, float i_q_ref,
                               float i_u_a, float i_v_a, float i_w_a, float v_bus_v,
                               float duty_abc_out[3], bool* saturated_out) {
+#if defined(APP_FOC_PROFILE_STAGES)
     uint32_t t_entry = intf_clock_get_cycle();
     uint32_t t_pi = 0U;
+#endif
     const app_software_params_t* software = app_software_params_current();
     foc_current_in_t in = {0};
     foc_current_out_t out = {0};
@@ -703,7 +707,9 @@ int app_foc_current_run_fresh(float theta_e_rad, float omega_e_rad_s, float i_d_
     }
 
     v_bus = v_bus_v;
+#if defined(APP_FOC_PROFILE_STAGES)
     g_foc_cyc_read = intf_clock_get_cycle() - t_entry;
+#endif
     if (!foc_finite(v_bus) || (v_bus < APP_FOC_V_BUS_MIN_V)) {
         app_foc_current_protect_reason(APP_FOC_PROT_VBUS);
         app_foc_current_protect();
@@ -711,31 +717,26 @@ int app_foc_current_run_fresh(float theta_e_rad, float omega_e_rad_s, float i_d_
     }
 
     duty_max = app_foc_effective_duty_max(software);
+#if defined(APP_FOC_PROFILE_STAGES)
     t_pi = intf_clock_get_cycle();
+#endif
 
-    /* 增益/前馈热更新（live 参数） */
-    s_current.set_gains(&s_current, software->control.current_loop.kp,
-                        software->control.current_loop.ki);
-    s_current._kd = s_identify_trial_active ? 0.0f : s_current_kd;
-    if (s_identify_trial_active)
-        s_current.set_gains(&s_current, s_identify_kp, s_identify_ki);
-    s_current.set_decoupling(&s_current, software->control.current_loop.decoupling_en);
-    s_current.set_wl_ff(&s_current,
-                        (software->control.current_loop.decoupling_en != 0U
-                         || software->current_ff.wl_en != 0U) ? 1U : 0U);
-    s_current.set_bemf_ff(&s_current,
-                          (software->control.current_loop.decoupling_en != 0U
-                           || software->current_ff.bemf_en != 0U) ? 1U : 0U);
-    {
-        /* 启用位只看用户开关；电阻值由 set_model 缓存，非法 param 不应把已验证模型
-         * 的 R·I 前馈静默关掉（reload 失败时保留旧模型）。 */
-        uint8_t r_ff = (software->current_ff.r_en != 0U) ? 1U : 0U;
-
-        if (s_identify_r_ff_override_active) {
-            r_ff = s_identify_r_ff_override ? 1U : 0U;
-        }
-        s_current.set_r_ff(&s_current, r_ff);
+    /* live 语义不变：读取本拍有效值，试验优先；未变化时不间接调用 setter。 */
+    float kp = s_identify_trial_active ? s_identify_kp : software->control.current_loop.kp;
+    float ki = s_identify_trial_active ? s_identify_ki : software->control.current_loop.ki;
+    if (kp != s_current._kp || ki != s_current._ki) {
+        s_current.set_gains(&s_current, kp, ki);
     }
+    s_current._kd = s_identify_trial_active ? 0.0f : s_current_kd;
+    uint8_t coupled = software->control.current_loop.decoupling_en != 0U;
+    uint8_t wl = coupled || software->current_ff.wl_en;
+    uint8_t bemf = coupled || software->current_ff.bemf_en;
+    uint8_t resistive = s_identify_r_ff_override_active ? s_identify_r_ff_override
+                                                      : software->current_ff.r_en != 0U;
+    if (coupled != s_current._decouple) s_current.set_decoupling(&s_current, coupled);
+    if (wl != s_current._wl_ff) s_current.set_wl_ff(&s_current, wl);
+    if (bemf != s_current._bemf_ff) s_current.set_bemf_ff(&s_current, bemf);
+    if (resistive != s_current._r_ff) s_current.set_r_ff(&s_current, resistive);
 
     /* Clarke → Park（同一 θ 的 sincos 复用于反 Park） */
     foc_clarke(i_u_a, i_v_a, i_w_a, &i_alpha, &i_beta);
@@ -817,7 +818,9 @@ int app_foc_current_run_fresh(float theta_e_rad, float omega_e_rad_s, float i_d_
         out.saturated = abs_v_d > in.v_max;
         if (out.saturated) out.v_d = (out.v_d < 0.0f) ? -in.v_max : in.v_max;
     }
+#if defined(APP_FOC_PROFILE_STAGES)
     g_foc_cyc_pi = intf_clock_get_cycle() - t_pi;
+#endif
 
     /* 反 Park 使用采样到输出的延迟补偿角；Park 仍用采样角 */
     theta_e_out = foc_angle_advance(theta_e_rad, omega_e_rad_s, s_output_delay_s);
@@ -869,7 +872,9 @@ int app_foc_current_run_fresh(float theta_e_rad, float omega_e_rad_s, float i_d_
         }
     }
 
+#if defined(APP_FOC_PROFILE_STAGES)
     g_foc_cyc_mod = intf_clock_get_cycle() - t_pi - g_foc_cyc_pi;
+#endif
 
     if (app_3phase_inverter_set_duty_abc(duty[0], duty[1], duty[2]) != 0) {
         app_foc_current_protect_reason(APP_FOC_PROT_DUTY);
@@ -886,17 +891,8 @@ int app_foc_current_run_fresh(float theta_e_rad, float omega_e_rad_s, float i_d_
         *saturated_out = out.saturated;
     }
 
-    /* 反馈非有限：控制已按"反馈不可信"零电压处理，快照标记不可信并计故障 */
-    {
-        bool fb_ok = foc_finite(in.i_d_a) && foc_finite(in.i_q_a);
-
-        g_foc_current_snapshot.valid = fb_ok;
-        if (!fb_ok) {
-            g_foc_current_snapshot.fault_count++;
-        }
-    }
-
-
+    /* Park 后已拒绝非有限电流；此处仅发布成功提交的结果。 */
+    g_foc_current_snapshot.valid = true;
     g_foc_current_snapshot.theta_e_rad = theta_e_rad;
     g_foc_current_snapshot.omega_e_rad_s = omega_e_rad_s;
     {
@@ -913,8 +909,8 @@ int app_foc_current_run_fresh(float theta_e_rad, float omega_e_rad_s, float i_d_
                 : 0.0f;
         g_foc_current_snapshot.speed_out_valid = false; /* P0-B observer 有效时由 app_foc 置位 */
     }
-    g_foc_current_snapshot.i_d_a = foc_finite(in.i_d_a) ? in.i_d_a : 0.0f;
-    g_foc_current_snapshot.i_q_a = foc_finite(in.i_q_a) ? in.i_q_a : 0.0f;
+    g_foc_current_snapshot.i_d_a = in.i_d_a;
+    g_foc_current_snapshot.i_q_a = in.i_q_a;
     /* 慢平均（30kHz 采样）：终端单拍瞬时值无意义（PI 尚未响应） */
     s_i_d_avg += APP_FOC_CURRENT_AVG_ALPHA * (g_foc_current_snapshot.i_d_a - s_i_d_avg);
     s_i_q_avg += APP_FOC_CURRENT_AVG_ALPHA * (g_foc_current_snapshot.i_q_a - s_i_q_avg);
@@ -931,8 +927,8 @@ int app_foc_current_run_fresh(float theta_e_rad, float omega_e_rad_s, float i_d_
     g_foc_current_snapshot.v_scale = v_scale;
     g_foc_current_snapshot.saturated = out.saturated;
     g_foc_current_snapshot.voltage_max_v=in.v_max;
-    g_foc_current_snapshot.voltage_utilization=
-        foc_sqrtf(out.v_d*out.v_d+out.v_q*out.v_q)/in.v_max;
+    g_foc_current_snapshot.voltage_utilization =
+        foc_sqrtf(out.v_d * out.v_d + out.v_q * out.v_q) / in.v_max;
     if (g_foc_current_snapshot.valid && out.saturated)
         g_foc_current_snapshot.saturated_count++;
     if (g_foc_current_snapshot.valid) {

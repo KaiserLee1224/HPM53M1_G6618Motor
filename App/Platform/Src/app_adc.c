@@ -121,7 +121,7 @@ static volatile uint16_t s_raw_codes[ADC_CH_COUNT];
 static volatile uint32_t s_valid_mask;
 static volatile uint32_t s_sequence;
 static bool s_initialized;
-static uint16_t s_full_scale_code = 65535U;
+static float s_volts_per_code = (INTF_ADC_DEFAULT_VREF_MV / 1000.0f) / 65535.0f;
 static app_adc_cfg_t s_adc_cfg;
 static void (*s_current_hook)(void); /**< 电流环钩子（ADC0 PMT ISR 内调用） */
 
@@ -291,7 +291,8 @@ void app_adc_init(const app_adc_cfg_t* cfg) {
         }
     }
 
-    s_full_scale_code = (uint16_t)((1UL << s_adc_cfg.resolution) - 1UL);
+    s_volts_per_code = (INTF_ADC_DEFAULT_VREF_MV / 1000.0f)
+                       / (float)((1UL << s_adc_cfg.resolution) - 1UL);
 
     hpm_adc_driver_register();
     hpm_trgm_driver_register();
@@ -405,7 +406,7 @@ bool app_adc_is_valid(void) {
 
 APP_ATTR_RAMFUNC
 float app_adc_code_to_volts(uint16_t code) {
-    return ((float)code * (INTF_ADC_DEFAULT_VREF_MV / 1000.0f)) / (float)s_full_scale_code;
+    return (float)code * s_volts_per_code;
 }
 
 void app_adc_slow_process(void) {

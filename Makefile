@@ -65,9 +65,9 @@ LAST_BUILD_LOG := $(BUILD_DIR)/last_build.log
 # Optimization level (separate Debug/Release)
 # Usage: make build OPT_LEVEL_DBG=-Og OPT_LEVEL_REL=-Ofast
 # Debug:  -Og (default: debuggable + FOC ISR real-time budget; -O0 too slow for 25kHz loop)
-# Release: -Og preserves the verified ILM layout; re-run layout checks after any override.
+# Release: -O3, strict floating point. Validate .fast placement and cross-segment calls.
 OPT_LEVEL_DBG ?= -Og
-OPT_LEVEL_REL ?= -Og
+OPT_LEVEL_REL ?= -O3
 
 # Extra app-level preprocessor defines (e.g. -DAPP_BENCH_DEBUG_MODE=1 for
 # bench-only debug builds that bypass USB/terminal). Empty = normal build.

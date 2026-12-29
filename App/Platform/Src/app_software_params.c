@@ -76,6 +76,8 @@ int app_software_params_store(void) {
     return rc;
 }
 
+/* 隔离冷启动 Flash 读写，禁止 -O3 内联进 ISR 的参数单例访问器。 */
+__attribute__((noinline))
 void app_software_params_init(void) {
     app_software_params_load(&s_software_params_current);
     s_software_params_initialized = true;

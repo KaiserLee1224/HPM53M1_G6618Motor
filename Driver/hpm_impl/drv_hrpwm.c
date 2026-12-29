@@ -1554,6 +1554,8 @@ static int hrpwm_config_phase_limit(const intf_hrpwm_phase_limit_t* limit) {
  * @param delay_ns 延时 [ns]
  * @return tick 数
  */
+/* 保留低频配置边界，避免 -O3 把 64 位除法拉进 .fast 包装器。 */
+__attribute__((noinline))
 static uint32_t hrpwm_delay_ns_to_ticks(uint8_t inst, uint32_t delay_ns) {
     uint32_t clock_hz = clock_get_frequency(s_hrpwm_instances[inst].clock_name);
 

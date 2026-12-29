@@ -49,6 +49,15 @@ find_package(hpm-sdk REQUIRED HINTS $ENV{HPM_SDK_BASE})
 project(user_app)
 
 # HPM SDK 在 CMAKE_C_FLAGS_RELEASE 后追加 -O3；让工程指定的优化档最后生效。
+# Release 保留布局守卫命名的静态函数副本，不阻止 -O3 内联，也不放宽 ILM 校验。
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    set_property(SOURCE
+        App/Algorithm/Src/algo_rms.c App/Algorithm/Src/algo_mit.c
+        App/Control/Src/app_fault.c App/Control/Src/app_foc.c
+        App/Platform/Src/app_analog_signal.c
+        Driver/hpm_impl/drv_gpio.c Driver/hpm_impl/drv_flash.c
+        APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-fkeep-static-functions>")
+endif()
 if(G6618_RELEASE_OPT)
     sdk_compile_options("$<$<CONFIG:Release>:${G6618_RELEASE_OPT}>")
 endif()

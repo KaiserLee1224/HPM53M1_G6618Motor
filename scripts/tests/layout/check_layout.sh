@@ -75,6 +75,15 @@ SYMBOLS=(
     get_gpio_port_index
     adc_wdog_reenable
     app_foc_isr_step
+    app_foc_current_run_fresh
+    foc_current_step
+    foc_current_track_clip
+    foc_modulation_track
+    app_3phase_inverter_set_duty_abc
+    app_hrpwm_set_three
+    intf_hrpwm_set_three
+    hrpwm_set_three
+    app_motion_tick
     app_motion_step
     flash_read_impl
     flash_program_impl
