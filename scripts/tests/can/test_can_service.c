@@ -112,7 +112,7 @@ void app_motion_get_report(app_motion_report_t* out) {
                                   .mode=APP_MOTION_MODE_POSITION, .shaft_rad=1, .output_direction=1, .speed_rad_s=2};
 }
 int app_motion_speed(float value) {
-    CHECK(value == (float)(13U - s_commands));
+    CHECK(value == (s_commands < 13U ? (float)(13U - s_commands) : 1.0f));
     s_commands++;
     return 0;
 }
@@ -183,9 +183,14 @@ void test_can_service(void) {
     app_can_service_step();
     CHECK((s_fault & APP_FAULT_COMM_TIMEOUT) != 0U);
     CHECK(s_commands == 13 && !s_pending);
-    /* CDC 晚于 CAN，跨 32 位周期回绕；坏帧不能刷新 CDC 的时间戳。 */
+    /* 合法控制帧跨 32 位周期回绕；坏帧不能刷新时间戳。 */
     s_now = UINT32_MAX - 1000U;
-    app_can_service_feed_watchdog();
+    s_rx_id = 0x131;
+    s_dlc = 4;
+    s_pending = 1;
+    s_irq(3, INTF_CAN_EVENT_RX_FIFO0_NEW_MSG, NULL);
+    app_can_service_step();
+    CHECK(app_can_service_watchdog_armed());
     s_fault = 0;
     s_now += 47999999U;
     s_rx_id = 0x151;
@@ -230,7 +235,14 @@ void test_can_service(void) {
     CHECK(s_sent==sent+1 && s_last_tx.id==0x1b1 && s_last_tx.dlc==8);
     CHECK(!memcmp(s_last_tx.data,(uint8_t[]){0x81,17,0x20,0,0,0,2,0x42},8));
     s_fault=0;
-    app_can_service_feed_watchdog();
+    s_rx_id = 0x131;
+    s_dlc = 4;
+    s_pending = 1;
+    s_irq(3, INTF_CAN_EVENT_RX_FIFO0_NEW_MSG, NULL);
+    app_can_service_step();
+    CHECK(app_can_service_watchdog_armed());
+    s_rx_id = 0x1a1;
+    s_dlc = 8;
     s_now+=47999999U;
     s_pending=1;
     s_irq(3,INTF_CAN_EVENT_RX_FIFO0_NEW_MSG,NULL);

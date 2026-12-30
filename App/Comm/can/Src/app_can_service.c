@@ -91,7 +91,7 @@ static bool can_rx_isr_hook(uint32_t id, const uint8_t* data, uint8_t len, uint3
     if (app_can_dm_payload_valid(type, data, len)) {
         uint32_t now = intf_clock_get_cycle();
         uint32_t age = now - irq_cycle;
-        /* 旧批次不可倒写更新的 CDC 喂狗时间。 */
+        /* 旧批次不可倒写更新的 CAN 控制时间。 */
         if (!can_expired(age) && (!s_wd_armed || age <= now - s_last_control_cycles)) {
             s_last_control_cycles = irq_cycle;
             s_wd_armed = true;
@@ -99,14 +99,6 @@ static bool can_rx_isr_hook(uint32_t id, const uint8_t* data, uint8_t len, uint3
         }
     }
     return true;
-}
-
-void app_can_service_feed_watchdog(void) {
-    uint32_t state = intf_sys_irq_save();
-    s_last_control_cycles = intf_clock_get_cycle();
-    s_wd_armed = true;
-    s_wd_fired = false;
-    intf_sys_irq_restore(state);
 }
 
 /** @brief RX 回调（任务上下文）：只入队 */

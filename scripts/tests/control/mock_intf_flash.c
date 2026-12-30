@@ -19,6 +19,7 @@
 static uint8_t s_data[MOCK_SECTOR_SIZE * MOCK_SECTOR_COUNT];
 
 int g_pid_program_count;
+int g_mock_stale_sector;
 int g_pid_read_fail;
 int g_pid_write_fail;
 uint8_t* mock_pid_flash(void) { return s_data; }
@@ -42,6 +43,7 @@ static int mock_program(uint32_t addr, const void* buf, size_t len) {
     /* 模拟 NOR page program：一次调用不得跨 256B page。 */
     if (((addr - MOCK_FLASH_BASE) % MOCK_PAGE_SIZE) + len > MOCK_PAGE_SIZE) return -1;
     if (g_pid_write_fail) return -1;
+    if (g_mock_stale_sector) return 0;
     ++g_pid_program_count;
     memcpy(&s_data[addr - MOCK_FLASH_BASE], buf, len);
     return 0;
@@ -50,6 +52,7 @@ static int mock_program(uint32_t addr, const void* buf, size_t len) {
 static int mock_erase(uint32_t addr) {
     if (addr < MOCK_FLASH_BASE
         || (addr - MOCK_FLASH_BASE) + MOCK_SECTOR_SIZE > sizeof(s_data)) return -1;
+    if (g_mock_stale_sector) return 0;
     memset(&s_data[addr - MOCK_FLASH_BASE], 0xFF, MOCK_SECTOR_SIZE);
     return 0;
 }

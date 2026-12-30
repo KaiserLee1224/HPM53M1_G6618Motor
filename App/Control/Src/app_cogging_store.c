@@ -13,6 +13,8 @@
 
 #include "app_cold_ram.h"
 #include "app_foc.h"
+#include "app_3phase_inverter.h"
+#include "app_fault.h"
 #include "intf_flash.h"
 
 #include <stddef.h>
@@ -107,13 +109,19 @@ int app_cogging_store_load(void) {
     return app_cogging_set_tables(&s_loaded_tables);
 }
 
+/** @brief 逻辑停机和功率级实际关断必须同时成立。 */
+static bool cogging_store_idle(void) {
+    return app_foc_get_state() == APP_FOC_STATE_OFF && !app_foc_stop_pending()
+           && !app_3phase_inverter_is_enabled() && !app_3phase_inverter_gate_power_is_on();
+}
+
 int app_cogging_store_save(void) {
     const intf_flash_t* flash = NULL;
     uint32_t address = 0U;
     const app_cogging_tables_t* tables = app_cogging_get_tables();
 
     if ((tables == NULL) || (!tables->rotor_valid && !tables->output_valid)
-        || (app_foc_get_state() != APP_FOC_STATE_OFF) || app_foc_stop_pending()
+        || !cogging_store_idle()
         || (cogging_sector(&flash, &address) != 0)) {
         return -1;
     }
@@ -134,9 +142,11 @@ int app_cogging_store_save(void) {
     s_record.crc32 = 0U;
     s_record.crc32 = cogging_crc32((const uint8_t*)&s_record, sizeof(s_record));
 
+    const uint32_t expected_crc = s_record.crc32;
     if (flash->erase_sector(address) != 0) {
         return -1;
     }
+    app_fault_encoder_storage_checkpoint();
     /* 与 app_param_store 一致：按 256B 槽/页提交，避免 ROM API 一次
      * 跨 page 写大块。整条记录一次 program 在本板曾导致 save 卡死。 */
     const uint8_t* src = (const uint8_t*)&s_record;
@@ -145,9 +155,10 @@ int app_cogging_store_save(void) {
         uint32_t chunk = (remaining > APP_COGGING_STORE_PROGRAM_CHUNK)
                              ? APP_COGGING_STORE_PROGRAM_CHUNK
                              : remaining;
-        if (flash->program(address + offset, src + offset, chunk) != 0) {
+        if (!cogging_store_idle() || flash->program(address + offset, src + offset, chunk) != 0) {
             return -1;
         }
+        app_fault_encoder_storage_checkpoint();
     }
     /* 回读校验：防止 flash 编程静默失败。 */
     memset(&s_record, 0, sizeof(s_record));
@@ -160,14 +171,14 @@ int app_cogging_store_save(void) {
     uint32_t saved_crc = s_record.crc32;
     s_record.crc32 = 0U;
     uint32_t verify_crc = cogging_crc32((const uint8_t*)&s_record, sizeof(s_record));
-    return (verify_crc == saved_crc) ? 0 : -1;
+    return (verify_crc == saved_crc && saved_crc == expected_crc) ? 0 : -1;
 }
 
 int app_cogging_store_clear(void) {
     const intf_flash_t* flash = NULL;
     uint32_t address = 0U;
 
-    if ((app_foc_get_state() != APP_FOC_STATE_OFF) || app_foc_stop_pending()
+    if (!cogging_store_idle()
         || (cogging_sector(&flash, &address) != 0)) {
         return -1;
     }

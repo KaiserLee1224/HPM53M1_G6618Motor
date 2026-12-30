@@ -57,7 +57,19 @@ void test_fault_policy_defaults(void) {
         app_fault_tick();
         CHECK(!(app_fault_get_latched() & APP_FAULT_ENC_READ));
     }
+    /* 同一次 IO 任务里分开的两组错误，必须有新鲜样本才能分窗。 */
+    extern bool g_mock_storage_fresh;
+    g_mock_storage_fresh = true;
+    mock_enc_set_error_count(APP_FAULT_SETTLE_TICKS_DEFAULT + 4);
+    app_fault_encoder_storage_checkpoint();
     mock_enc_set_error_count(APP_FAULT_SETTLE_TICKS_DEFAULT + 5);
+    app_fault_tick();
+    CHECK(!(app_fault_get_latched() & APP_FAULT_ENC_READ));
+    g_mock_storage_fresh = false;
+    mock_enc_set_error_count(APP_FAULT_SETTLE_TICKS_DEFAULT + 6);
+    app_fault_encoder_storage_checkpoint();
+    mock_enc_set_error_count(APP_FAULT_SETTLE_TICKS_DEFAULT + 7);
+    app_fault_encoder_storage_checkpoint();
     app_fault_tick();
     CHECK(app_fault_get_latched() & APP_FAULT_ENC_READ);
     extern void mock_pair_counts(uint32_t, uint32_t);
@@ -80,7 +92,7 @@ void test_fault_policy_defaults(void) {
     app_fault_set_policy(APP_FAULT_ENC_READ, APP_FLT_ACT_TRIP);
     CHECK(!app_fault_encoder_warn_recovered());
     app_fault_set_policy(APP_FAULT_ENC_READ, APP_FLT_ACT_WARN);
-    mock_enc_set_error_count(APP_FAULT_SETTLE_TICKS_DEFAULT + 7U);
+    mock_enc_set_error_count(APP_FAULT_SETTLE_TICKS_DEFAULT + 9U);
     app_fault_tick();
     CHECK(!app_fault_encoder_warn_recovered());
     /* 即便健康告警已锁存，同一位上的 FOC 硬丢角事件仍必须升级并保持。 */

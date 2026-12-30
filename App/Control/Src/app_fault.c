@@ -19,6 +19,7 @@
 #include "app_hardware_params.h"
 #include "app_software_params.h"
 #include "intf_sys.h"
+#include "intf_clock.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -452,6 +453,31 @@ bool app_fault_encoder_warn_recovered(void) {
            && (s_injected & APP_FAULT_ENC_READ) == 0U && !s_fault_ctx.enc_pinned
            && s_fault_ctx.enc_clean_ticks == APP_FAULT_ENC_CLEAN_TICKS
            && app_fault_get_policy(APP_FAULT_ENC_READ) == APP_FLT_ACT_WARN;
+}
+
+void app_fault_encoder_storage_checkpoint(void) {
+    /* 齿槽表和 fault_tick 共用 IO 任务。多页擦写暂停 tick，不能把间隔数毫秒
+     * 的孤立失样相加当作 1 ms 突发。只切分低于阈值、已证实恢复的 WARN 窗口；
+     * 既有锁存、策略升级、突发或未恢复的错误原样留给下一次 tick。 */
+    uint32_t errors = app_encoder_get_error_count(APP_ENCODER_ROTOR)
+                    + app_encoder_get_error_count(APP_ENCODER_OUTPUT);
+    uint32_t delta = errors - s_fault_ctx.enc_err_last;
+    if (!s_ready || delta == 0U || delta >= s_fault_ctx.enc_err_delta
+        || (s_fault_ctx.latched | s_injected) != 0U
+        || app_fault_get_policy(APP_FAULT_ENC_READ) != APP_FLT_ACT_WARN) {
+        return;
+    }
+    app_encoder_pair_stats_t before, after;
+    app_encoder_get_pair_stats(&before);
+    intf_clock_delay_ms(2U); /* ROM 调用已返回，保持开中断，只在错帧时等待。 */
+    app_encoder_get_pair_stats(&after);
+    uint32_t samples = after.output_sample_count - before.output_sample_count;
+    uint32_t latest = app_encoder_get_error_count(APP_ENCODER_ROTOR)
+                    + app_encoder_get_error_count(APP_ENCODER_OUTPUT);
+    if (errors == latest && samples >= 30U
+        && samples == after.valid_pair_count - before.valid_pair_count) {
+        s_fault_ctx.enc_err_last = errors;
+    }
 }
 
 APP_ATTR_RAMFUNC

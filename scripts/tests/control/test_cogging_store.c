@@ -14,6 +14,10 @@
 void mock_intf_flash_reset(void);
 uint8_t* mock_intf_flash_data(void);
 
+extern int g_mock_inverter_enabled, g_mock_pid_gate_on, g_mock_stale_sector;
+static unsigned s_checkpoints;
+void app_fault_encoder_storage_checkpoint(void) { ++s_checkpoints; }
+
 void test_cogging_store(void) {
     app_cogging_tables_t tables = {0};
 
@@ -37,7 +41,21 @@ void test_cogging_store(void) {
     tables.output_stats.valid = true;
 
     CHECK(app_cogging_set_tables(&tables) == 0);
+    g_mock_pid_gate_on = 1;
+    CHECK(app_cogging_store_save() != 0);
+    CHECK(app_cogging_store_clear() != 0);
+    g_mock_pid_gate_on = 0;
+    g_mock_inverter_enabled = 1;
+    CHECK(app_cogging_store_save() != 0);
+    g_mock_inverter_enabled = 0;
     CHECK(app_cogging_store_save() == 0);
+    CHECK(s_checkpoints >= 3U);
+    g_mock_stale_sector = 1;
+    tables.rotor[0]++;
+    CHECK(app_cogging_set_tables(&tables) == 0);
+    CHECK(app_cogging_store_save() != 0); /* 回读旧表自身 CRC 仍有效 */
+    tables.rotor[0]--;
+    g_mock_stale_sector = 0;
     app_cogging_clear_tables();
     CHECK(app_cogging_store_load() == 0);
     const app_cogging_tables_t* active = app_cogging_get_tables();

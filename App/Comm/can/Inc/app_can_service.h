@@ -41,14 +41,6 @@ void app_can_service_step(void);
  */
 void app_can_service_suspend_watchdog(bool suspend);
 
-/**
- * @brief 由非 CAN 源喂通信看门狗（当前：USB 终端输入）
- *
- * 语义：CAN 控制帧（RX ISR）与 USB 终端输入共享同一时间戳与超时判据，
- * 后到者刷新；任一源活跃即保持。
- */
-void app_can_service_feed_watchdog(void);
-
 /** @brief 看门狗是否已 arm（收到首个有效控制帧后为 true） */
 bool app_can_service_watchdog_armed(void);
 

@@ -155,6 +155,9 @@ uint32_t app_fault_get_latched(void);
 /** @brief 仅健康窗口触发的编码器 WARN 是否已连续恢复；不改变 active/latched 或动作。 */
 bool app_fault_encoder_warn_recovered(void);
 
+/** @brief 仅供已确认断桥的 IO 任务在两次阻塞式 XPI 操作之间调用；不清故障。 */
+void app_fault_encoder_storage_checkpoint(void);
+
 /**
  * @brief 首故障码
  * @return 首故障码（单个位；0 = 无）

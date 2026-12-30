@@ -81,6 +81,13 @@ void mock_pair_counts(uint32_t produced, uint32_t accepted) {
     s_pairs.output_sample_count = produced;
     s_pairs.valid_pair_count = accepted;
 }
+bool g_mock_storage_fresh;
+void intf_clock_delay_ms(uint32_t ms) {
+    if (g_mock_storage_fresh) {
+        s_pairs.output_sample_count += ms * 30U;
+        s_pairs.valid_pair_count += ms * 30U;
+    }
+}
 static uint32_t s_mock_enc_err;
 uint32_t app_encoder_get_error_count(app_encoder_id_t id) {
     (void)id;
