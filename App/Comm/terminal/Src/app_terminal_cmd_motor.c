@@ -216,6 +216,9 @@ static void cal_encoder_emit_result(const app_motor_identify_result_t* result) {
                           (double)(result->offset_end_rad * CAL_ENCODER_RAD_TO_DEG),
                           (double)result->direction, (double)result->quality,
                           (double)(result->ratio_err * 100.0f));
+    app_terminal_cmd_emit("    rotor: errors=%lu jumps=%lu held=%lu issue=%lu\r\n",
+                          (unsigned long)result->rotor_errors, (unsigned long)result->rotor_jumps,
+                          (unsigned long)result->skipped_samples, (unsigned long)result->encoder_issue);
     app_terminal_cmd_emit("    fwd=%.2f rev=%.2f deg (hyst=%.2f)  probe=%+.2f/%+.2f deg "
                           "(i=%.1fA)  resid mean/max=%.2f/%.2f deg  drift=%.1f deg/s  "
                           "i_peak=%.2f A  t=%.1f s\r\n",

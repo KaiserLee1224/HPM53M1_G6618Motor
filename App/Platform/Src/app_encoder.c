@@ -410,6 +410,10 @@ int app_encoder_get_rotor_snapshot(app_encoder_rotor_snapshot_t* out) {
     }
     /* 任务上下文读者：8 次有界重试（写者 = ADC0 ISR 同步采样，可在读期间发布） */
     coherent = algo_encoder_snapshot_read(&s_rotor_snap, intf_clock_get_cycle(), &sample, 8U);
+    /* 复制期间 ADC ISR 可发布更新；不可用读取前的时钟减去更新后的时间戳。 */
+    if (coherent) {
+        sample.age_cycles = intf_clock_get_cycle() - sample.timestamp_cycles;
+    }
     app_encoder_fill_snapshot(&sample, out);
     if (!coherent) {
         out->valid = false; /* 未取到一致快照：消费方不得使用 */

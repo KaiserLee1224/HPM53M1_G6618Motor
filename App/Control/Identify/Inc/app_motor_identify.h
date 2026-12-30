@@ -5,7 +5,7 @@
  *
  * 隔离契约（方案 A：模块隔离，共享电流环）：
  *   - 只在 1kHz 任务上下文执行（app_motor_identify_run_once，空闲时为空操作）；
- *     不进 25kHz ISR，FOC 主环路不感知校准算法；
+ *     不进 30kHz ISR，FOC 主环路不感知校准算法；
  *   - 只经 app_foc 校准端口借用电流环：begin → 强制角 i_d 激励（id_encoder 扫描）
  *     → 试用零点闭环验证（i_d 锁定 + i_q 探针）→ end（运行零点恢复）；
  *   - 只读编码器快照与 FOC 电流快照；
@@ -61,7 +61,7 @@ typedef struct {
     float quality;            /**< 质量 |Σ|/N（1 = 完全一致） */
     float ratio_err;          /**< 极对数校验偏差（相对） */
     float verify_mean_deg;    /**< 验证静默段角度残差均值 [deg]（信息量） */
-    float verify_max_deg;     /**< 验证静默段角度残差峰值 [deg]（判据 ≤ 15） */
+    float verify_max_deg;     /**< 验证静默段角度残差峰值 [deg]（诊断值） */
     float probe_travel_rad;   /**< 探针段有效机械行程 [rad]（通过方向的最大行程） */
     float probe_fwd_rad;      /**< +i_q 探针机械行程 [rad]（诊断） */
     float probe_rev_rad;      /**< -i_q 探针机械行程 [rad]（诊断） */
@@ -74,6 +74,10 @@ typedef struct {
     float i_peak_a;           /**< 流程中实测 |i_dq| 峰值 [A] */
     uint32_t elapsed_ms;      /**< 流程已用时 [ms] */
     app_identify_fail_t fail_reason; /**< 失败原因 */
+    uint32_t rotor_errors;    /**< 本轮转子读错帧数 */
+    uint32_t rotor_jumps;     /**< 本轮跳变拒绝数 */
+    uint32_t skipped_samples; /**< 强制角保持拍数 */
+    uint32_t encoder_issue;   /**< 0 正常，1 失样，2 跳变，3 停采，4 超龄，5 非有限，6 密集错误 */
 } app_motor_identify_result_t;
 
 /**

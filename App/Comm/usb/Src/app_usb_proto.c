@@ -865,6 +865,8 @@ static uint16_t tune_fill_status(uint8_t kind, uint8_t *out) {
         f[0] = r.offset_rad; f[1] = r.direction; f[2] = r.quality; f[3] = r.ratio_err;
         f[4] = r.verify_max_deg; f[5] = r.i_peak_a; f[6] = r.probe_travel_rad;
         f[7] = r.verify_mean_deg;
+        u[0] = r.rotor_errors; u[1] = r.rotor_jumps;
+        u[2] = r.skipped_samples; u[3] = r.encoder_issue;
     } else if (kind == MP_TUNE_KIND_CURRENT) {
         app_current_identify_result_t r;
         app_current_identify_get_result(&r);

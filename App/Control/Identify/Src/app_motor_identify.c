@@ -11,7 +11,7 @@
  *            → 双向 i_q 探针（唯一硬验收：转子须朝指令方向转动）
  *   结束   ：任何结果都经 app_foc_calib_end() 退出 CALIB（运行零点恢复，试用值作废）
  *
- * 每拍公共守卫：FOC 仍为 CALIB、故障模块非 FAULT、编码器错误/跳变计数不增长、
+ * 每拍公共守卫：FOC 仍为 CALIB、故障模块非 FAULT、编码器新鲜度、错帧密度、
  *              |i_dq| 未持续超限、编排总时长未超限。
  *
  * Copyright (c) 2026 Alliance HardwareGroup
@@ -153,21 +153,71 @@ static void identify_fail(app_identify_fail_t reason) {
     identify_finish();
 }
 
+/* 1 kHz 消费 30 kHz 快照。区分两次读取之间已恢复的错误和当前失样。
+ * 最近三个异常时刻构成滑窗；不因计数器跨过固定窗口边界而放行突发。 */
+static uint32_t s_identify_bad_ticks[3];
+static bool s_identify_held;
+
 /**
- * @brief 读取转子机械角（未加软件零点）；拒绝无效/停摆样本
- * @param theta_m_rad 输出机械角 [rad]
- * @return true = 有效新样本
+ * @brief 采集本拍唯一的机械角；强制角扫描只允许保持一拍，验证期不允许保持。
+ * @param theta_m_rad 新鲜机械角 [rad]
+ * @return true 可推进；false 已退出或保持本步，禁止使用旧角。
  */
 static bool identify_read_theta_m(float* theta_m_rad) {
-    app_encoder_rotor_snapshot_t enc;
+    app_encoder_rotor_snapshot_t enc = {0};
+    app_motor_identify_result_t* result = &s_identify_result;
+    bool available = app_encoder_get_rotor_snapshot(&enc) == 0;
+    uint32_t errors = app_encoder_get_error_count(APP_ENCODER_ROTOR) - s_identify_enc_err_base;
+    uint32_t jumps = app_encoder_get_rotor_jump_count() - s_identify_enc_jump_base;
+    uint32_t missed = errors - result->rotor_errors;
+    uint32_t rejected = jumps - result->rotor_jumps;
+    bool invalid = !available || !enc.valid || enc.jumped || enc.read_failed
+                   || enc.consecutive_fail != 0U;
+    uint32_t issue = 0U;
 
-    if ((app_encoder_get_rotor_snapshot(&enc) != 0) || !enc.valid || enc.jumped
-        || enc.read_failed || enc.consecutive_fail != 0U || !foc_finite(enc.rad)) {
+    result->rotor_errors = errors;
+    result->rotor_jumps = jumps;
+    if (missed >= 3U || rejected >= 3U || missed + rejected >= 3U
+        || enc.consecutive_fail >= 3U) {
+        issue = 6U;
+    } else {
+        uint32_t events = missed + rejected;
+        if (invalid && events == 0U) {
+            events = 1U;
+        }
+        for (uint32_t i = 0U; i < events; ++i) {
+            if ((s_identify_ticks - s_identify_bad_ticks[0]) < 100U) {
+                issue = 6U;
+                break;
+            }
+            s_identify_bad_ticks[0] = s_identify_bad_ticks[1];
+            s_identify_bad_ticks[1] = s_identify_bad_ticks[2];
+            s_identify_bad_ticks[2] = s_identify_ticks;
+        }
+    }
+    if (issue == 0U) {
+        if (invalid) {
+            if (s_identify_state == APP_IDENTIFY_STATE_RUN && s_identify_rotor_seq_valid
+                && !s_identify_held && enc.consecutive_fail <= 1U) {
+                s_identify_held = true;
+                result->skipped_samples++;
+                return false;
+            }
+            issue = enc.jumped ? 2U : 1U;
+        } else if (s_identify_rotor_seq_valid && enc.seq == s_identify_rotor_seq) {
+            issue = 3U;
+        } else if ((float)enc.age_cycles * s_identify_sec_per_cycle > 74.0e-6f) {
+            issue = 4U; /* 同电流环 34 + 40 us */
+        } else if (!foc_finite(enc.rad)) {
+            issue = 5U;
+        }
+    }
+    if (issue != 0U) {
+        result->encoder_issue = issue;
+        identify_fail(APP_IDENTIFY_REASON_ENCODER);
         return false;
     }
-    if (s_identify_rotor_seq_valid && (enc.seq == s_identify_rotor_seq)) {
-        return false; /* 采样停摆（25kHz 采样下 1kHz 读取必有新样本） */
-    }
+    s_identify_held = false;
     s_identify_rotor_seq = enc.seq;
     s_identify_rotor_seq_valid = true;
     *theta_m_rad = enc.rad;
@@ -208,11 +258,6 @@ static bool identify_guard(const app_foc_current_snapshot_t* snap) {
     }
     if (app_fault_get_state() == APP_FAULT_STATE_FAULT) {
         identify_fail(APP_IDENTIFY_REASON_FAULT);
-        return false;
-    }
-    if ((app_encoder_get_error_count(APP_ENCODER_ROTOR) != s_identify_enc_err_base)
-        || (app_encoder_get_rotor_jump_count() != s_identify_enc_jump_base)) {
-        identify_fail(APP_IDENTIFY_REASON_ENCODER); /* 取帧失败 / 坏帧跳变：角度基准不可信 */
         return false;
     }
     if (foc_finite(i_mag) && (i_mag > s_identify_result.i_peak_a)) {
@@ -256,15 +301,13 @@ static app_identify_fail_t identify_map_fail(id_encoder_fail_t reason) {
  * @brief RUN 阶段单拍：回喂测量 → id_encoder → 下发激励 / 进入验证
  * @param snap 本拍 FOC 电流快照
  * @param dt_s 本拍间隔 [s]
+ * @param theta_m 已校验转子机械角 [rad]
  */
-static void identify_step_run(const app_foc_current_snapshot_t* snap, float dt_s) {
+static void identify_step_run(const app_foc_current_snapshot_t* snap, float dt_s, float theta_m) {
     id_encoder_in_t in;
     id_encoder_out_t out;
 
-    if (!identify_read_theta_m(&in.theta_m_raw_rad)) {
-        identify_fail(APP_IDENTIFY_REASON_ENCODER);
-        return;
-    }
+    in.theta_m_raw_rad = theta_m;
     in.i_d_a = snap->i_d_a;
     in.i_q_a = snap->i_q_a;
     in.v_bus_v = snap->v_bus_v;
@@ -372,12 +415,11 @@ static void identify_verify_fail(void) {
 /**
  * @brief VERIFY 阶段单拍：静默 → 残差采样 → 自适应探针 → 判定
  * @param snap 本拍 FOC 电流快照
+ * @param theta_m 已校验转子机械角 [rad]
  */
-static void identify_step_verify(const app_foc_current_snapshot_t* snap) {
+static void identify_step_verify(const app_foc_current_snapshot_t* snap, float theta_m) {
     const uint32_t probe_span = 4U * APP_IDENTIFY_PROBE_SEGMENT_MS;
     bool probe_positive;
-    bool probe_ok;
-    float theta_m;
 
     s_verify_ms++;
     uint32_t progress_span =
@@ -386,28 +428,26 @@ static void identify_step_verify(const app_foc_current_snapshot_t* snap) {
     if (progress > 1.0f) {
         progress = 1.0f;
     }
-    s_identify_result.progress = 0.95f + 0.05f * progress;
+    float fraction = 0.95f + 0.04f * progress;
+    if (fraction > s_identify_result.progress) {
+        s_identify_result.progress = fraction;
+    }
 
     /* 段 1：零电流滑行 + 停稳确认。给探针一个干净初值 —— 否则残余速度会叠加到
      * 探针行程上，双向判据失真。零电流下无误差转矩，扫描残速只受摩擦衰减。 */
     if (s_verify_phase == 0U || s_verify_phase == 3U) {
-        if (identify_read_theta_m(&theta_m)) {
-            if (s_verify_theta_valid
-                && (fabsf(foc_wrap_pm_pi(theta_m - s_verify_theta_prev))
-                    < APP_IDENTIFY_VERIFY_STILL_RAD)
-                && fabsf(foc_wrap_pm_pi(theta_m - s_verify_anchor_rad))
-                       < 4.0f * APP_IDENTIFY_VERIFY_STILL_RAD) {
-                s_verify_still_ms++;
-            } else {
-                s_verify_anchor_rad = theta_m;
-                s_verify_still_ms = 0U;
-            }
-            s_verify_theta_prev = theta_m;
-            s_verify_theta_valid = true;
+        if (s_verify_theta_valid
+            && (fabsf(foc_wrap_pm_pi(theta_m - s_verify_theta_prev))
+                < APP_IDENTIFY_VERIFY_STILL_RAD)
+            && fabsf(foc_wrap_pm_pi(theta_m - s_verify_anchor_rad))
+                   < 4.0f * APP_IDENTIFY_VERIFY_STILL_RAD) {
+            s_verify_still_ms++;
         } else {
-            identify_fail(APP_IDENTIFY_REASON_ENCODER);
-            return;
+            s_verify_anchor_rad = theta_m;
+            s_verify_still_ms = 0U;
         }
+        s_verify_theta_prev = theta_m;
+        s_verify_theta_valid = true;
         if (s_verify_still_ms >= APP_IDENTIFY_VERIFY_STILL_MS) {
             if (s_verify_phase == 3U) {
                 /* 每次换向/换档都重新确认停稳，消除减速器弹性释放的假行程。 */
@@ -453,10 +493,6 @@ static void identify_step_verify(const app_foc_current_snapshot_t* snap) {
         }
         s_verify_count++;
         if (s_verify_ms >= APP_IDENTIFY_VERIFY_RESID_MS) {
-            if (!identify_read_theta_m(&theta_m)) {
-                identify_fail(APP_IDENTIFY_REASON_ENCODER);
-                return;
-            }
             if (fabsf(foc_wrap_pm_pi(theta_m - s_verify_theta_prev))
                 >= 4.0f * APP_IDENTIFY_VERIFY_STILL_RAD) {
                 identify_verify_fail();
@@ -471,17 +507,16 @@ static void identify_step_verify(const app_foc_current_snapshot_t* snap) {
     /* 段 3：自适应双向探针 —— 唯一硬验收。每个档位先做正向再做反向；先 2A，
      * 失败后升到 4A。每段包含 40ms 电流斜坡 + 120ms 满流保持，减轻静摩擦/联轴冲击。 */
     if (!s_probe_active) {
-        if (!identify_read_theta_m(&s_probe_theta_prev)) {
-            identify_fail(APP_IDENTIFY_REASON_ENCODER);
-            return;
-        }
+        s_probe_theta_prev = theta_m;
         s_probe_fwd_travel = 0.0f;
         s_probe_rev_travel = 0.0f;
         s_probe_phase = 0U; /* +low */
         s_probe_phase_ms = 0U;
         s_probe_current_target = APP_IDENTIFY_PROBE_A_LOW;
         s_probe_active = true;
-        (void)app_foc_calib_set_current(0.0f, 0.0f);
+        if (app_foc_calib_set_current(0.0f, 0.0f) != 0) {
+            identify_fail(APP_IDENTIFY_REASON_STATE);
+        }
         return;
     }
 
@@ -503,26 +538,22 @@ static void identify_step_verify(const app_foc_current_snapshot_t* snap) {
         }
     }
 
-    if (identify_read_theta_m(&theta_m)) {
-        float delta = foc_wrap_pm_pi(theta_m - s_probe_theta_prev);
-        if (probe_positive) {
-            s_probe_fwd_travel += delta;
-        } else {
-            s_probe_rev_travel += delta;
-        }
-        s_probe_theta_prev = theta_m;
+    float delta = foc_wrap_pm_pi(theta_m - s_probe_theta_prev);
+    if (probe_positive) {
+        s_probe_fwd_travel += delta;
     } else {
-        identify_fail(APP_IDENTIFY_REASON_ENCODER);
-        return;
+        s_probe_rev_travel += delta;
     }
+    s_probe_theta_prev = theta_m;
 
     /* 本方向行程已够即停：避免自由轴在 2A/4A 下继续高速多圈旋转。 */
-    probe_ok = probe_positive
-                   ? ((s_probe_fwd_travel * s_identify_result.direction)
-                      >= APP_IDENTIFY_PROBE_MIN_RAD)
-                   : ((s_probe_rev_travel * s_identify_result.direction)
-                      <= -APP_IDENTIFY_PROBE_MIN_RAD);
-    if ((s_probe_phase_ms >= APP_IDENTIFY_PROBE_RAMP_MS) && probe_ok) {
+    float directed = (probe_positive ? s_probe_fwd_travel : -s_probe_rev_travel)
+                     * s_identify_result.direction;
+    if (directed <= -APP_IDENTIFY_PROBE_MIN_RAD) {
+        identify_verify_fail(); /* 明显反向：不换向或升档再试 */
+        return;
+    }
+    if ((s_probe_phase_ms >= APP_IDENTIFY_PROBE_RAMP_MS) && directed >= APP_IDENTIFY_PROBE_MIN_RAD) {
         identify_verify_pass(probe_positive);
         return;
     }
@@ -617,6 +648,10 @@ int app_motor_identify_start(void) {
     s_identify_enc_err_base = app_encoder_get_error_count(APP_ENCODER_ROTOR);
     s_identify_enc_jump_base = app_encoder_get_rotor_jump_count();
     s_identify_rotor_seq_valid = false;
+    s_identify_held = false;
+    for (unsigned i = 0U; i < 3U; ++i) {
+        s_identify_bad_ticks[i] = 0U - 100U;
+    }
     s_identify_state = APP_IDENTIFY_STATE_RUN;
     return 0;
 }
@@ -631,6 +666,7 @@ void app_motor_identify_abort(void) {
 void app_motor_identify_run_once(void) {
     app_foc_current_snapshot_t snap;
     float dt_s;
+    float theta_m;
 
     if (s_identify_state == APP_IDENTIFY_STATE_IDLE) {
         return;
@@ -640,13 +676,13 @@ void app_motor_identify_run_once(void) {
     s_identify_result.elapsed_ms = s_identify_ticks;
 
     app_foc_get_snapshot(&snap);
-    if (!identify_guard(&snap)) {
+    if (!identify_guard(&snap) || !identify_read_theta_m(&theta_m)) {
         return;
     }
     if (s_identify_state == APP_IDENTIFY_STATE_RUN) {
-        identify_step_run(&snap, dt_s);
+        identify_step_run(&snap, dt_s, theta_m);
     } else {
-        identify_step_verify(&snap);
+        identify_step_verify(&snap, theta_m);
     }
 }
 

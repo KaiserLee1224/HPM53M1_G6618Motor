@@ -35,6 +35,8 @@ extern float g_mock_probe_min_a;
 extern float g_mock_verify_drift_e_rad_per_ms;
 extern bool g_mock_snap_invalid;
 extern uint32_t g_mock_enc_errors;
+extern uint32_t g_mock_enc_jumps;
+extern uint32_t g_mock_bad_sample;
 extern int g_mock_store_count;
 
 /** 运行至结束（或上限 tick），返回经过的 tick 数 */
@@ -144,15 +146,46 @@ void test_app_motor_identify(void) {
     CHECK(res.fail_reason == APP_IDENTIFY_REASON_OVERCURRENT);
     CHECK(g_mock_calib_end_count == 1);
 
-    /* ---- 7) 编码器错误计数增长 → ENCODER ---- */
+    /* 10 s 后单帧丢失、已恢复跳变和单拍坏快照：不得污染结果或误停。 */
     mock_reset(off_true, 1.0f);
     CHECK(app_motor_identify_start() == 0);
-    run_ticks(10);
+    run_ticks(10000);
     g_mock_enc_errors++;
-    run_ticks(2);
+    run_ticks(101);
+    CHECK(app_motor_identify_is_active());
+    g_mock_enc_jumps++;
+    run_ticks(101);
+    g_mock_bad_sample = 1U;
+    run_ticks(1);
+    g_mock_bad_sample = 0U;
+    CHECK(run_until_idle(60000) < 60000);
     app_motor_identify_get_result(&res);
-    CHECK(res.fail_reason == APP_IDENTIFY_REASON_ENCODER);
-    CHECK(!app_motor_identify_is_active());
+    CHECK(res.done && !res.failed);
+    CHECK(res.rotor_errors == 1U && res.rotor_jumps == 1U);
+    CHECK(res.skipped_samples == 1U && res.encoder_issue == 0U);
+    CHECK_NEAR(res.offset_rad, off_true, 0.02f);
+
+    /* 连续失样、重复序号、超龄、突发错帧和密集单错必须退出。 */
+    for (unsigned i = 1; i <= 5; i++) {
+        mock_reset(off_true, 1.0f);
+        CHECK(app_motor_identify_start() == 0);
+        run_ticks(10);
+        g_mock_bad_sample = i;
+        if (i == 4U) {
+            g_mock_enc_errors += 3U;
+        } else if (i == 5U) {
+            for (unsigned j = 0; j < 4; j++) {
+                g_mock_enc_jumps++;
+                run_ticks(10);
+            }
+        }
+        run_ticks(2);
+        app_motor_identify_get_result(&res);
+        CHECK(res.fail_reason == APP_IDENTIFY_REASON_ENCODER);
+        CHECK(res.encoder_issue == (i == 1U ? 1U : (i >= 4U ? 6U : i + 1U)));
+        CHECK(!app_motor_identify_is_active());
+        CHECK(g_mock_calib_end_count == 1);
+    }
 
     /* ---- 8) 验证失败（探针无行程）：VERIFY 失败、试用零点作废、不可应用 ---- */
     mock_reset(off_true, 1.0f);

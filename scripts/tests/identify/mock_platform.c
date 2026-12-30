@@ -47,6 +47,7 @@ float g_mock_probe_min_a;   /**< q 探针最小起动力 [A]（自适应升流�
 float g_mock_verify_drift_e_rad_per_ms; /**< VERIFY 段外部拖动 [rad 电角/ms]（停稳段测试） */
 bool g_mock_snap_invalid;   /**< 电流快照 valid=false（电流环保护路径注入） */
 uint32_t g_mock_enc_errors;
+uint32_t g_mock_bad_sample;
 uint32_t g_mock_enc_jumps;
 
 static uint32_t s_cycle;
@@ -90,6 +91,7 @@ void mock_reset(float off_true, float dir_true) {
     g_mock_verify_drift_e_rad_per_ms = 0.0f;
     g_mock_snap_invalid = false;
     g_mock_enc_errors = 0U;
+    g_mock_bad_sample = 0U;
     g_mock_enc_jumps = 0U;
     s_cycle = 0U;
     s_forced = false;
@@ -245,6 +247,13 @@ int app_encoder_get_rotor_snapshot(app_encoder_rotor_snapshot_t* out) {
     out->raw = (uint16_t)(out->rad * (65536.0f / FOC_TWO_PI_F));
     out->seq = s_seq;
     out->timestamp_cycles = s_cycle;
+    out->read_failed = (g_mock_bad_sample == 1U);
+    if (g_mock_bad_sample == 2U) {
+        out->seq--;
+    }
+    if (g_mock_bad_sample == 3U) {
+        out->age_cycles = 480000U;
+    }
     out->valid = true;
     return 0;
 }
