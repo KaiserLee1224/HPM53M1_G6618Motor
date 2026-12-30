@@ -237,7 +237,7 @@ static void test_info_golden(void) {
     CHECK(resp[2] == 0U);
     CHECK(u32_at(resp, 3)
           == (uint32_t) (MP_CAP_PARAM_WRITE | MP_CAP_CONTROL | MP_CAP_STREAM | MP_CAP_DFU |
-                          MP_CAP_HARDWARE_TUNING | MP_CAP_CAN_NODE_ID));
+                          MP_CAP_HARDWARE_TUNING | MP_CAP_CAN_NODE_ID | MP_CAP_PID_VIEW));
     CHECK(resp[7] == 5U);
     CHECK(memcmp(&resp[8], "G6618", 5U) == 0);
 }

@@ -270,8 +270,13 @@ app_pid_result_t app_pid_apply(const app_pid_values_t* next, uint32_t mask) {
 app_pid_result_t app_pid_save(void) {
     if (!app_pid_off()) return APP_PID_LOCKED;
     if (s_editing) return APP_PID_BUSY;
-    if (!s_mask) return APP_PID_CONFLICT;
-    return app_pid_update(APP_PID_STORE, APP_PID_CAN, NULL, s_mask, s_revision);
+    /* SAVE 不得顺带把 USB 试调值或终端尚未确认的参数持久化。 */
+    uint32_t fields = 0;
+    for (unsigned i = 0; i < APP_PID_COUNT; ++i) {
+        if (((s_sources >> (3U * i)) & 7U) == APP_PID_CAN) fields |= 1U << i;
+    }
+    if (!fields) return APP_PID_CONFLICT;
+    return app_pid_update(APP_PID_STORE, APP_PID_CAN, NULL, fields, s_revision);
 }
 
 app_pid_result_t app_pid_factory_reset(void) {
@@ -318,7 +323,7 @@ void app_pid_init(void) {
         int rc = app_pid_store_load(&record);
         s_restore_error = rc < 0;
         bool old = record.version == 0U;
-        if (old && rc >= 0) {
+        if (old && (rc == 0 || rc == 1)) {
             for (unsigned i = 0; i < APP_PID_COUNT; i++) {
                 if (!(0x5bU & (1U << i)) || next.value[i] == legacy.value[i]) continue;
                 if (app_pid_validate(i, legacy.value[i]) != APP_PID_OK && legacy.value[i] != 0) {
@@ -370,6 +375,7 @@ int app_pid_rebase_current(bool calibrated, bool stored) {
         return 0;
     }
     s_trial = !stored;
+    now.value[2] = s_defaults.value[2];
     s_mask &= ~7U;
     for (unsigned i = 0; i < 3; ++i) {
         unsigned origin = i == 2 ? APP_PID_DEFAULT : APP_PID_FCUR;

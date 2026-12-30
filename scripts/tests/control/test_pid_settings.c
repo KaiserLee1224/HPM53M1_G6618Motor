@@ -7,8 +7,12 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "app_pid.h"
+#include "app_hardware_params.h"
+#include "app_motor_params.h"
+#include "app_pid_store.h"
 #include "app_can_pid.h"
 #include "app_foc.h"
+#include "app_foc_current.h"
 #include "app_motion.h"
 #include "app_software_params.h"
 #include "intf_boot.h"
@@ -255,5 +259,41 @@ void test_pid_settings(void) {
     CHECK(app_pid_update(APP_PID_RESET,APP_PID_USB,NULL,8,view.revision)==APP_PID_OK);
     startup();
     CHECK(app_pid_view(&view) && view.saved.value[3]==32.5f && view.active.value[4]==700);
+    /* 兼容原 PID1 记录及 CRC；显式 USB 提交后转成 PID2。 */
+    mock_intf_flash_reset();
+    startup();
+    const app_motor_params_t* motor = app_motor_params_current();
+    const float identity[] = {motor->rs_ohm, motor->ls_h, motor->kt_nm_per_a,
+        motor->reducer_ratio, (float)motor->pole_pairs,
+        (float)app_hardware_params_current()->inverter.pwm_freq_hz};
+    app_pid_overlay_t record = {.mask = 9U, .gains = {[0]=.65f, [3]=37.5f}};
+    record.profile = boot_crc32(identity,sizeof(identity)) ^ boot_crc32(&base,sizeof(base));
+    CHECK(app_pid_store_write(&record)==0);
+    startup();
+    CHECK(app_pid_view(&view) && view.active.value[3]==37.5f && view.active.value[0]==.65f);
+    CHECK(app_pid_update(APP_PID_COMMIT,APP_PID_USB,&next,8,view.revision)==APP_PID_OK);
+    CHECK(app_pid_store_load(&record)==0 && record.version==2 && record.mask==9);
+    CHECK(app_pid_update(APP_PID_APPLY,APP_PID_USB,&next,256,app_pid_revision())==APP_PID_OK);
+    CHECK(app_pid_save()==APP_PID_OK);
+    startup();
+    CHECK(app_pid_view(&view) && view.active.value[8]==0 && view.active.value[3]==35);
+    /* 仅电气模型改变：隔离旧电流覆盖，保持已保存的速度环。 */
+    record.model ^= 1U;
+    CHECK(app_pid_store_write(&record)==0);
+    startup();
+    CHECK(app_pid_view(&view) && view.invalid==1U && view.active.value[0]==.42f);
+    CHECK(view.active.value[3]==35 && (view.status & (1UL<<19)));
+    CHECK(app_pid_update(APP_PID_RESET,APP_PID_USB,NULL,7,view.revision)==APP_PID_OK);
+    startup();
+    CHECK(app_pid_view(&view) && !view.invalid && view.active.value[3]==35);
+    CHECK(app_pid_apply(&next,1)==APP_PID_OK && app_pid_save()==APP_PID_OK);
+    mock_set_current_gains(.42f,500);
+    app_foc_current_init();
+    CHECK(app_pid_rebase_current(true,false)==0);
+    CHECK(app_pid_update(APP_PID_COMMIT,APP_PID_USB,&next,1,app_pid_revision())==APP_PID_CONFLICT);
+    CHECK(app_pid_rebase_current(true,true)==0);
+    CHECK(app_pid_store_load(&record)==0 && record.mask==8U);
+    startup();
+    CHECK(app_pid_view(&view) && view.active.value[3]==35 && view.active.value[0]==.42f);
     mock_intf_flash_reset();
 }

@@ -314,26 +314,29 @@ def test_meta_range(root: Path) -> None:
     duty = meta.get("software.control.limits.duty_max", {})
     kp = meta.get("software.control.current_loop.kp", {})
     ok = (duty.get("min") == "0.501" and duty.get("max") == "1.0"
-          and kp.get("min") == "-INFINITY" and kp.get("max") == "INFINITY")
+          and kp.get("min") == "0.0" and kp.get("max") == "10.0")
     expect("meta-range-bounds", ok,
            f"duty={duty.get('min')}..{duty.get('max')} kp={kp.get('min')}..{kp.get('max')}")
 
 
 def test_position_loop_fields(root: Path) -> None:
-    """位置环字段：结构体成员 + APPLY_REBOOT 元数据（Task4 管线钉）"""
+    """位置环 PID 仅 OFF 写入，输入滤波保留原策略"""
     cfg = fresh_copy(root)
     rc, _so, _se = run(cfg, check=False)
     src = (cfg / "out" / "params_generated.c").read_text(encoding="utf-8")
     meta = {m["name"]: m for m in parse_meta(cfg)}
     want = {
         "software.control.position_loop.pos_gain": "f32",
+        "software.control.position_loop.ki": "f32",
+        "software.control.position_loop.kd": "f32",
         "software.control.position_loop.input_filter_bandwidth": "f32",
     }
     ok = rc == 0 and "position_loop" in src and "pos_gain" in src and "input_filter_bandwidth" in src
     for name, ctype in want.items():
         m = meta.get(name)
         ok = ok and m is not None and m["type"] == gen.META_TYPE_ENUMS[ctype]
-        ok = ok and m is not None and m["apply"] == gen.META_APPLY_REBOOT
+        timing = gen.META_APPLY_REBOOT if name.endswith("input_filter_bandwidth") else gen.META_APPLY_FOC_OFF
+        ok = ok and m is not None and m["apply"] == timing
     expect("position-loop-fields", ok, f"rc={rc} meta={list(meta)}")
 
 

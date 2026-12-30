@@ -61,7 +61,7 @@
 
 /* 能力位（protocol_spec §6.2）：bit0=PARAM_WRITE，bit1=CONTROL，bit2=STREAM，bit3=DFU，bit4=HWT1，bit5=实际节点 ID */
 #define PROTO_CAPS (MP_CAP_PARAM_WRITE | MP_CAP_CONTROL | MP_CAP_STREAM | MP_CAP_DFU | \
-                    MP_CAP_HARDWARE_TUNING | MP_CAP_CAN_NODE_ID)
+                    MP_CAP_HARDWARE_TUNING | MP_CAP_CAN_NODE_ID | MP_CAP_PID_VIEW)
 
 /* bulk 写一律非阻塞：本服务跑在 1kHz io 任务内，任何毫秒级阻塞都会推迟
  * 同任务的故障 tick / 终端处理。忙则丢帧（应答进 pending 重试，流直接丢）。 */

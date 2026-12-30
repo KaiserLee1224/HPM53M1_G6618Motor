@@ -265,8 +265,6 @@ APPLY_REBOOT = {
     # 电机：转矩换算（init 期缓存）
     "motor.reducer_ratio",
     # 软件：运动控制（app_motion init 期缓存；在线改走 motion gains / param save）
-    "software.control.speed_loop.kp",
-    "software.control.speed_loop.ki",
     "software.control.speed_loop.friction_coulomb_nm",
     "software.control.speed_loop.friction_viscous_nm_per_rad_s",
     "software.control.speed_loop.friction_smoothing_rad_s",
@@ -276,7 +274,6 @@ APPLY_REBOOT = {
     "software.control.speed_observer.bandwidth_rad_s",
     "software.control.speed_observer.max_speed_rad_s",
     "software.control.current_loop.output_delay_s",
-    "software.control.position_loop.pos_gain",
     "software.control.position_loop.input_filter_bandwidth",
     "software.control.limits.motion_iq_max_a",
     "software.control.limits.i_q_continuous_a",

@@ -784,7 +784,7 @@ static const app_current_identify_result_t* current_identify_applicable(bool* re
 }
 
 int app_current_identify_apply(void) {
-    if (app_pid_editing()) return -1;
+    if (app_pid_editing() || app_foc_stop_pending()) return -1;
     if (s_current_identify_result.active)
         return -3;
     if (app_foc_get_state() != APP_FOC_STATE_OFF)
@@ -816,11 +816,11 @@ int app_current_identify_apply(void) {
 }
 int app_current_identify_apply_values(float rs_ohm, float ld_h, float kp, float ki,
                                       float bandwidth_hz) {
-    if (app_pid_editing()) return -1;
+    if (app_pid_editing() || app_foc_stop_pending()) return -1;
     if (s_current_identify_result.active || (app_foc_get_state() != APP_FOC_STATE_OFF)
         || !foc_finite(rs_ohm) || !foc_finite(ld_h) || !foc_finite(kp) || !foc_finite(ki)
         || !foc_finite(bandwidth_hz) || (rs_ohm <= 0.0f) || (ld_h <= 0.0f)
-        || (bandwidth_hz <= 0.0f)) return -1;
+        || (kp <= 0.0f) || (ki < 0.0f) || (bandwidth_hz <= 0.0f)) return -1;
     app_motor_params_t* motor = app_motor_params_mutable();
     app_software_params_t* software = app_software_params_mutable();
     motor->rs_ohm = rs_ohm;
