@@ -146,6 +146,12 @@ void test_app_motor_identify(void) {
     CHECK(res.fail_reason == APP_IDENTIFY_REASON_OVERCURRENT);
     CHECK(g_mock_calib_end_count == 1);
 
+    extern bool g_mock_motion_busy;
+    mock_reset(off_true, 1.0f);
+    g_mock_motion_busy = true;
+    CHECK(app_motor_identify_start() != 0);
+    g_mock_motion_busy = false;
+
     /* 10 s 后单帧丢失、已恢复跳变和单拍坏快照：不得污染结果或误停。 */
     mock_reset(off_true, 1.0f);
     CHECK(app_motor_identify_start() == 0);
@@ -199,6 +205,9 @@ void test_app_motor_identify(void) {
     CHECK(g_mock_calib_end_count == 1);
     CHECK(g_mock_apply_count == 0);
     CHECK(app_motor_identify_apply() != 0);
+
+    g_mock_foc_state = APP_FOC_STATE_OFF;
+    CHECK(app_motor_identify_save() != 0);
 
     /* ---- 8b) RUN 阶段电流快照不可信（电流环保护路径）→ STATE 失败，不以陈旧电流继续 ---- */
     mock_reset(off_true, 1.0f);

@@ -87,8 +87,10 @@ int app_encoder_sync_sample(uint32_t now_cycles, app_encoder_rotor_snapshot_t* o
     out->timestamp_cycles = now_cycles;
     return 0;
 }
+uint32_t g_mock_age_cycles;
 int app_encoder_get_rotor_snapshot(app_encoder_rotor_snapshot_t* out) {
     mock_fill_rotor(out);
+    out->age_cycles = g_mock_age_cycles;
     return 0;
 }
 int app_encoder_get_rotor_raw(uint16_t* raw, bool* valid, uint32_t* seq) {

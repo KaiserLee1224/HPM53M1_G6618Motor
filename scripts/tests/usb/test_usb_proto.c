@@ -625,6 +625,41 @@ static void test_fault(void) {
     CHECK(transact(MP_CMD_FAULT_CLEAR, 28U, NULL, 0U, &resp, &rlen) == MP_STATUS_LOCKED);
 }
 
+static void test_tune_contract(void) {
+    const uint8_t *resp;
+    uint16_t rlen;
+    uint8_t req[10] = {MP_TUNE_OP_STATUS, MP_TUNE_KIND_ENCODER};
+    reset_all();
+    CHECK(transact(MP_CMD_TUNE_CTRL, 70, req, 2, &resp, &rlen) == MP_STATUS_OK);
+    CHECK(rlen == 60U && resp[3] == 8U && u32_at(resp, 44) == 12U
+          && u32_at(resp, 48) == 3U && u32_at(resp, 52) == 1U && u32_at(resp, 56) == 6U);
+    req[0] = MP_TUNE_OP_START;
+    req[1] = MP_TUNE_KIND_COGGING;
+    g_mock.foc_state = APP_FOC_STATE_READY;
+    put_f32(&req[2], 1.0f);
+    put_f32(&req[6], 1.5f);
+    CHECK(transact(MP_CMD_TUNE_CTRL, 71, req, 10, &resp, &rlen) == MP_STATUS_BAD_PARAM);
+    put_f32(&req[6], 4.0f);
+    CHECK(transact(MP_CMD_TUNE_CTRL, 72, req, 9, &resp, &rlen) == MP_STATUS_BAD_PARAM);
+    req[9] = 0x7f;
+    req[8] = 0xc0;
+    CHECK(transact(MP_CMD_TUNE_CTRL, 73, req, 10, &resp, &rlen) == MP_STATUS_BAD_PARAM);
+    put_f32(&req[6], 4.0f);
+    CHECK(transact(MP_CMD_TUNE_CTRL, 74, req, 10, &resp, &rlen) == MP_STATUS_OK);
+    g_mock.motion_snap.active = true;
+    CHECK(transact(MP_CMD_TUNE_CTRL, 75, req, 10, &resp, &rlen) == MP_STATUS_BUSY);
+    req[0] = MP_TUNE_OP_CLEAR;
+    CHECK(transact(MP_CMD_TUNE_CTRL, 76, req, 2, &resp, &rlen) == MP_STATUS_LOCKED);
+    g_mock.foc_state = APP_FOC_STATE_OFF;
+    g_mock.stop_pending = true;
+    CHECK(transact(MP_CMD_TUNE_CTRL, 77, req, 2, &resp, &rlen) == MP_STATUS_LOCKED);
+    g_mock.stop_pending = false;
+    CHECK(transact(MP_CMD_TUNE_CTRL, 78, req, 2, &resp, &rlen) == MP_STATUS_OK);
+    req[0] = MP_TUNE_OP_APPLY_SELECTED;
+    req[1] = MP_TUNE_KIND_ENCODER;
+    CHECK(transact(MP_CMD_TUNE_CTRL, 79, req, 6, &resp, &rlen) == MP_STATUS_BAD_PARAM);
+}
+
 static void test_ctrl_start_stop(void) {
     const uint8_t *resp;
     uint8_t req[8];
@@ -1009,6 +1044,7 @@ void test_usb_proto(void) {
     test_hardware_tuning();
     test_param_reset();
     test_fault();
+    test_tune_contract();
     test_ctrl_start_stop();
     test_ctrl_mode();
     test_ctrl_setpoints();

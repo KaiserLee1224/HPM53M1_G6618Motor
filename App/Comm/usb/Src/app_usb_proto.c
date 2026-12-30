@@ -878,6 +878,8 @@ static uint16_t tune_fill_status(uint8_t kind, uint8_t *out) {
         elapsed = r.elapsed_ms;
         f[0] = r.rs_ohm; f[1] = r.ld_h; f[2] = r.kp; f[3] = r.ki;
         f[4] = r.bandwidth_hz; f[5] = r.rs_residual_v; f[6] = r.ld_residual_a;
+        u[0] = r.detail; u[1] = r.failed ? r.failure_stage : r.state;
+        u[2] = r.capture_invalid_count; u[3] = r.step.passed ? 1U : 0U;
     } else if (kind == MP_TUNE_KIND_INERTIA) {
         app_inertia_identify_snapshot_t r;
         app_inertia_identify_get_snapshot(&r);
@@ -946,7 +948,31 @@ static uint16_t proto_tune_ctrl(const uint8_t *payload, uint16_t len, uint8_t *o
     const uint8_t kind = payload[1];
     int rc = -1;
 
-    if (kind > MP_TUNE_KIND_FRICTION) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+    if (kind > MP_TUNE_KIND_FRICTION || len > 34U || (len - 2U) % 4U != 0U)
+        return proto_status_only(out, MP_STATUS_BAD_PARAM);
+    if (op == MP_TUNE_OP_START || op == MP_TUNE_OP_APPLY_SELECTED) {
+        /* 历史结果允许附带其余诊断浮点；只对实际消费的字段做校验。 */
+        uint16_t needed = kind == MP_TUNE_KIND_CURRENT ? 22U : 10U;
+        if (op == MP_TUNE_OP_APPLY_SELECTED && len < needed)
+            return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        uint16_t end = op == MP_TUNE_OP_START ? len : needed;
+        for (uint16_t i = 2U; i < end; i += 4U) {
+            if (!foc_finite(tune_arg_f32(payload, len, i)))
+                return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        }
+    }
+    if (op == MP_TUNE_OP_START) {
+        app_motion_snapshot_t motion;
+        app_motion_get_snapshot(&motion);
+        if (motion.active || motion.calibrating || app_foc_stop_pending())
+            return proto_status_only(out, MP_STATUS_BUSY);
+        if ((app_foc_get_state() != APP_FOC_STATE_READY && app_foc_get_state() != APP_FOC_STATE_RUN)
+            || app_fault_get_latched() != 0U)
+            return proto_status_only(out, MP_STATUS_LOCKED);
+    }
+    if (op >= MP_TUNE_OP_APPLY && op <= MP_TUNE_OP_APPLY_SELECTED
+        && (app_foc_get_state() != APP_FOC_STATE_OFF || app_foc_stop_pending()))
+        return proto_status_only(out, MP_STATUS_LOCKED);
     switch (op) {
     case MP_TUNE_OP_STATUS: return tune_fill_status(kind, out);
     case MP_TUNE_OP_START:
@@ -957,7 +983,11 @@ static uint16_t proto_tune_ctrl(const uint8_t *payload, uint16_t len, uint8_t *o
             rc = app_inertia_identify_start(tune_arg_f32(payload, len, 2U)); break;
         case MP_TUNE_KIND_COGGING: {
             float speed = tune_arg_f32(payload, len, 2U);
-            uint16_t revs = (uint16_t) tune_arg_f32(payload, len, 6U);
+            float count = tune_arg_f32(payload, len, 6U);
+            if (speed < 0.0f || speed > 5.0f || count < 0.0f || count > 10.0f
+                || count != (float)(uint16_t)count)
+                return proto_status_only(out, MP_STATUS_BAD_PARAM);
+            uint16_t revs = (uint16_t)count;
             rc = app_cogging_identify_start(speed, revs);
             break;
         }

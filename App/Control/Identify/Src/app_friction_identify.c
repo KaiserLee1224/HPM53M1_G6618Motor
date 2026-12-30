@@ -7,6 +7,10 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "app_friction_identify.h"
+#include "app_foc_current.h"
+#include "app_cogging_identify.h"
+#include "app_inertia_identify.h"
+#include "foc_math.h"
 
 #include <math.h>
 
@@ -61,7 +65,9 @@ bool app_friction_identify_busy(void) {
 }
 
 int app_friction_identify_start(float tolerance) {
-    if (app_friction_identify_busy())
+    if (app_friction_identify_busy() || app_cogging_identify_busy()
+        || app_inertia_identify_busy() || app_foc_stop_pending()
+        || app_foc_current_vtest_active() || !foc_finite(tolerance))
         return -1;
     if (tolerance == 0)
         tolerance = FRICTION_IDENTIFY_TOLERANCE;
@@ -160,6 +166,11 @@ static void identify_fit(void) {
 void app_friction_identify_run_once(void) {
     if (!app_friction_identify_busy())
         return;
+    if (app_foc_stop_pending() || (app_foc_get_state() != APP_FOC_STATE_READY
+                                 && app_foc_get_state() != APP_FOC_STATE_RUN)) {
+        identify_fail(APP_FRICTION_IDENTIFY_FAIL_MOTION);
+        return;
+    }
     s_identify.elapsed_ticks++;
     if (s_identify.command_pending) {
         /* 目标命令可被瞬态坏拍保持拒绝：重试而非判死 */

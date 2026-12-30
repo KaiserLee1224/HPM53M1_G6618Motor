@@ -42,7 +42,7 @@ typedef enum {
     APP_IDENTIFY_REASON_HYST,        /**< 正/反向零点差超限：传动回差/联轴打滑 */
     APP_IDENTIFY_REASON_NONFINITE,   /**< 非有限测量样本过多 */
     APP_IDENTIFY_REASON_VERIFY,      /**< 闭环验证失败 */
-    APP_IDENTIFY_REASON_ENCODER,     /**< 编码器读失败/错误计数增长/坏帧跳变 */
+    APP_IDENTIFY_REASON_ENCODER,     /**< 失样、停采、超龄或密集坏帧，见 encoder_issue */
     APP_IDENTIFY_REASON_FAULT,       /**< 故障模块进入 FAULT */
     APP_IDENTIFY_REASON_STATE,       /**< FOC 状态被外部改变（非 CALIB）/ 端口拒绝 */
     APP_IDENTIFY_REASON_ABORTED,     /**< 用户中止 */

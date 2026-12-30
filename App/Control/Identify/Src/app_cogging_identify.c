@@ -191,7 +191,10 @@ int app_cogging_identify_start(float speed_rad_s, uint16_t revs) {
     /* speed>0：单点快速检查；speed<=0：默认多点 0.5/1.0/2.0/3.0 rad/s。
      * 低速点圈时长、采样多，等效加权低速段（齿槽在低速最可见）；
      * 高速点用于观察速度依赖与摩擦不对称。每点正反各 revs 圈。 */
-    if (!cogging_finite(speed_rad_s) || (speed_rad_s <= 0.0f)) {
+    if (!cogging_finite(speed_rad_s)) {
+        return -1;
+    }
+    if (speed_rad_s <= 0.0f) {
         point_count = 4U;
         speed_schedule[0] = 0.5f;
         speed_schedule[1] = 1.0f;

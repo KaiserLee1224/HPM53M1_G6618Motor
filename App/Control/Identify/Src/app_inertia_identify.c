@@ -8,6 +8,7 @@
  */
 
 #include "app_inertia_identify.h"
+#include "app_cogging_identify.h"
 
 #include "app_current_identify.h"
 #include "app_foc.h"
@@ -277,7 +278,8 @@ int app_inertia_identify_start(float max_current_a) {
         return -3;
     }
     if (app_motor_identify_is_active() || app_current_identify_is_active()
-        || app_friction_identify_busy() || app_foc_current_vtest_active()) {
+        || app_friction_identify_busy() || app_cogging_identify_busy()
+        || app_foc_current_vtest_active()) {
         return -4;
     }
     if (!foc_finite(motor->kt_nm_per_a) || (motor->kt_nm_per_a <= 0.0f)

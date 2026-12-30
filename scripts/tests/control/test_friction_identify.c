@@ -11,6 +11,8 @@
  */
 #include "app_foc.h"
 #include "app_friction_identify.h"
+#include "app_current_identify.h"
+#include "app_inertia_identify.h"
 #include "app_motion.h"
 #include "app_motor_params.h"
 #include "app_software_params.h"
@@ -110,6 +112,8 @@ void test_friction_identify(void) {
     CHECK(app_foc_enable() == 0);
     CHECK(app_friction_identify_start(0) == 0);
     CHECK(app_friction_identify_busy());
+    CHECK(app_current_identify_start() != 0);
+    CHECK(app_inertia_identify_start(1.0f) != 0);
     /* 目标命令瞬态拒绝（反馈陈旧）→ 重试而非判死 */
     mock_advance_cycle(480000);
     app_friction_identify_run_once();

@@ -19,6 +19,10 @@
  */
 
 #include "app_motor_identify.h"
+#include "app_motion.h"
+#include "app_friction_identify.h"
+#include "app_cogging_identify.h"
+#include "app_inertia_identify.h"
 
 #include "app_encoder.h"
 #include "app_fault.h"
@@ -603,7 +607,11 @@ int app_motor_identify_start(void) {
     id_encoder_cfg_t cfg;
     uint32_t cpu_hz = intf_clock_get_cpu_freq();
 
-    if (s_identify_state != APP_IDENTIFY_STATE_IDLE) {
+    app_motion_snapshot_t motion;
+    app_motion_get_snapshot(&motion);
+    if (s_identify_state != APP_IDENTIFY_STATE_IDLE || app_foc_stop_pending()
+        || motion.active || motion.calibrating || app_friction_identify_busy()
+        || app_inertia_identify_busy() || app_cogging_identify_busy()) {
         return -1;
     }
     if (app_fault_get_state() == APP_FAULT_STATE_FAULT) {
@@ -717,6 +725,8 @@ int app_motor_identify_apply_values(float offset_rad, float direction) {
     s_identify_result.direction = direction;
     s_identify_result.done = true;
     s_identify_result.failed = false;
+    s_identify_result.fail_reason = APP_IDENTIFY_REASON_NONE;
+    s_identify_result.encoder_issue = 0U;
     s_identify_result_applied = true;
     return 0;
 }
@@ -727,6 +737,9 @@ int app_motor_identify_save(void) {
 
     if ((app_foc_get_state() != APP_FOC_STATE_OFF) || app_foc_stop_pending()) {
         return -1;                        /* flash 操作仅完整停机窗口（含异步停止完成） */
+    }
+    if (s_identify_result.active || s_identify_result.failed) {
+        return -1; /* 失败或中止后不能把上一次零点当作本次成功标定。 */
     }
     if (s_identify_result.done && !s_identify_result_applied) {
         return APP_IDENTIFY_SAVE_PENDING; /* 新结果未 apply：拒绝把旧参数当结果落盘 */

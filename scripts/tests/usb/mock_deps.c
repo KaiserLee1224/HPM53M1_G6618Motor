@@ -220,7 +220,10 @@ int app_debug_printf(const char *fmt, ...) {
 
 void app_motor_identify_get_result(app_motor_identify_result_t *out) {
     if (out != NULL) {
-        memset(out, 0, sizeof(*out));
+        *out = (app_motor_identify_result_t){
+            .failed = true, .fail_reason = APP_IDENTIFY_REASON_ENCODER,
+            .rotor_errors = 12, .rotor_jumps = 3, .skipped_samples = 1, .encoder_issue = 6
+        };
     }
 }
 

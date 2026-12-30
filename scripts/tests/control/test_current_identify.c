@@ -27,6 +27,10 @@ void test_current_identify(void) {
     CHECK(app_current_identify_apply() == -2);          /* OFF但无完成结果，必须明确区别 */
     CHECK(app_foc_enable() == 0);
     CHECK(app_current_identify_restore()!=0); /* 运行中不得覆盖配置 */
+    extern uint32_t g_mock_age_cycles;
+    g_mock_age_cycles = 480000U;
+    CHECK(app_current_identify_start() != 0);
+    g_mock_age_cycles = 0U;
     CHECK(app_current_identify_start() == 0);
     CHECK(app_current_identify_apply() == -3);
     CHECK(app_foc_current_run_fresh(0, 0, 0, 0, 0, 0, 0, 24, NULL, NULL) == 0);

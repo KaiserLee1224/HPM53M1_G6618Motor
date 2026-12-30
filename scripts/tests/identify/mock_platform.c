@@ -18,6 +18,7 @@
 
 #include "app_encoder.h"
 #include "app_fault.h"
+#include "app_motion.h"
 #include "app_foc.h"
 #include "app_motor_params.h"
 #include "app_param.h"
@@ -158,6 +159,13 @@ void mock_plant_step(void) {
 
 /* ---- FOC 校准端口替身 ---- */
 app_foc_state_t app_foc_get_state(void) { return g_mock_foc_state; }
+bool g_mock_motion_busy;
+void app_motion_get_snapshot(app_motion_snapshot_t* out) {
+    *out = (app_motion_snapshot_t){.active = g_mock_motion_busy};
+}
+bool app_friction_identify_busy(void) { return false; }
+bool app_cogging_identify_busy(void) { return false; }
+bool app_inertia_identify_busy(void) { return false; }
 bool app_foc_stop_pending(void) { return false; }
 
 int app_foc_calib_begin(void) {

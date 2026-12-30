@@ -6,6 +6,11 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "app_current_identify.h"
+#include "intf_clock.h"
+#include "app_motion.h"
+#include "app_friction_identify.h"
+#include "app_cogging_identify.h"
+#include "app_inertia_identify.h"
 #include "app_cold_ram.h"
 #include "app_encoder.h"
 #include "app_foc.h"
@@ -157,7 +162,8 @@ static void current_identify_stage(app_current_identify_state_t state, float ref
 /** @brief 不能用最近一次有效角替代当前被拒绝的采样。 */
 static bool current_identify_rotor_valid(const app_encoder_rotor_snapshot_t* rotor) {
     return rotor->valid && !rotor->jumped && !rotor->read_failed
-           && rotor->consecutive_fail == 0U && foc_finite(rotor->rad);
+           && rotor->consecutive_fail == 0U && foc_finite(rotor->rad)
+           && rotor->age_cycles <= (intf_clock_get_cpu_freq() / 1000000U) * 74U;
 }
 
 int app_current_identify_start(void) {
@@ -169,7 +175,11 @@ int app_current_identify_start(void) {
         || bandwidth > (float)pwm_hz * (6.283185307f / 15.0f))
         return -1;
     app_encoder_rotor_snapshot_t rotor;
+    app_motion_snapshot_t motion;
+    app_motion_get_snapshot(&motion);
     if (s_current_identify_result.active || app_foc_get_state() != APP_FOC_STATE_READY
+        || motion.active || motion.calibrating || app_foc_stop_pending()
+        || app_friction_identify_busy() || app_cogging_identify_busy() || app_inertia_identify_busy()
         || app_hardware_params_current()->inverter.pwm_freq_hz == 0)
         return -1;
     if (app_encoder_get_rotor_snapshot(&rotor) || !current_identify_rotor_valid(&rotor))
