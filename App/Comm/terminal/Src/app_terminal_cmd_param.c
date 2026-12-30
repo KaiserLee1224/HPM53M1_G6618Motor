@@ -17,6 +17,7 @@
 #include "app_terminal_cmd.h"
 
 #include "app_foc.h"
+#include "app_pid.h"
 #include "app_hardware_params.h"
 #include "app_motor_params.h"
 #include "app_software_params.h"
@@ -228,7 +229,17 @@ static int cmd_param_set(chry_shell_t* csh, const char* name, const char* text) 
         if (!isfinite(value) || (value < meta->min) || (value > meta->max)) {
             goto out_of_range;
         }
-        *(float*)data = value;
+        int index = app_pid_index(name);
+        if (index >= 0) {
+            app_pid_values_t next = {0};
+            next.value[index] = value;
+            app_pid_result_t rc = app_pid_update(APP_PID_APPLY, APP_PID_TERMINAL, &next,
+                                                  1U << index, app_pid_revision());
+            if (rc) {
+                csh_printf(csh, "ERR: PID apply rc=%d\r\n", (int)rc);
+                return -1;
+            }
+        } else *(float*)data = value;
         break;
     }
     }
@@ -269,10 +280,24 @@ static int cmd_param_reset(chry_shell_t* csh, const char* target) {
         csh_printf(csh, "ERR: param reset requires FOC OFF; 'foc off' first\r\n");
         return -1;
     }
+    if (app_pid_editing()) return -1;
+    int index = app_pid_index(target);
+    if (index >= 0 || target == NULL || strcmp(target, "software") == 0) {
+        uint32_t mask = index < 0 ? APP_PID_MASK : 1U << index;
+        if (app_pid_update(APP_PID_BASELINE, APP_PID_TERMINAL, NULL, mask, app_pid_revision())) {
+            csh_printf(csh, "ERR: PID baseline unavailable; check OFF/model\r\n");
+            return -1;
+        }
+        if (index >= 0) {
+            csh_printf(csh, "OK  PID baseline in RAM; param save to persist\r\n");
+            return 0;
+        }
+    }
     if (target == NULL) {
         *app_motor_params_mutable() = *app_motor_params_default();
         *app_hardware_params_mutable() = *app_hardware_params_default();
         *app_software_params_mutable() = *app_software_params_default();
+        app_pid_sync_mirror();
         csh_printf(csh, "OK  all parameters reset to factory defaults\r\n");
         csh_printf(csh, "WARN: encoder calibration flag cleared; FOC will warn only, commands continue\r\n");
         return 0;
@@ -291,6 +316,7 @@ static int cmd_param_reset(chry_shell_t* csh, const char* target) {
     }
     if (strcmp(target, "software") == 0) {
         *app_software_params_mutable() = *app_software_params_default();
+        app_pid_sync_mirror();
         csh_printf(csh, "OK  software parameters reset to factory defaults\r\n");
         return 0;
     }
@@ -325,6 +351,19 @@ static int cmd_param_save(chry_shell_t* csh) {
     if (app_foc_get_state() != APP_FOC_STATE_OFF) {
         csh_printf(csh, "ERR: parameter save requires FOC OFF (flash write in stop window)\r\n");
         return -1;
+    }
+    if (app_pid_editing()) return -1;
+    app_pid_view_t view;
+    if (app_pid_view(&view)) {
+        uint32_t fields = 0;
+        for (unsigned i = 0; i < APP_PID_COUNT; ++i) {
+            unsigned source = (view.sources >> (3U * i)) & 7U;
+            if ((view.dirty & (1U << i)) && source == APP_PID_TERMINAL) fields |= 1U << i;
+        }
+        if (fields && app_pid_update(APP_PID_STORE, APP_PID_TERMINAL, NULL, fields, view.revision)) {
+            csh_printf(csh, "ERR: PID not saved; check model and storage policy\r\n");
+            return -1;
+        }
     }
     int rc_motor = app_motor_params_store();
     int rc_software = app_software_params_store();

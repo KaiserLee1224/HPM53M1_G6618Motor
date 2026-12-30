@@ -227,7 +227,8 @@ app_pid_result_t app_pid_update(app_pid_op_t op, app_pid_source_t source,
         } else if (op == APP_PID_RESET || op == APP_PID_BASELINE) {
             next.value[i] = s_factory.value[i];
             mask &= ~bit;
-            origin = s_fcur && i < 2U ? APP_PID_FCUR : APP_PID_DEFAULT;
+            origin = op == APP_PID_BASELINE ? source :
+                     (s_fcur && i < 2U ? APP_PID_FCUR : APP_PID_DEFAULT);
         } else if (op == APP_PID_STORE) {
             if ((s_invalid & bit) && !(mask & bit)) return APP_PID_CONFLICT;
             continue;

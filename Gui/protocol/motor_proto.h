@@ -171,6 +171,12 @@ typedef struct {
 #define MP_TUNE_KIND_INERTIA (2u)
 #define MP_TUNE_KIND_COGGING (3u)
 #define MP_TUNE_KIND_FRICTION (4u)
+/* PID 复用 TUNE_CTRL 帧，不参与自整定任务。0x10..13 为当前/保存/基线/YAML；
+ * 0x20..24 为应用/应用并保存/撤回/恢复基线并保存/保存当前选中项。
+ * 参数 f32[] = 版本低16、高16、掩码、来源(3/5)，应用另附九项增益。
+ * 回包 progress = 增益0，elapsed = 版本，f[8] = 增益1..8，
+ * u[4] = STATUS、未保存掩码、3bit/项来源、不兼容掩码。 */
+#define MP_TUNE_KIND_PID (5u)
 
 /* status response: status u8 | kind u8 | flags u8 | failure u8 |
  * progress f32 | elapsed_ms u32 | f[8] f32 | u[4] u32 = 60 bytes */

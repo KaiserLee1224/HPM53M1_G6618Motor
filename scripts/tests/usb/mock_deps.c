@@ -402,3 +402,28 @@ void app_boot_request_dfu_target(uint8_t target_slot) {
 }
 
 void boot_system_reset(void) { __builtin_trap(); }
+
+#include "app_pid.h"
+static app_pid_view_t s_pid_mock = {.revision=1};
+bool app_pid_off(void) { return app_foc_get_state()==APP_FOC_STATE_OFF; }
+bool app_pid_editing(void) { return false; }
+uint32_t app_pid_revision(void) { return s_pid_mock.revision; }
+void app_pid_sync_mirror(void) {}
+int app_pid_index(const char* name) {
+    return name && !strcmp(name,"software.control.current_loop.kp") ? 0 : -1;
+}
+bool app_pid_read(app_pid_values_t* out) { *out=s_pid_mock.active; return true; }
+bool app_pid_view(app_pid_view_t* view) { *view=s_pid_mock; return true; }
+app_pid_result_t app_pid_validate(unsigned index, float value) {
+    return (index>=9 || value<0) ? APP_PID_RANGE : APP_PID_OK;
+}
+app_pid_result_t app_pid_update(app_pid_op_t op, app_pid_source_t src,
+        const app_pid_values_t* values, uint32_t mask, uint32_t rev) {
+    (void)src;
+    if (!app_pid_off()) return APP_PID_LOCKED;
+    if (rev!=s_pid_mock.revision) return APP_PID_CONFLICT;
+    if (mask==0 || mask>511) return APP_PID_INVALID;
+    if (op==APP_PID_COMMIT || op==APP_PID_APPLY) s_pid_mock.active=*values;
+    ++s_pid_mock.revision;
+    return APP_PID_OK;
+}

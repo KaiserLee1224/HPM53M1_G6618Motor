@@ -186,7 +186,7 @@ static void test_observer_params_migration(void) {
     out.current_ff.bemf_en = 1U;
     CHECK(
         app_param_record_store(
-            APP_PARAM_KEY_SOFTWARE_PARAMS, &out, sizeof(out), 1U)
+            APP_PARAM_KEY_SOFTWARE_PARAMS, &out, APP_SOFTWARE_SPRM_BYTES, 1U)
         == 0);
     app_software_params_t out2;
     memset(&out2, 0xA5, sizeof(out2));

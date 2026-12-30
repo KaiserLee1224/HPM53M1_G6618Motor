@@ -628,6 +628,22 @@ static void test_fault(void) {
 static void test_tune_contract(void) {
     const uint8_t *resp;
     uint16_t rlen;
+    uint8_t frame[54] = {0x10, MP_TUNE_KIND_PID};
+    reset_all();
+    CHECK(transact(MP_CMD_TUNE_CTRL, 90, frame, 2, &resp, &rlen) == MP_STATUS_OK);
+    CHECK(rlen == 60U && resp[1] == MP_TUNE_KIND_PID);
+    uint32_t rev = u32_at(resp, 8);
+    frame[0]=0x21;
+    put_f32(frame+2, (float)rev);
+    put_f32(frame+10, 1);
+    put_f32(frame+14, 3);
+    put_f32(frame+18, 0.5f);
+    CHECK(transact(MP_CMD_TUNE_CTRL, 91, frame, 53, &resp, &rlen) == MP_STATUS_BAD_PARAM);
+    CHECK(transact(MP_CMD_TUNE_CTRL, 92, frame, 54, &resp, &rlen) == MP_STATUS_OK);
+    CHECK(u32_at(resp, 8)==rev+1 && u32_at(resp,4)==0x3f000000U);
+    CHECK(transact(MP_CMD_TUNE_CTRL, 93, frame, 54, &resp, &rlen) == MP_STATUS_BUSY);
+    put_f32(frame+10, 1.5f);
+    CHECK(transact(MP_CMD_TUNE_CTRL, 94, frame, 54, &resp, &rlen) == MP_STATUS_BAD_PARAM);
     uint8_t req[10] = {MP_TUNE_OP_STATUS, MP_TUNE_KIND_ENCODER};
     reset_all();
     CHECK(transact(MP_CMD_TUNE_CTRL, 70, req, 2, &resp, &rlen) == MP_STATUS_OK);

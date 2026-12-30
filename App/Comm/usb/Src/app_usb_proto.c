@@ -35,6 +35,7 @@
 #include "app_encoder.h"
 #include "app_fault.h"
 #include "app_foc.h"
+#include "app_pid.h"
 #include "app_foc_current.h"
 #include "app_hardware_params.h"
 #include "app_motion.h"
@@ -249,7 +250,12 @@ static uint16_t proto_encode_value(const param_meta_t *meta, uint8_t *out) {
             uint32_t u;
         } bits;
 
-        bits.f = *(const float *) data;
+        int index = app_pid_index(meta->name);
+        if (index >= 0) {
+            app_pid_values_t actual;
+            if (!app_pid_read(&actual)) return proto_status_only(out, MP_STATUS_BUSY);
+            bits.f = actual.value[index];
+        } else bits.f = *(const float *) data;
         raw = bits.u;
         break;
     }
@@ -529,6 +535,24 @@ static bool proto_read_name(const uint8_t *payload, uint16_t len, uint16_t *pos)
     return true;
 }
 
+/* 旧 PARAM_WRITE 帧无事务号。只暂存 PID，超时或其它入口改变版本后不得提交旧值。 */
+static app_pid_values_t s_usb_pid_pending;
+static uint32_t s_usb_pid_mask, s_usb_pid_revision;
+static uint16_t s_usb_pid_ticks;
+static bool s_usb_pid_expired;
+
+/** @brief PID 结果映射到既有 Bulk 状态码。 */
+static uint8_t proto_pid_result(app_pid_result_t rc) {
+    switch (rc) {
+    case APP_PID_OK: return MP_STATUS_OK;
+    case APP_PID_INVALID: return MP_STATUS_BAD_PARAM;
+    case APP_PID_LOCKED: return MP_STATUS_LOCKED;
+    case APP_PID_RANGE: return MP_STATUS_RANGE_ERR;
+    case APP_PID_UNSUPPORTED: return MP_STATUS_UNSUPPORTED;
+    default: return MP_STATUS_BUSY;
+    }
+}
+
 /**
  * @brief PARAM_WRITE：name_len | name | type u8 | value u32
  */
@@ -574,6 +598,22 @@ static uint16_t proto_param_write(const uint8_t *payload, uint16_t len, uint8_t 
         return proto_status_only(out, MP_STATUS_RANGE_ERR);
     }
 
+    int index = app_pid_index(meta->name);
+    if (index >= 0) {
+        if (!app_pid_off()) return proto_status_only(out, MP_STATUS_LOCKED);
+        if (app_pid_editing()) return proto_status_only(out, MP_STATUS_BUSY);
+        app_pid_result_t rc = app_pid_validate((unsigned)index, value);
+        if (rc) return proto_status_only(out, proto_pid_result(rc));
+        if (!s_usb_pid_mask) s_usb_pid_revision = app_pid_revision();
+        if (s_usb_pid_revision != app_pid_revision()) return proto_status_only(out, MP_STATUS_BUSY);
+        s_usb_pid_pending.value[index] = value;
+        s_usb_pid_mask |= 1U << index;
+        s_usb_pid_ticks = 5000U;
+        s_usb_pid_expired = false;
+        return proto_status_only(out, MP_STATUS_OK);
+    }
+    if (s_usb_pid_mask) return proto_status_only(out, MP_STATUS_BUSY);
+    s_usb_pid_expired = false;
     data = app_param_meta_data(meta);
     if (data == NULL) {
         return proto_status_only(out, MP_STATUS_BUSY);
@@ -586,38 +626,36 @@ static uint16_t proto_param_write(const uint8_t *payload, uint16_t len, uint8_t 
     return proto_status_only(out, MP_STATUS_OK);
 }
 
-/**
- * @brief 把已写入 RAM 的环路参数重新装入运行期 cache。
- *
- * PARAM_WRITE 只改参数单例；电流环 PI、速度环 PI、位置环 P 和输入滤波
- * 分别在各自模块里有运行期副本。COMMIT 成功后在这里统一重载，避免
- * “写入成功但下一次控制仍使用旧增益”。
- */
-static void proto_apply_live_control_params(void) {
+/** @brief 先检查缓存重载返回值。普通 COMMIT 不得提交任何通道的脏 PID。 */
+static bool proto_apply_live_control_params(void) {
     const app_software_params_t* software = app_software_params_current();
-
-    (void)app_foc_current_reload_model();
-    (void)app_motion_gains(software->control.speed_loop.kp,
-                           software->control.speed_loop.ki,
-                           software->control.speed_loop.friction_coulomb_nm,
-                           software->control.speed_loop.friction_viscous_nm_per_rad_s);
-    (void)app_motion_position_gains(software->control.position_loop.pos_gain,
-                                    software->control.position_loop.input_filter_bandwidth);
+    return app_foc_current_reload_model() == 0
+        && app_motion_gains(software->control.speed_loop.kp,
+                            software->control.speed_loop.ki,
+                            software->control.speed_loop.friction_coulomb_nm,
+                            software->control.speed_loop.friction_viscous_nm_per_rad_s) == 0
+        && app_motion_position_gains(software->control.position_loop.pos_gain,
+                                     software->control.position_loop.input_filter_bandwidth) == 0;
 }
 
-/**
- * @brief PARAM_COMMIT：停机后保存 motor、software 和硬件白名单 NT25 / HWT1
- */
+/** @brief 旧接口按批次提交；PID 与普通参数分批。 */
 static uint16_t proto_param_commit(uint8_t *out) {
-    if (app_foc_stop_pending() || (app_foc_get_state() != APP_FOC_STATE_OFF)) {
+    uint32_t fields = s_usb_pid_mask;
+    s_usb_pid_mask = 0;
+    if (app_foc_stop_pending() || (app_foc_get_state() != APP_FOC_STATE_OFF))
         return proto_status_only(out, MP_STATUS_LOCKED);
+    if (s_usb_pid_expired || app_pid_editing()) return proto_status_only(out, MP_STATUS_BUSY);
+    if (fields) {
+        app_pid_result_t rc = app_pid_update(APP_PID_COMMIT, APP_PID_USB, &s_usb_pid_pending,
+                                              fields, s_usb_pid_revision);
+        return proto_status_only(out, proto_pid_result(rc));
     }
+    if (!proto_apply_live_control_params()) return proto_status_only(out, MP_STATUS_BUSY);
     if ((app_motor_params_store() != 0) || (app_software_params_store() != 0)
         || (app_hardware_params_store_ntc_r25() != 0)
         || (app_hardware_params_store_tuning(0U) != 0)) {
         return proto_status_only(out, MP_STATUS_BUSY);
     }
-    proto_apply_live_control_params();
     return proto_status_only(out, MP_STATUS_OK);
 }
 
@@ -639,15 +677,23 @@ static uint16_t proto_param_reset(const uint8_t *payload, uint16_t len, uint8_t 
         count = payload[0];
     }
 
+    if (app_pid_editing() || s_usb_pid_mask) return proto_status_only(out, MP_STATUS_BUSY);
     if (count == 0U) {
+        if (len > 1U) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        app_pid_result_t rc = app_pid_update(APP_PID_RESET, APP_PID_USB, NULL,
+                                              APP_PID_MASK, app_pid_revision());
+        if (rc) return proto_status_only(out, proto_pid_result(rc));
         reset_ntc_r25 = true;
         reset_tuning = APP_HARDWARE_TUNING_ALL;
         *app_motor_params_mutable() = *app_motor_params_default();
         *app_hardware_params_mutable() = *app_hardware_params_default();
         *app_software_params_mutable() = *app_software_params_default();
+        app_pid_sync_mirror();
         app_motor_params_mutable()->encoder.electrical_offset_valid = 0U;
     } else {
         uint16_t scan = pos;
+        uint32_t fields = 0;
+        bool other = false;
 
         /* 先整体校验，避免未知名导致部分恢复 */
         for (uint8_t i = 0U; i < count; i++) {
@@ -655,6 +701,15 @@ static uint16_t proto_param_reset(const uint8_t *payload, uint16_t len, uint8_t 
                 || (app_param_meta_find(s_name) == NULL)) {
                 return proto_status_only(out, MP_STATUS_BAD_PARAM);
             }
+            int index = app_pid_index(s_name);
+            if (index < 0) other = true;
+            else fields |= 1U << index;
+        }
+        if (scan != len || (fields && other)) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        if (fields) {
+            app_pid_result_t rc = app_pid_update(APP_PID_RESET, APP_PID_USB, NULL, fields,
+                                                  app_pid_revision());
+            return proto_status_only(out, proto_pid_result(rc));
         }
 
         scan = pos;
@@ -942,12 +997,60 @@ static uint16_t tune_fill_status(uint8_t kind, uint8_t *out) {
     return 60U;
 }
 
+/** @brief 带乐观锁的 PID 快照与单帧写事务；读不会刷新运动看门狗。 */
+static uint16_t proto_pid_ctrl(const uint8_t *payload, uint16_t len, uint8_t *out) {
+    uint8_t op = payload[0];
+    if (op >= 0x20U && op <= 0x24U) {
+        bool supply = op <= 0x21U;
+        if (len != (supply ? 54U : 18U)) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        if (s_usb_pid_mask) return proto_status_only(out, MP_STATUS_BUSY);
+        uint32_t header[4];
+        for (unsigned i = 0; i < 4; ++i) {
+            float arg = tune_arg_f32(payload, len, 2U + i * 4U);
+            if (!foc_finite(arg) || arg < 0 || arg > 65535 || (float)(uint32_t)arg != arg)
+                return proto_status_only(out, MP_STATUS_BAD_PARAM);
+            header[i] = (uint32_t)arg;
+        }
+        if (header[3] != APP_PID_USB && header[3] != APP_PID_YAML)
+            return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        app_pid_values_t values = {0};
+        if (supply) {
+            for (unsigned i = 0; i < APP_PID_COUNT; ++i) {
+                values.value[i] = tune_arg_f32(payload, len, 18U + i * 4U);
+                if (!foc_finite(values.value[i])) return proto_status_only(out, MP_STATUS_RANGE_ERR);
+            }
+        }
+        app_pid_result_t rc = app_pid_update((app_pid_op_t)(op - 0x20U),
+            (app_pid_source_t)header[3], &values, header[2], header[0] | (header[1] << 16));
+        if (rc) return proto_status_only(out, proto_pid_result(rc));
+    } else if (op < 0x10U || op > 0x13U || len != 2U) {
+        return proto_status_only(out, MP_STATUS_BAD_PARAM);
+    }
+
+    app_pid_view_t view;
+    if (!app_pid_view(&view)) return proto_status_only(out, MP_STATUS_BUSY);
+    const app_pid_values_t *page = op == 0x11 ? &view.saved : op == 0x12 ? &view.baseline
+                                    : op == 0x13 ? &view.defaults : &view.active;
+    out[0] = MP_STATUS_OK;
+    out[1] = MP_TUNE_KIND_PID;
+    out[2] = out[3] = 0;
+    put_f32(&out[4], page->value[0]);
+    put_u32(&out[8], view.revision);
+    for (unsigned i = 1; i < APP_PID_COUNT; ++i) put_f32(&out[8U + 4U * i], page->value[i]);
+    put_u32(&out[44], view.status);
+    put_u32(&out[48], view.dirty);
+    put_u32(&out[52], view.sources);
+    put_u32(&out[56], view.invalid);
+    return 60U;
+}
+
 static uint16_t proto_tune_ctrl(const uint8_t *payload, uint16_t len, uint8_t *out) {
     if (len < 2U) return proto_status_only(out, MP_STATUS_BAD_PARAM);
     const uint8_t op = payload[0];
     const uint8_t kind = payload[1];
     int rc = -1;
 
+    if (kind == MP_TUNE_KIND_PID) return proto_pid_ctrl(payload, len, out);
     if (kind > MP_TUNE_KIND_FRICTION || len > 34U || (len - 2U) % 4U != 0U)
         return proto_status_only(out, MP_STATUS_BAD_PARAM);
     if (op == MP_TUNE_OP_START || op == MP_TUNE_OP_APPLY_SELECTED) {
@@ -1280,8 +1383,14 @@ static uint16_t proto_dispatch(uint8_t cmd, const uint8_t *payload, uint16_t len
         return pos;
     }
 
-    case MP_CMD_PARAM_WRITE:
-        return proto_param_write(payload, len, out);
+    case MP_CMD_PARAM_WRITE: {
+        uint16_t size = proto_param_write(payload, len, out);
+        if (out[0] != MP_STATUS_OK && s_usb_pid_mask) {
+            s_usb_pid_mask = 0;
+            s_usb_pid_expired = true;
+        }
+        return size;
+    }
 
     case MP_CMD_PARAM_COMMIT:
         return proto_param_commit(out);
@@ -1459,6 +1568,8 @@ static void proto_rx_byte(uint8_t byte) {
  * ============================================================================ */
 
 void app_usb_proto_init(void) {
+    s_usb_pid_mask = 0;
+    s_usb_pid_expired = false;
     proto_rx_reset();
     s_rx_cmd = 0U;
     s_rx_seq = 0U;
@@ -1477,6 +1588,10 @@ void app_usb_proto_init(void) {
 }
 
 void app_usb_proto_service(void) {
+    if (s_usb_pid_mask && (--s_usb_pid_ticks == 0U || !app_pid_off())) {
+        s_usb_pid_mask = 0;
+        s_usb_pid_expired = true;
+    }
     uint8_t chunk[PROTO_SERVICE_READ_MAX];
     int count;
     int i;

@@ -23,6 +23,7 @@
 #include "app_analog_signal.h"
 #include "app_fault.h"
 #include "app_foc.h"
+#include "app_pid.h"
 #include "app_foc_current.h"
 #include "app_thermal.h"
 #include "app_friction_identify.h"
@@ -840,7 +841,10 @@ static int cmd_motion(int argc, char** argv) {
             if (argc >= 4 && app_terminal_cmd_parse_float(argv[3], &filter_bw) != 0)
                 return app_terminal_cmd_usage(
                     csh, "motion pos_gains pos_gain [input_filter_bandwidth] (idle)");
-            rc = app_motion_position_gains(value, filter_bw);
+            app_pid_values_t next = {.value = {[6] = value}};
+            rc = (!foc_finite(filter_bw) || filter_bw < 0 || filter_bw > 100) ? -1 :
+                 (int)app_pid_update(APP_PID_APPLY, APP_PID_TERMINAL, &next, 64U, app_pid_revision());
+            if (rc == 0) rc = app_motion_position_gains(value, filter_bw);
         } else if (
             strcmp(sub, "gains") == 0 && argc >= 4
             && app_terminal_cmd_parse_float(argv[3], &ki) == 0) {
@@ -849,7 +853,12 @@ static int cmd_motion(int argc, char** argv) {
                 || (argc >= 6 && app_terminal_cmd_parse_float(argv[5], &viscous_nm_per_rad_s) != 0))
                 return app_terminal_cmd_usage(
                     csh, "motion gains kp ki [coulomb_nm] [viscous] (idle)");
-            rc = app_motion_gains(value, ki, coulomb_nm, viscous_nm_per_rad_s);
+            app_pid_values_t next = {.value = {[3] = value, [4] = ki}};
+            rc = (!foc_finite(coulomb_nm) || coulomb_nm < 0 || coulomb_nm > 100 ||
+                  !foc_finite(viscous_nm_per_rad_s) || viscous_nm_per_rad_s < -100 ||
+                  viscous_nm_per_rad_s > 100) ? -1 :
+                 (int)app_pid_update(APP_PID_APPLY, APP_PID_TERMINAL, &next, 24U, app_pid_revision());
+            if (rc == 0) rc = app_motion_gains(value, ki, coulomb_nm, viscous_nm_per_rad_s);
         } else
             return app_terminal_cmd_usage(
                 csh, "motion gains kp ki [coulomb_nm] [viscous] (idle)|pos deg[0~360] "
