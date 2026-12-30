@@ -4,7 +4,7 @@ G6618 电机控制固件（C17 / FreeRTOS）及 Alice Dynamic 上位机（Flutte
 
 - [正式发布归档](releases/README.md) · [上位机开发指南](Gui/README.md)
 - [发布说明、构建与升级](docs/release-v1.0.0.md) · [台架验收清单](docs/g6618-v1.0.0-test.md)
-- [CAN 协议](docs/can-protocol_v0.1.1.md) · [CAN PID 调参（测试分支）](docs/can-pid-v1.md) · [USB 终端](docs/usb-terminal_v0.1.1.md) · [上位机协议](Gui/protocol/protocol_spec.md)
+- [CAN 协议](docs/can-protocol_v0.1.1.md) · [三环 PID 调参](docs/can-protocol_v0.1.1.md#can-pid) · [USB 终端](docs/usb-terminal_v0.1.1.md) · [上位机协议](Gui/protocol/protocol_spec.md)
 - 固件工程在仓库根目录，上位机在 [Gui/](Gui/)，统一出厂参数在 [config/G6618_cfg.yaml](config/G6618_cfg.yaml)。
 
 **上电前确认启动布局、标定与保护策略。** 出厂故障策略默认为告警模式。独立应用镜像不能作为 A/B 槽镜像使用。
@@ -38,8 +38,8 @@ G6618 电机控制固件（C17 / FreeRTOS）及 Alice Dynamic 上位机（Flutte
 
 ## 项目附加文档（HPM53M1_G6618Motor）
 
-- **电机控制协议 v0.1.1（CAN，随时查阅）**：`docs/can-protocol_v0.1.1.md`
-  - ID 分配 / 四类控制帧 / 反馈帧 / ERR / 运行时行为 / 报文示例与预期反馈
+- [**CAN 电机控制协议 v0.1.1 与 PID v1**](docs/can-protocol_v0.1.1.md)
+  - ID 分配 / 四类控制帧 / 反馈 ERR / 运行时行为 / 三环增益读写、保存、恢复与故障排查
 - **USB 终端命令手册 v0.1.1（随时查阅）**：`docs/usb-terminal_v0.1.1.md`
   - 系统/诊断/FOC/运动/标定/参数命令、单位与前置条件、典型流程
 - 编码器独立采样器 + FOC 实时域解耦（2026-09-22）
