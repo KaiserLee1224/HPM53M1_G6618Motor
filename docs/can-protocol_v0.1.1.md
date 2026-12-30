@@ -461,7 +461,7 @@ TX 0x1A0                     RX 0x1B0
 0B 13 00 01 00 00 00 00  ->  8B 13 00 00 18 00 04 00   STATUS（已应用，未保存）
 ```
 
-**第三步（可选）：回读无误后保存。** SAVE 需要 `storage=keep`，保存全部已应用的 PID 覆盖项，不只最后一笔。
+**第三步（可选）：回读无误后保存。** SAVE 需要 `storage=keep`，保存当前来源仍为 CAN 的已应用项，不只最后一笔；不会顺带保存 USB 或终端的试调。无可保存的 CAN 项返回 CONFLICT。
 本例假定没有其他覆盖，成功时 D4..D7 为 `18 30 00 00`。不保存就重启，本次 RAM 更改不保留。
 
 ```text
@@ -627,9 +627,9 @@ ID 1A4                       ID 1B4
 
 ### 9.7 存储与恢复
 
-- **基线**：本次启动从 SPRM / YAML 加载参数，电流环再叠加有效 FCUR，随后采集基线，再叠加用户 PID 覆盖。历史 SPRM 已修改时，READ_FACTORY 返回本机已有基线，不是追溯历史生产初值。
-- **保存**：仅 `storage=keep` 会加载用户覆盖并允许 SAVE。基线、PWM 频率、极对数、减速比、Rs、Ls 或转矩常数不匹配时，不自动套用旧覆盖。SAVE 不是保存全部软件参数。
-- **恢复**：FACTORY_RESET 写入空掩码，成功才恢复 RAM 基线。切换存储策略不会代替这条指令。CAN 调参不改写 FENC、MOTN、MPRM、SPRM、FCUR、齿槽表和启动日志。
+- **基线**：READ_FACTORY 读取固件 YAML，电流 PI 有有效 FCUR 时用 FCUR 推荐值；READ 返回实际控制器值，包括 USB、终端、导入 YAML 当前生效的修改。旧 SPRM 差异和 PID1 只在旧格式迁移时使用。
+- **保存**：仅 keep 持久化。来源没有优先级。USB 对同项应用并保存后，原 CAN 值不会在重启后重新覆盖；仅应用未保存则重启回到保存值。掩码、位 18 统计所有通道，SAVE 后仍有其它入口的未保存项时位 18 可保持 1。CAN 编辑期间其他入口须等待或先 CANCEL；跨版本重发旧 APPLY 可能返回 CONFLICT，重读后新开事务。
+- **恢复**：FACTORY_RESET 持久清除所有来源的用户项，包括 USB 和终端。只恢复某一环请用上位机。常规 PID 保存不写 FENC、MOTN、MPRM、SPRM、FCUR、齿槽表和启动日志。模型不匹配、存储策略及兼容边界见[统一 PID](parameter-retention.md#统一-pid-操作)。
 - **掉电边界**：用户记录仅写 A/B 槽间的 `0x8008E000..0x8008EFFF`（4 KiB），单镜像也预留此区。每条记录 64 B，追加写入、CRC 校验并回读；相同记录跳过，非本格式数据不自动擦除。扇区满后回收期间掉电可能丢失用户覆盖，不影响出厂标定区。重启后核对 STATUS、READ、READ_FACTORY。
 
 实现：[PID 读写与联锁](../App/Control/Src/app_pid.c) · [Flash 记录](../App/Platform/Src/app_pid_store.c)。
