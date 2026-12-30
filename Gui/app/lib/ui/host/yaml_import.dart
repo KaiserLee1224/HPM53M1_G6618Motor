@@ -225,6 +225,7 @@ Future<void> confirmYamlImport(
     return;
   }
   if (!context.mounted) return;
+  final pidRevision = state.pid?.revision;
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => _YamlDiffDialog(
@@ -241,12 +242,18 @@ Future<void> confirmYamlImport(
     return;
   }
   final writable = scan.rows.where((row) => !row.policy.readOnly);
+  if (state.supportsPid &&
+      writable.any((row) => PidSnapshot.names.contains(row.name)) &&
+      (pidRevision == null || state.pid?.revision != pidRevision)) {
+    showGuiToast(context, 'PID 版本已变化，请重新导入', tone: ToastTone.warn);
+    return;
+  }
   for (final row in writable) {
     state.stageParam(row.name, row.meta.ty, row.newRaw);
   }
   final names = writable.map((r) => r.name).toSet();
   final summary = state.stagedSummary(only: names);
-  final ok = await state.writeStaged(only: names);
+  final ok = await state.writeStaged(only: names, pidSource: 5);
   if (!context.mounted) return;
   if (!ok) {
     showGuiToast(

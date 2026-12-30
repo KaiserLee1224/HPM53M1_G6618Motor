@@ -27,6 +27,117 @@ StatusDto makeStatus({
 );
 
 void main() {
+  test('统一 PID：CAN 后台刷新使旧草稿失效，USB 按项提交并核对保存页', () async {
+    final state = AppState.test(connected: true, status: makeStatus());
+    addTearDown(state.dispose);
+    const key = 'software.control.speed_loop.kp';
+    state.capabilities = 0x40;
+    state.metas = [
+      const ParamMetaDto(
+        index: 3,
+        name: key,
+        ty: 0,
+        apply: 2,
+        unit: '',
+        min: 0,
+        max: 100,
+      ),
+    ];
+    state.seedFreshness('status_tile_VBUS', DateTime.now());
+    var rev = 65537;
+    var kp = 30.0;
+    var saved = kp;
+    var writes = 0;
+    var source = 2;
+    state.onPidRequest = (op, args) async {
+      if (op >= 0x20) {
+        writes++;
+        expect(op, 0x21);
+        expect(args.take(4), [2, 1, 8, 5]);
+        expect(args.length, 13);
+        saved = kp = args[7];
+        source = 5;
+        rev++;
+      }
+      return TuneStatusDto(
+        kind: 5,
+        flags: 0,
+        failure: 0,
+        progress: .42,
+        elapsedMs: rev,
+        f0: 500,
+        f1: 0,
+        f2: op == 0x11
+            ? saved
+            : op == 0x10
+            ? kp
+            : 32.5,
+        f3: 725,
+        f4: 0,
+        f5: 25,
+        f6: 0,
+        f7: 0,
+        u0: 8,
+        u1: kp == saved ? 0 : 8,
+        u2: source << 9,
+        u3: 0,
+      );
+    };
+    expect(await state.refreshPid(), true);
+    expect(state.pid!.origin(3), 'CAN');
+    state.stageParam(key, 0, PidSnapshot.encode(35));
+    kp = 40;
+    rev++;
+    expect(await state.refreshPid(background: true), true);
+    expect(state.pid!.dirty, 8);
+    expect(PidSnapshot.decode(state.values[key]!.raw), 40);
+    expect(await state.writeStaged(), false);
+    expect(writes, 0);
+    state.discardStaged();
+    state.stageParam(key, 0, PidSnapshot.encode(35));
+    expect(await state.writeStaged(pidSource: 5), true);
+    expect(writes, 1);
+    expect(state.staged, isEmpty);
+    expect(state.pid!.active[3], 35);
+    expect(state.pid!.saved[3], 35);
+    expect(state.pid!.origin(3), '导入 YAML');
+    expect(state.policyFor(state.metas.first).retention, Retention.saved);
+    state.status = makeStatus(running: true);
+    expect(await state.changePid(0x23, 8, rev), false);
+    expect(writes, 1);
+  });
+  test('PID 快照跨版本时丢弃并重读，不拼接两次写入', () async {
+    final state = AppState.test(connected: true, status: makeStatus());
+    addTearDown(state.dispose);
+    state.capabilities = 0x40;
+    var calls = 0;
+    state.onPidRequest = (op, args) async {
+      calls++;
+      return TuneStatusDto(
+        kind: 5,
+        flags: 0,
+        failure: 0,
+        progress: calls == 1 ? 1 : 2,
+        elapsedMs: calls == 1 ? 1 : 2,
+        f0: 0,
+        f1: 0,
+        f2: 0,
+        f3: 0,
+        f4: 0,
+        f5: 0,
+        f6: 0,
+        f7: 0,
+        u0: 0,
+        u1: 0,
+        u2: 0,
+        u3: 0,
+      );
+    };
+    expect(await state.refreshPid(), true);
+    expect(calls, 6);
+    expect(state.pid!.active.first, 2);
+    expect(state.pid!.revision, 2);
+  });
   test('清错走 USB，拒绝重入，不能将 ACK 当作已清零', () async {
     final calls = <String>[];
     final state = AppState.test(

@@ -39,6 +39,58 @@ export '../bridge/frb/serial_terminal.dart' show SerialPortDto;
 /// notification, while the numeric readouts keep their own 5 Hz throttle.
 const int kUiRefreshHz = 120;
 
+class PidSnapshot {
+  const PidSnapshot(
+    this.active,
+    this.saved,
+    this.baseline,
+    this.defaults,
+    this.revision,
+    this.status,
+    this.dirty,
+    this.sources,
+    this.invalid,
+  );
+  final List<double> active, saved, baseline, defaults;
+  final int revision, status, dirty, sources, invalid;
+  bool get editing => (status & (1 << 20)) != 0;
+  String origin(int index) => const [
+    '固件 YAML',
+    'FCUR',
+    'CAN',
+    'USB',
+    '终端',
+    '导入 YAML',
+    '旧参数',
+    '未知',
+  ][(sources >> (index * 3)) & 7];
+  static const names = [
+    'software.control.current_loop.kp',
+    'software.control.current_loop.ki',
+    'software.control.current_loop.kd',
+    'software.control.speed_loop.kp',
+    'software.control.speed_loop.ki',
+    'software.control.speed_loop.kd',
+    'software.control.position_loop.pos_gain',
+    'software.control.position_loop.ki',
+    'software.control.position_loop.kd',
+  ];
+  static List<double> page(frb.TuneStatusDto dto) => [
+    dto.progress,
+    dto.f0,
+    dto.f1,
+    dto.f2,
+    dto.f3,
+    dto.f4,
+    dto.f5,
+    dto.f6,
+    dto.f7,
+  ];
+  static int encode(double v) => (ByteData(4)..setFloat32(0, v)).getUint32(0);
+  static double decode(int raw) =>
+      (ByteData(4)..setUint32(0, raw)).getFloat32(0);
+}
+
 /// App-wide observable state.
 ///
 /// Holds the connection state plus the device-side statistics that the
@@ -66,6 +118,179 @@ class AppState extends ChangeNotifier {
   // 只读运行时节点号；software.can.can_id 是拨码失败的备用值，不能用于显示。
   int? _canNodeId;
   int? get canNodeId => transport == 'USB' ? _canNodeId : null;
+  bool get supportsPid => (capabilities & 0x40) != 0;
+  PidSnapshot? pid;
+  int? _stagedPidVersion;
+  int _pidSerial = 0;
+  bool _pidReading = false;
+  bool pidWriting = false;
+  @visibleForTesting
+  Future<frb.TuneStatusDto> Function(int op, List<double> args)? onPidRequest;
+  Future<frb.TuneStatusDto> _pidRequest(
+    int op, [
+    List<double> args = const [],
+  ]) =>
+      onPidRequest?.call(op, args) ??
+      frb.tuneControl(op: op, kind: 5, args: args);
+
+  /// 仅在版本变化后读取后三页，跨版本/跨连接的快照不得进入 UI。
+  Future<bool> refreshPid({bool background = false}) async {
+    if (!supportsPid ||
+        !connected ||
+        (background && (_pidReading || pidWriting || loadingParams))) {
+      return false;
+    }
+    final session = sessionStart;
+    final ticket = ++_pidSerial;
+    bool stale() =>
+        _disposed ||
+        !connected ||
+        session != sessionStart ||
+        ticket != _pidSerial;
+    _pidReading = true;
+    try {
+      for (var attempt = 0; attempt < 2; attempt++) {
+        final first = await _pidRequest(0x10);
+        if (stale()) return false;
+        if (first.kind != 5 || first.elapsedMs == 0) {
+          throw const FormatException('PID 协议版本错误');
+        }
+        final cached = pid;
+        if (background &&
+            cached != null &&
+            cached.revision == first.elapsedMs &&
+            cached.status == first.u0) {
+          return true;
+        }
+        final pages = [PidSnapshot.page(first)];
+        for (var op = 0x11; op <= 0x13; op++) {
+          final r = await _pidRequest(op);
+          if (stale()) return false;
+          if (r.kind != 5 ||
+              r.elapsedMs != first.elapsedMs ||
+              first.u0 != r.u0) {
+            break;
+          }
+          pages.add(PidSnapshot.page(r));
+        }
+        if (pages.length != 4) continue;
+        if (pages.expand((e) => e).any((v) => !v.isFinite)) {
+          throw const FormatException('PID 非有限值');
+        }
+        pid = PidSnapshot(
+          pages[0],
+          pages[1],
+          pages[2],
+          pages[3],
+          first.elapsedMs,
+          first.u0,
+          first.u1,
+          first.u2,
+          first.u3,
+        );
+        for (var i = 0; i < 9; i++) {
+          final name = PidSnapshot.names[i];
+          values[name] = frb.ParamValueDto(
+            ty: _metaOf(name)?.ty ?? 0,
+            raw: PidSnapshot.encode(pages[0][i]),
+          );
+        }
+        notifyListeners();
+        return true;
+      }
+      throw const FormatException('读取期间参数发生变化');
+    } catch (e) {
+      if (!stale()) {
+        pid = null;
+        for (final name in PidSnapshot.names) {
+          values.remove(name);
+        }
+        if (!background) return _reject('PID 回读失败：$e');
+        notifyListeners();
+      }
+      return false;
+    } finally {
+      if (ticket == _pidSerial) _pidReading = false;
+    }
+  }
+
+  Future<bool> changePid(
+    int op,
+    int mask,
+    int revision, {
+    List<double>? next,
+    int source = 3,
+  }) async {
+    if (!supportsPid ||
+        pidWriting ||
+        !confirmedIdle ||
+        stopping ||
+        firmwareBusy ||
+        clearingFaults) {
+      return _reject('请确认已停机、无故障且没有其他写入');
+    }
+    if (pid?.revision != revision || pid!.editing) {
+      return _reject('PID 版本已变化或 CAN 正在编辑，请重新读取');
+    }
+    if (mask <= 0 ||
+        mask > 511 ||
+        op < 0x20 ||
+        op > 0x24 ||
+        (op <= 0x21 && (next?.length != 9 || next!.any((v) => !v.isFinite)))) {
+      return _reject('PID 掩码或数值无效');
+    }
+    final session = sessionStart;
+    bool stale() => _disposed || !connected || session != sessionStart;
+    pidWriting = true;
+    ++_pidSerial;
+    _pidReading = false;
+    notifyListeners();
+    try {
+      final r = await _pidRequest(op, [
+        (revision & 65535).toDouble(),
+        (revision >> 16).toDouble(),
+        mask.toDouble(),
+        source.toDouble(),
+        if (op <= 0x21) ...next!,
+      ]);
+      if (stale()) return false;
+      if (!await refreshPid() || stale()) return false;
+      final actual = pid!;
+      if (r.kind != 5 ||
+          r.elapsedMs != actual.revision ||
+          actual.revision != revision + 1) {
+        return _reject('提交后版本已变化，请核对最新值');
+      }
+      for (var i = 0; i < 9; i++) {
+        if ((mask & (1 << i)) == 0) continue;
+        final target = op == 0x23
+            ? actual.baseline[i]
+            : op == 0x22
+            ? actual.saved[i]
+            : op == 0x24
+            ? actual.active[i]
+            : next![i];
+        if (PidSnapshot.encode(actual.active[i]) !=
+                PidSnapshot.encode(target) ||
+            (op != 0x20 &&
+                (actual.saved[i] != actual.active[i] ||
+                    (actual.dirty & (1 << i)) != 0))) {
+          return _reject('PID 回读不一致：${PidSnapshot.names[i]}');
+        }
+      }
+      _clearError();
+      return true;
+    } catch (e) {
+      if (stale()) return false;
+      await refreshPid();
+      if (stale()) return false;
+      return _reject('PID 提交未确认，请核对版本、OFF、模型和限值：$e');
+    } finally {
+      pidWriting = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   bool get supportsCanNodeId => (capabilities & 0x20) != 0;
 
   Future<void> _readCanNodeId() async {
@@ -636,7 +861,11 @@ class AppState extends ChangeNotifier {
     metas = [];
     loadingParams = false;
     values.clear();
+    pid = null;
+    ++_pidSerial;
+    _pidReading = false;
     staged.clear();
+    _stagedPidVersion = null;
     chartHistory.clear();
     _lastSeq = null;
     droppedBatches = 0;
@@ -910,11 +1139,13 @@ class AppState extends ChangeNotifier {
     final session = sessionStart;
     var complete = true;
     staged.clear();
+    _stagedPidVersion = null;
     if (supportsCanNodeId && transport == 'USB' && _canNodeId == null) {
       await _readCanNodeId();
       if (_disposed || session != sessionStart) return false;
     }
     for (final m in metas) {
+      if (supportsPid && PidSnapshot.names.contains(m.name)) continue;
       try {
         final value = await _readParam(m.name);
         if (_disposed || session != sessionStart) return false;
@@ -927,6 +1158,8 @@ class AppState extends ChangeNotifier {
         _recordFailure(e);
       }
     }
+    if (supportsPid && !await refreshPid()) complete = false;
+    if (_disposed || session != sessionStart) return false;
     notifyListeners();
     return complete;
   }
@@ -962,6 +1195,15 @@ class AppState extends ChangeNotifier {
       _reject('该项需修改固件配置，不能在线生效：$name');
       return;
     }
+    if (supportsPid && PidSnapshot.names.contains(name)) {
+      if (pid == null) {
+        _reject('先读取有效 PID 快照');
+        return;
+      }
+      if (!staged.keys.any(PidSnapshot.names.contains)) {
+        _stagedPidVersion = pid!.revision;
+      }
+    }
     staged[name] = raw;
     _clearError();
     notifyListeners();
@@ -971,6 +1213,7 @@ class AppState extends ChangeNotifier {
   void discardStaged() {
     if (staged.isEmpty) return;
     staged.clear();
+    _stagedPidVersion = null;
     notifyListeners();
   }
 
@@ -983,7 +1226,7 @@ class AppState extends ChangeNotifier {
   /// entries staged outside it stay staged and untouched, so several panels can
   /// stage independently. COMMIT still covers whole device domains. Null writes every
   /// staged entry. Returns false when [only] selects nothing.
-  Future<bool> writeStaged({Set<String>? only}) async {
+  Future<bool> writeStaged({Set<String>? only, int pidSource = 3}) async {
     final entries = staged.entries
         .where((entry) => only == null || only.contains(entry.key))
         .toList(growable: false);
@@ -996,17 +1239,42 @@ class AppState extends ChangeNotifier {
         return _reject('参数不可在线写入：${entry.key}');
       }
     }
+    final gains = entries
+        .where((e) => supportsPid && PidSnapshot.names.contains(e.key))
+        .toList();
+    final ordinary = entries.where((e) => !gains.contains(e)).toList();
+    final version = _stagedPidVersion;
+    if (gains.isNotEmpty) {
+      if (version == null ||
+          version != pid?.revision ||
+          !confirmedIdle ||
+          pid!.editing) {
+        return _reject('PID 已变化、CAN 正在编辑或未确认 OFF，请重新读取后再操作');
+      }
+      if (ordinary.any(
+        (e) => const {
+          'motor.rs_ohm',
+          'motor.ls_h',
+          'motor.kt_nm_per_a',
+          'motor.reducer_ratio',
+          'motor.pole_pairs',
+          'hardware.inverter.pwm_freq_hz',
+        }.contains(e.key),
+      )) {
+        return _reject('模型与 PID 需要分批修改。先确认模型并重启，再重新读取和写入 PID');
+      }
+    }
     var committed = false;
     try {
-      for (final entry in entries) {
+      for (final entry in ordinary) {
         await _writeParam(entry.key, _metaOf(entry.key)!.ty, entry.value);
         if (stale()) return false;
       }
-      await _commitParams();
+      if (ordinary.isNotEmpty) await _commitParams();
       if (stale()) return false;
       committed = true;
       // 只验证当前设备 RAM，不把回显当作 Flash 证明。失败时保留暂存。
-      for (final entry in entries) {
+      for (final entry in ordinary) {
         final ty = _metaOf(entry.key)!.ty;
         final actual = await _readParam(entry.key);
         if (stale()) return false;
@@ -1026,6 +1294,31 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+    if (gains.isNotEmpty) {
+      final next = List<double>.of(pid?.active ?? List.filled(9, 0.0));
+      var mask = 0;
+      for (final entry in gains) {
+        final i = PidSnapshot.names.indexOf(entry.key);
+        next[i] = PidSnapshot.decode(entry.value);
+        mask |= 1 << i;
+      }
+      if (!await changePid(
+        0x21,
+        mask,
+        version!,
+        next: next,
+        source: pidSource,
+      )) {
+        if (stale()) return false;
+        if (ordinary.isNotEmpty) {
+          for (final entry in ordinary) {
+            if (staged[entry.key] == entry.value) staged.remove(entry.key);
+          }
+          return _reject('普通参数已提交；$lastError');
+        }
+        return false;
+      }
+    }
     for (final entry in entries) {
       if (staged[entry.key] == entry.value) staged.remove(entry.key);
     }
@@ -1039,6 +1332,21 @@ class AppState extends ChangeNotifier {
   /// values. Independent calibration and PID records may still take precedence.
   Future<bool> resetFactory([List<String> names = const <String>[]]) async {
     try {
+      if (supportsPid && names.any(PidSnapshot.names.contains)) {
+        if (!names.every(PidSnapshot.names.contains)) {
+          return _reject('请将 PID 与普通参数分批恢复');
+        }
+        final mask = names.fold<int>(
+          0,
+          (v, n) => v | (1 << PidSnapshot.names.indexOf(n)),
+        );
+        if (!await changePid(0x23, mask, pid?.revision ?? 0)) return false;
+        for (final n in names) {
+          staged.remove(n);
+        }
+        notifyListeners();
+        return true;
+      }
       final injected = onParamReset;
       if (injected != null) {
         await injected(names);
@@ -1574,7 +1882,11 @@ class AppState extends ChangeNotifier {
       bootInfo = null;
       metas = [];
       values.clear();
+      pid = null;
+      ++_pidSerial;
+      _pidReading = false;
       staged.clear();
+      _stagedPidVersion = null;
       serialPorts.clear();
       usbDevices = [];
       loadingParams = false;
@@ -1592,10 +1904,12 @@ class AppState extends ChangeNotifier {
 
   void _startPolling() {
     _stopPolling();
-    statusTimer = Timer.periodic(
-      const Duration(milliseconds: 500),
-      (_) => _pollStats(),
-    );
+    statusTimer = Timer.periodic(const Duration(milliseconds: 500), (tick) {
+      unawaited(_pollStats());
+      if (supportsPid && !firmwareBusy && tick.tick % 4 == 0) {
+        unawaited(refreshPid(background: true));
+      }
+    });
   }
 
   void _stopPolling() {

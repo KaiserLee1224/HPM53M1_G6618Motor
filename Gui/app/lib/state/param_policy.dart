@@ -89,6 +89,10 @@ const _routes = <String, _Route>{
   'software.fault.enc_err_delta': _Route.sprm,
   'software.control.motion_input.vel_ramp_rate': _Route.sprm,
   'software.control.motion_input.torque_ramp_rate': _Route.sprm,
+  'software.control.current_loop.kd': _Route.pid,
+  'software.control.speed_loop.kd': _Route.pid,
+  'software.control.position_loop.ki': _Route.pid,
+  'software.control.position_loop.kd': _Route.pid,
   'software.control.current_loop.kp': _Route.both,
   'software.control.current_loop.ki': _Route.both,
   'software.control.current_loop.bandwidth_rad_s': _Route.fcur,
@@ -199,6 +203,21 @@ class ParamPolicy {
         ParamPolicy(kind, timing, reason);
     if (simulator) {
       return result(Retention.unknown, 'TCP 模拟器的文件保存行为与驱动板 Flash 不同，不能验证掉电保持。');
+    }
+    if ((route == _Route.pid || route == _Route.both) &&
+        (capabilities & 0x40) != 0) {
+      if (storage == 1 || storage == 2) {
+        return const ParamPolicy(
+          Retention.compiled,
+          'FOC OFF',
+          '当前启动策略不允许保存 PID，请使用 keep 固件',
+        );
+      }
+      return const ParamPolicy(
+        Retention.saved,
+        'FOC OFF',
+        '与 CAN、终端共用一份 PID。按项保存，恢复基线时保留 FCUR 标定。',
+      );
     }
     if (route == null) {
       return result(Retention.unknown, '此项不在已核对的保存清单中，写入应答不代表掉电保持。');

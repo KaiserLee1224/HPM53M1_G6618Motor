@@ -210,6 +210,34 @@ class HostTunePage extends StatelessWidget {
                       ),
                     ),
                     const Spacer(),
+                    if (state.supportsPid) ...[
+                      GuiButton(
+                        label: state.pid == null ? '重读 PID' : '三环 PID',
+                        icon: Icons.tune,
+                        onPressed: () async {
+                          if (state.staged.keys.any(
+                            PidSnapshot.names.contains,
+                          )) {
+                            showGuiToast(
+                              context,
+                              '请先提交或放弃参数表中的 PID 草稿',
+                              tone: ToastTone.warn,
+                            );
+                            return;
+                          }
+                          if (!await state.refreshPid() ||
+                              !context.mounted ||
+                              state.pid == null) {
+                            return;
+                          }
+                          await showDialog<void>(
+                            context: context,
+                            builder: (_) => _PidDialog(state),
+                          );
+                        },
+                      ),
+                      const SizedBox(width: 6),
+                    ],
                     GuiButton(
                       label: '读取',
                       icon: Icons.refresh,
@@ -3106,4 +3134,280 @@ String paramDisplay(AppState state, String name) {
   if (v == null) return '—';
   if (v.ty == 0) return f32FromRaw(v.raw).toStringAsFixed(2);
   return v.raw.toString();
+}
+
+/// 对照页固定打开时的版本，不允许后台轮询替换正在编辑的基准。
+class _PidDialog extends StatefulWidget {
+  const _PidDialog(this.state);
+  final AppState state;
+  @override
+  State<_PidDialog> createState() => _PidDialogState();
+}
+
+class _PidDialogState extends State<_PidDialog> {
+  final inputs = List.generate(9, (_) => TextEditingController());
+  late final session = widget.state.sessionStart;
+  late PidSnapshot snap;
+  int selected = 0;
+  String note = '';
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    load(widget.state.pid!);
+  }
+
+  void load(PidSnapshot page) {
+    snap = page;
+    selected = 0;
+    for (var i = 0; i < 9; i++) {
+      inputs[i].text = snap.active[i].toString();
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in inputs) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> action(int op) async {
+    final state = widget.state;
+    final mask = selected;
+    if (busy || session != state.sessionStart) return;
+    final next = List<double>.of(snap.active);
+    if (op == 0x20 || op == 0x21) {
+      for (var i = 0; i < 9; i++) {
+        if ((mask & (1 << i)) == 0) continue;
+        final value = double.tryParse(inputs[i].text);
+        if (value == null ||
+            !value.isFinite ||
+            value < 0 ||
+            (i % 3 == 0 && value == 0)) {
+          setState(() => note = '请检查 ${PidSnapshot.names[i]}');
+          return;
+        }
+        next[i] = value;
+      }
+    }
+    if (op == 0x23) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('恢复选中项并保存？'),
+          content: const Text('这会删除选中项的用户设置，回到标定基线或固件默认值，不会清除标定。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('恢复并保存'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted || session != state.sessionStart) {
+        return;
+      }
+    }
+    setState(() {
+      busy = true;
+      note = '正在回读…';
+    });
+    final ok = op == 0
+        ? await state.refreshPid()
+        : await state.changePid(op, mask, snap.revision, next: next);
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      if (ok && state.pid != null) {
+        load(state.pid!);
+        note = const {
+          0: '已重新读取',
+          0x20: '已应用至 RAM，尚未保存',
+          0x21: '已应用并保存，回读一致',
+          0x22: '已撤回到保存值',
+          0x23: '已恢复基线并保存',
+          0x24: '已保存选中的实际值',
+        }[op]!;
+      } else {
+        note = state.lastError.isEmpty ? '写入未确认，请刷新' : state.lastError;
+      }
+    });
+  }
+
+  Future<void> copyYaml() async {
+    final loops = <String, Map<String, double>>{};
+    for (var i = 0; i < 9; i++) {
+      final parts = PidSnapshot.names[i].split('.');
+      (loops[parts[2]] ??= {})[parts[3]] = snap.active[i];
+    }
+    await Clipboard.setData(
+      ClipboardData(
+        text: const JsonEncoder.withIndent('  ').convert({
+          'software': {'control': loops},
+        }),
+      ),
+    );
+    if (mounted) setState(() => note = '已复制快照中的九项实际值，可另存为 .yaml 导入');
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.state,
+    builder: (context, _) {
+      final state = widget.state;
+      final stale =
+          session != state.sessionStart || state.pid?.revision != snap.revision;
+      final locked =
+          busy ||
+          stale ||
+          selected == 0 ||
+          !state.confirmedIdle ||
+          state.stopping ||
+          state.pidWriting ||
+          state.pid?.editing == true;
+      final edited = List.generate(
+        9,
+        (i) => i,
+      ).any((i) => inputs[i].text != snap.active[i].toString());
+      final reason = stale
+          ? '版本或连接已变化，请重读，旧草稿不会提交'
+          : state.pid!.editing
+          ? 'CAN 正在编辑'
+          : !state.confirmedIdle
+          ? '仅在无故障 OFF 时可修改'
+          : (snap.status & (1 << 19)) != 0
+          ? '恢复异常，请核对模型和标记项'
+          : '选择要操作的行。* 表示 RAM 未保存。';
+      String fmt(double v) => v.toStringAsPrecision(6);
+      return AlertDialog(
+        title: Text('三环 PID   ·   版本 ${snap.revision}'),
+        content: SizedBox(
+          width: 900,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(reason),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: DataTable(
+                    columnSpacing: 22,
+                    horizontalMargin: 4,
+                    dataRowMinHeight: 40,
+                    dataRowMaxHeight: 46,
+                    columns: [
+                      for (final s in [
+                        '参数',
+                        '实际值',
+                        '已保存',
+                        '基线',
+                        '固件 YAML',
+                        '实际来源',
+                        '新值',
+                      ])
+                        DataColumn(label: Text(s)),
+                    ],
+                    rows: [
+                      for (var i = 0; i < 9; i++)
+                        DataRow(
+                          selected: (selected & (1 << i)) != 0,
+                          onSelectChanged: busy
+                              ? null
+                              : (yes) => setState(() {
+                                  if (yes == true) {
+                                    selected |= 1 << i;
+                                  } else {
+                                    selected &= ~(1 << i);
+                                  }
+                                }),
+                          cells: [
+                            DataCell(
+                              Text(
+                                '${const ['电流', '速度', '位置'][i ~/ 3]} ${const ['Kp', 'Ki', 'Kd'][i % 3]}',
+                              ),
+                            ),
+                            DataCell(
+                              Text(
+                                '${fmt(snap.active[i])}${(snap.dirty & (1 << i)) != 0 ? ' *' : ''}',
+                              ),
+                            ),
+                            DataCell(
+                              Text(
+                                (snap.invalid & (1 << i)) != 0
+                                    ? '不兼容'
+                                    : fmt(snap.saved[i]),
+                              ),
+                            ),
+                            DataCell(Text(fmt(snap.baseline[i]))),
+                            DataCell(Text(fmt(snap.defaults[i]))),
+                            DataCell(Text(snap.origin(i))),
+                            DataCell(
+                              SizedBox(
+                                width: 140,
+                                child: TextField(
+                                  controller: inputs[i],
+                                  enabled: !busy && !stale,
+                                  onChanged: (_) => setState(() {
+                                    selected |= 1 << i;
+                                  }),
+                                  decoration: const InputDecoration(
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+                Text(
+                  note.isEmpty
+                      ? '仅应用不写 Flash；撤回放弃所选 RAM 修改；恢复基线同时清除所选保存值。'
+                      : note,
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: busy ? null : copyYaml,
+            child: const Text('复制 YAML'),
+          ),
+          TextButton(
+            onPressed: busy ? null : () => action(0),
+            child: const Text('重读并丢弃编辑'),
+          ),
+          TextButton(
+            onPressed: locked ? null : () => action(0x22),
+            child: const Text('撤回'),
+          ),
+          TextButton(
+            onPressed: locked ? null : () => action(0x23),
+            child: const Text('恢复基线'),
+          ),
+          OutlinedButton(
+            onPressed: locked ? null : () => action(0x20),
+            child: const Text('仅应用'),
+          ),
+          FilledButton(
+            onPressed: locked ? null : () => action(edited ? 0x21 : 0x24),
+            child: Text(edited ? '应用并保存' : '保存实际值'),
+          ),
+          TextButton(
+            onPressed: busy ? null : () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+        ],
+      );
+    },
+  );
 }

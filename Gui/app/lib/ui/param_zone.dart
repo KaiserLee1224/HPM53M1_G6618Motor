@@ -565,7 +565,11 @@ class _ParamZoneState extends State<ParamZone> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('恢复出厂参数'),
-        content: const Text('将参数表恢复为出厂值并提交。独立标定和 CAN PID 覆盖不会清除，重启后部分值可能不同。'),
+        content: Text(
+          state.supportsPid
+              ? '将参数表恢复并提交，清除三环用户 PID，保留独立标定。'
+              : '将参数表恢复为出厂值并提交。独立标定和 CAN PID 覆盖不会清除，重启后部分值可能不同。',
+        ),
         actions: <Widget>[
           GuiButton(
             label: '取消',
@@ -585,7 +589,11 @@ class _ParamZoneState extends State<ParamZone> {
     if (overlay == null) return;
     showGuiToastIn(
       overlay,
-      ok ? '已提交出厂值，独立标定与 CAN PID 覆盖仍保留' : '恢复失败：${faultText(state)}',
+      ok
+          ? (state.supportsPid
+                ? '已恢复参数及 PID 基线，保留独立标定'
+                : '已提交出厂值，独立标定与 CAN PID 覆盖仍保留')
+          : '恢复失败：${faultText(state)}',
       tone: ok ? ToastTone.success : ToastTone.error,
     );
   }
