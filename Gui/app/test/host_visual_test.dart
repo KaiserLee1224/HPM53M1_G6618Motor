@@ -162,8 +162,179 @@ Future<void> snapshot(WidgetTester tester, String name) async {
   });
 }
 
+const _stopped = StatusDto(
+  faultFlags: 0,
+  motorRunning: false,
+  motorState: 0,
+  freqHz: 0,
+  modPct: 0,
+  iU: 0,
+  iV: 0,
+  iW: 0,
+  vbus: 0,
+  ntcTemp: 0,
+  encRotorDeg: 0,
+  encOutputDeg: 0,
+);
+
+// Widget 首帧布局可能超过 100 ms。模拟持续遥测，陈旧样本拒绝另有状态单测。
+class _StreamingState extends AppState {
+  _StreamingState() : super.test(connected: true, status: _stopped);
+
+  @override
+  bool get liveStatus => connected && status != null;
+}
+
+class _TuneTestState extends AppState {
+  _TuneTestState() : super.test(connected: true, status: _stopped);
+  int starts = 0;
+  int stops = 0;
+  int polls = 0;
+  @override
+  bool get canStartTuning => true;
+
+  @override
+  Future<bool> ctrlStop({bool lock = false}) async {
+    stops++;
+    return true;
+  }
+
+  @override
+  Future<TuneStatusDto?> tuneControl(
+    int op,
+    int kind, {
+    List<double> args = const [],
+  }) async {
+    if (op == 1) {
+      starts++;
+      polls = 0;
+    } else if (starts != 0 && ++polls == 1) {
+      return null; // 首次回读丢失
+    }
+    return TuneStatusDto(
+      kind: kind,
+      flags: op == 1 ? 1 : 4,
+      failure: op == 1 ? 0 : 8,
+      progress: 0.4,
+      elapsedMs: 10000,
+      f0: 0,
+      f1: 0,
+      f2: 0,
+      f3: 0,
+      f4: 0,
+      f5: 0,
+      f6: 0,
+      f7: 0,
+      u0: 3,
+      u1: 0,
+      u2: 0,
+      u3: 6,
+    );
+  }
+}
+
 void main() {
   setUpAll(loadFonts);
+  test('整定输入不允许自动回退、不允许小数圈或 NaN，故障位可叠加', () {
+    expect(tuneInputError(2, [2]), isNull);
+    expect(tuneInputError(2, [2.01]), isNotNull);
+    expect(tuneInputError(3, [0, 10]), isNull);
+    expect(tuneInputError(3, [1, 0.5]), isNotNull);
+    expect(tuneInputError(4, [double.nan]), isNotNull);
+    expect(tuneFaultText(0xa00), contains('编码器读错'));
+    expect(tuneFaultText(0xa00), contains('CAN 超时'));
+    const status = TuneStatusDto(
+      kind: 0,
+      flags: 4,
+      failure: 8,
+      elapsedMs: 10000,
+      progress: 0.41,
+      f0: 0,
+      f1: 0,
+      f2: 0,
+      f3: 0,
+      f4: 0,
+      f5: 0,
+      f6: 0,
+      f7: 0,
+      u0: 7,
+      u1: 1,
+      u2: 0,
+      u3: 6,
+    );
+    expect(tuneFailure(status), contains('密集错帧'));
+    expect(tuneFailure(status), contains('读错 7'));
+  });
+  testWidgets('总览故障位清错：点击只发一次，回读后禁用', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final actions = <String>[];
+    final state = _StreamingState()
+      ..onCtrl = (op) async {
+        actions.add(op);
+      }
+      ..latchedFlags = 0x200
+      ..onReadFaults = () async => (0, 0);
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildGuiTheme(),
+          home: HostShell(
+            state: state,
+            lightTheme: false,
+            onToggleTheme: () {},
+          ),
+        ),
+      );
+      final clear = find.byKey(const Key('overview-clear-faults'));
+      expect(find.text('0x200'), findsWidgets);
+      expect(state.canClearFaults, isTrue);
+      await tester.tap(clear);
+      await tester.pump();
+      expect(actions, ['faultClear']);
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(state.latchedFlags, 0);
+      expect(state.canClearFaults, isFalse);
+      await tester.pump(const Duration(seconds: 3));
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      state.dispose();
+    }
+  });
+
+  testWidgets('两轮结果完全相同且均丢一次回读：每轮只停一次', (tester) async {
+    tester.view.physicalSize = const Size(1280, 980);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final state = _TuneTestState();
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildGuiTheme(),
+          home: Scaffold(
+            body: HostTunePage(state: state, onLog: (_, _) {}),
+          ),
+        ),
+      );
+      await tester.pump();
+      for (var i = 1; i <= 2; i++) {
+        await tester.ensureVisible(find.text('开始'));
+        await tester.tap(find.text('开始'));
+        await tester.pump();
+        expect(find.text('RUNNING'), findsWidgets);
+        await tester.pump(const Duration(milliseconds: 310));
+        await tester.pump(const Duration(milliseconds: 310));
+        expect(state.stops, i);
+        expect(find.textContaining('密集错帧'), findsWidgets);
+      }
+      expect(state.starts, 2);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      state.dispose();
+    }
+  });
+
   testWidgets('USB 实际 ID 显示在左侧设备信息，ID 0 不是离线', (tester) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1;
@@ -185,6 +356,11 @@ void main() {
             ),
           ),
         ),
+      );
+      final clear = find.byKey(const Key('overview-clear-faults'));
+      expect(
+        find.descendant(of: clear, matching: find.text('清错')),
+        findsOneWidget,
       );
       final row = find.byKey(const Key('can-node-id'));
       expect(

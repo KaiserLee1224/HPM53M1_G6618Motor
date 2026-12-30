@@ -526,38 +526,51 @@ class _StatusWord extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 5),
-          Wrap(
-            spacing: 3,
-            runSpacing: 3,
+          Row(
             children: <Widget>[
-              for (final (label, on) in bits)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 2,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      color: on
-                          ? p.stNormal.withValues(alpha: 0.55)
-                          : p.lineDim,
-                    ),
-                    color: on
-                        ? p.stNormal.withValues(alpha: 0.08)
-                        : Colors.transparent,
-                  ),
-                  child: Text(
-                    label,
-                    style: t.caption.copyWith(
-                      fontSize: 10,
-                      height: 1,
-                      letterSpacing: 0,
-                      color: on
-                          ? (label == 'FLT' ? p.stFault : p.stNormal)
-                          : p.fgMute,
-                    ),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      for (final (label, on) in bits)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 2,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            border: Border.all(
+                              color: on
+                                  ? p.stNormal.withValues(alpha: 0.55)
+                                  : p.lineDim,
+                            ),
+                            color: on
+                                ? p.stNormal.withValues(alpha: 0.08)
+                                : Colors.transparent,
+                          ),
+                          child: Text(
+                            label,
+                            style: t.caption.copyWith(
+                              fontSize: 10,
+                              height: 1,
+                              letterSpacing: 0,
+                              color: on
+                                  ? (label == 'FLT' ? p.stFault : p.stNormal)
+                                  : p.fgMute,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
+              ),
+              const SizedBox(width: 4),
+              HostFaultClearButton(
+                key: const Key('overview-clear-faults'),
+                state: state,
+              ),
             ],
           ),
         ],

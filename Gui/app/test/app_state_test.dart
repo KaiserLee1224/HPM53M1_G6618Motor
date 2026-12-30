@@ -7,9 +7,13 @@ import 'package:g6618_gui/widgets/chart_history.dart';
 import 'package:g6618_gui/widgets/stale_gate.dart';
 
 /// Minimal status snapshot for freshness-seeding tests.
-StatusDto makeStatus({int faultFlags = 0, double iU = 0}) => StatusDto(
+StatusDto makeStatus({
+  int faultFlags = 0,
+  double iU = 0,
+  bool running = false,
+}) => StatusDto(
   faultFlags: faultFlags,
-  motorRunning: false,
+  motorRunning: running,
   motorState: 0,
   freqHz: 0,
   modPct: 0,
@@ -23,6 +27,61 @@ StatusDto makeStatus({int faultFlags = 0, double iU = 0}) => StatusDto(
 );
 
 void main() {
+  test('清错走 USB，拒绝重入，不能将 ACK 当作已清零', () async {
+    final calls = <String>[];
+    final state = AppState.test(
+      connected: true,
+      status: makeStatus(),
+      onCtrl: (op) async {
+        calls.add(op);
+      },
+    );
+    addTearDown(state.dispose);
+    state.latchedFlags = 0x200;
+    state.seedFreshness('status_tile_VBUS', DateTime.now());
+    state.onReadFaults = () async => (0x800, 0x800);
+    expect(state.canClearFaults, isTrue);
+    final clear = state.clearFaultsAndVerify();
+    expect(state.canClearFaults, isFalse);
+    expect(await state.clearFaultsAndVerify(), isFalse);
+    expect(await clear, isFalse);
+    expect(state.latchedFlags, 0x800);
+    expect(state.lastError, contains('0x800'));
+    state.seedFreshness('status_tile_VBUS', DateTime.now());
+    state.onReadFaults = () async {
+      state.seedFreshness('status_tile_VBUS', DateTime.now());
+      return (0, 0);
+    };
+    expect(await state.clearFaultsAndVerify(), isTrue);
+    expect(state.canClearFaults, isFalse);
+    expect(calls, ['faultClear', 'faultClear']);
+    expect(state.deviceFaults, 0);
+  });
+
+  test('断线、无实时状态、运行或升级时不清错，未确认 OFF 不擦标定', () async {
+    final state = AppState.test(status: makeStatus(faultFlags: 0x200));
+    addTearDown(state.dispose);
+    expect(state.canClearFaults, isFalse);
+    state.connected = true;
+    state.seedFreshness(
+      'status_tile_VBUS',
+      DateTime.now().subtract(const Duration(seconds: 5)),
+    );
+    expect(state.canClearFaults, isFalse);
+    state.status = makeStatus(faultFlags: 0x200, running: true);
+    state.seedFreshness('status_tile_VBUS', DateTime.now());
+    expect(state.canClearFaults, isFalse);
+    expect(state.canStartTuning, isFalse);
+    expect(await state.tuneControl(5, 3), isNull);
+    expect(state.lastError, contains('擦除'));
+    state.status = makeStatus(faultFlags: 0x200);
+    state.firmwareBusy = true;
+    expect(state.canClearFaults, isFalse);
+    state.firmwareBusy = false;
+    state.status = makeStatus();
+    expect(state.canStartTuning, isFalse);
+  });
+
   test('connect() 失败后不启动轮询定时器，requestFailures 计 1 次', () async {
     final state = AppState.test(
       connectError: const FrbError(code: 1, message: 'connection refused'),

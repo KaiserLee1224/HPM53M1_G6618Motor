@@ -3,8 +3,50 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../state/app_state.dart';
 import '../../theme/gui_palette.dart';
+import '../toast_overlay.dart';
 import '../../theme/gui_type.dart';
+
+/// 总览与整定共用同一条 USB 设备清错路径，独立于标定记录的擦除。
+class HostFaultClearButton extends StatelessWidget {
+  const HostFaultClearButton({super.key, required this.state});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = GuiPalette.of(context);
+    return Tooltip(
+      message: state.canClearFaults ? '清除故障锁存并回读，不会启动电机' : '需在线、已停机且存在故障',
+      child: TextButton(
+        style: TextButton.styleFrom(
+          foregroundColor: color.stFault,
+          disabledForegroundColor: color.fgMute,
+          padding: const EdgeInsets.symmetric(horizontal: 5),
+          minimumSize: const Size(44, 24),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          side: BorderSide(
+            color: state.canClearFaults ? color.stFault : color.lineDim,
+          ),
+          textStyle: GuiTypeScale.of(context).body.copyWith(fontSize: 11),
+        ),
+        onPressed: !state.canClearFaults
+            ? null
+            : () async {
+                final session = state.sessionStart;
+                final ok = await state.clearFaultsAndVerify();
+                if (!context.mounted || session != state.sessionStart) return;
+                showGuiToast(
+                  context,
+                  ok ? '故障已清除，回读为 0' : '清错未确认：${state.lastError}',
+                  tone: ok ? ToastTone.success : ToastTone.warn,
+                );
+              },
+        child: Text(state.clearingFaults ? '回读中' : '清错'),
+      ),
+    );
+  }
+}
 
 /// Full-window panel vocabulary for the rewritten host tool.
 class HostPanel extends StatelessWidget {

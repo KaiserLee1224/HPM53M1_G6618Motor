@@ -1123,7 +1123,91 @@ class AppState extends ChangeNotifier {
   }
 
   bool get _blocked =>
-      firmwareBusy || motionLocked || stopping || _disconnecting;
+      firmwareBusy ||
+      motionLocked ||
+      stopping ||
+      _disconnecting ||
+      clearingFaults;
+
+  bool get canStartTuning =>
+      liveStatus &&
+      motorRunning &&
+      !_blocked &&
+      !_sendingMotion &&
+      latchedFlags == 0 &&
+      status!.faultFlags == 0;
+
+  int get deviceFaults => latchedFlags | (status?.faultFlags ?? 0);
+  bool clearingFaults = false;
+  int _faultEpoch = 0;
+  bool get canClearFaults =>
+      liveStatus &&
+      !motorRunning &&
+      deviceFaults != 0 &&
+      !clearingFaults &&
+      !firmwareBusy &&
+      !stopping &&
+      !_disconnecting &&
+      !_sendingMotion;
+
+  @visibleForTesting
+  Future<(int, int)> Function()? onReadFaults;
+
+  /// 清错/写 Flash 后回读设备两种故障位，返回 null 表示无法确认。
+  Future<int?> readBackFaults() async {
+    final session = sessionStart;
+    bool stale() => _disposed || !connected || session != sessionStart;
+    if (stale()) return null;
+    try {
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      if (stale()) return null;
+      final read = await (onReadFaults ?? frb.faultGet)();
+      if (stale()) return null;
+      _faultEpoch++;
+      latchedFlags = read.$2;
+      notifyListeners();
+      return read.$1 | read.$2;
+    } catch (e) {
+      if (!stale()) {
+        _recordFailure(e);
+        notifyListeners();
+      }
+      return null;
+    }
+  }
+
+  /// ACK 只说明命令已接受。等一个看门狗周期再回读 active / latched；
+  /// 不在本地伪造清零，也不自动解除急停锁。
+  Future<bool> clearFaultsAndVerify() async {
+    if (!canClearFaults) return _reject('需在线、停机且存在故障才能清错');
+    final session = sessionStart;
+    bool stale() => _disposed || !connected || session != sessionStart;
+    clearingFaults = true;
+    _faultEpoch++;
+    notifyListeners();
+    try {
+      if (!await faultClear() || stale()) return false;
+      final remaining = await readBackFaults();
+      if (stale() || remaining == null) return false;
+      if (remaining != 0) {
+        return _reject(
+          '故障仍在：0x${remaining.toRadixString(16).toUpperCase()}，请检查原因',
+        );
+      }
+      if (!liveStatus || motorRunning || deviceFaults != 0) {
+        return _reject('已发送清错，等待实时状态确认');
+      }
+      return true;
+    } catch (e) {
+      if (!stale()) _recordFailure(e);
+      return false;
+    } finally {
+      _faultEpoch++;
+      clearingFaults = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   bool _allowMotion() {
     if (_blocked) return _reject('控件已锁定或停机尚未确认');
     if (!liveStatus && (connected || onCtrl == null)) {
@@ -1291,9 +1375,13 @@ class AppState extends ChangeNotifier {
     List<double> args = const <double>[],
   }) async {
     if (!connected || (op == 1 && !_allowMotion())) return null;
-    if (const {3, 4, 6}.contains(op) &&
-        (!confirmedIdle || stopping || firmwareBusy)) {
-      _reject('停止状态未确认，不能应用或保存');
+    if (op == 1 && !canStartTuning) {
+      _reject('请先使能 FOC，确认轴空闲且无故障');
+      return null;
+    }
+    if (const {3, 4, 5, 6}.contains(op) &&
+        (!confirmedIdle || stopping || firmwareBusy || clearingFaults)) {
+      _reject('停止状态未确认，不能应用、保存或擦除');
       return null;
     }
     final session = sessionStart;
@@ -1527,12 +1615,13 @@ class AppState extends ChangeNotifier {
       final stats = await frb.statsGet();
       if (stale()) return;
       _updateRtt(DateTime.now().difference(started).inMicroseconds / 1000.0);
+      final epoch = _faultEpoch;
       final fault = await frb.faultGet();
       if (stale()) return;
       reconnects = stats.reconnects.toInt();
       crcErrors = stats.crcErrors.toInt();
       attempts = stats.attempts.toInt();
-      latchedFlags = fault.$2;
+      if (!clearingFaults && epoch == _faultEpoch) latchedFlags = fault.$2;
       _markFresh(<String>[keyCrc, keyResync, keyRetry, keyFrames, keyRtt]);
       final start = sessionStart;
       if (start != null) {

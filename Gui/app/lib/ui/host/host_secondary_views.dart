@@ -22,6 +22,82 @@ import 'hardware_painter.dart';
 import 'host_widgets.dart';
 import 'yaml_import.dart';
 
+String? tuneInputError(int kind, List<double> values) {
+  if (values.any((v) => !v.isFinite)) return '请填写有效数字，不会自动替换为默认值';
+  if (kind == 2 &&
+      (values.length != 1 || values.first <= 0 || values.first > 2)) {
+    return '惯量辨识最大电流需大于 0 且不超过 2 A';
+  }
+  if (kind == 3 &&
+      (values.length != 2 ||
+          values.first < 0 ||
+          values.first > 5 ||
+          values.last < 1 ||
+          values.last > 10 ||
+          values.last != values.last.roundToDouble())) {
+    return '速度 0–5 rad/s（0 为多点），每向 1–10 整圈';
+  }
+  if (kind == 4 &&
+      (values.length != 1 || values.first < 0.05 || values.first > 1)) {
+    return '摩擦容差范围为 0.05–1.0';
+  }
+  return null;
+}
+
+String tuneFaultText(int bits) => [
+  '0x${bits.toRadixString(16).toUpperCase()}',
+  if (bits & 0x200 != 0) '编码器读错：检查供电、SPI 与错帧计数',
+  if (bits & 0x800 != 0) 'CAN 超时：检查控制帧周期，USB 不喂狗',
+  '停机并排除原因后清错，不要擦除标定',
+].join(' · ');
+
+String tuneFailure(TuneStatusDto s) {
+  const names = [
+    [
+      '无',
+      '超时',
+      '转子未跟随',
+      '扫描一致性不足',
+      '极对数或传动比不符',
+      '回差过大或打滑',
+      '测量异常',
+      '停稳或探针验证未通过，检查负载和方向',
+      '编码器异常',
+      '驱动故障',
+      'FOC 状态或电流快照无效',
+      '已中止',
+      '过流',
+    ],
+    ['无', '已取消', '状态或采样异常', '拟合失败', '阶跃验收失败'],
+    ['无', '状态不符', '反馈异常', '超时', '超速', '采样窗口不符', '计算失败', '质量不足', '运动中止', '已中止'],
+    ['无', '状态不符', '运动中止', '反馈异常', '超时', '样本不足', '表质量不足', '已中止', '忙'],
+    ['无', '运动中止', '速度指令被拒', '速度未稳定', '拟合失败', '残差超限', '正反向不对称'],
+  ];
+  if (s.kind == 0 && s.failure == 8) {
+    const issues = ['请检查采样链路', '失样', '跳变', '序号停滞', '样本超龄', '非有限角度', '密集错帧'];
+    final issue = s.u3 < issues.length ? issues[s.u3] : '未知细因';
+    return '编码器：$issue · 读错 ${s.u0} / 跳变 ${s.u1} / 保持 ${s.u2}';
+  }
+  if (s.kind == 1 && s.u0 > 0) {
+    const details = [
+      '无',
+      '状态改变',
+      '超时',
+      '电流或转子快照无效',
+      '轴发生移动',
+      '采集无效',
+      'q 轴电流异常',
+      '电流纹波过大',
+      '跟踪异常',
+      '校准端口拒绝',
+    ];
+    if (s.u0 < details.length) return '阶段 ${s.u1} · ${details[s.u0]}';
+  }
+  return s.kind < names.length && s.failure < names[s.kind].length
+      ? names[s.kind][s.failure]
+      : '未知错误，请检查固件版本';
+}
+
 class HostTunePage extends StatelessWidget {
   const HostTunePage({super.key, required this.state, required this.onLog});
 
@@ -173,7 +249,7 @@ class HostTunePage extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               SizedBox(
-                height: 360,
+                height: 424,
                 child: _AutoTunePanel(state: state, onLog: onLog),
               ),
               const SizedBox(height: 6),
@@ -286,7 +362,7 @@ class _TuneRecord {
   final int elapsedMs;
   final DateTime at;
 
-  bool get valid => flags & 0x08 != 0;
+  bool get valid => (flags & 0x0f) == 0x0a;
   bool get failed => flags & 0x04 != 0;
 
   TuneStatusDto toStatus() => TuneStatusDto(
@@ -314,7 +390,7 @@ class _TuneRecord {
   double get score {
     if (!valid) return -1000;
     return switch (kind) {
-      0 => f2 * 100 - f4.abs() * 3 - f3.abs() * 100,
+      0 => f2 * 100 - f3.abs() * 100, // 静默段残差是诊断值，不代表绝对零点误差。
       1 => 100 - f5.abs() * 100 - f6.abs() * 1000,
       2 =>
         100 -
@@ -348,13 +424,18 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
   TuneStatusDto? _status;
   Timer? _poll;
   bool _busy = false;
-  // Session-local repository: survives tab switches, cleared on app exit.
-  static final List<_TuneRecord> _records = <_TuneRecord>[];
-  static final Set<String> _captured = <String>{};
-  static int _nextId = 1;
+  final List<_TuneRecord> _records = <_TuneRecord>[];
+  final Set<String> _captured = <String>{};
+  int _nextId = 1;
+  int _generation = 0;
+  int _misses = 0;
+  bool _reading = false;
+  late final DateTime? _session;
+  bool get _current =>
+      _session == widget.state.sessionStart && widget.state.connected;
+  bool get _active => _runActive || ((_status?.flags ?? 0) & 1) != 0;
   int? _selectedId;
   bool _runActive = false;
-  bool _autoStopped = false;
   bool _applied = false;
   final _maxCurrent = TextEditingController(text: '2.0');
   final _speed = TextEditingController(text: '2.0');
@@ -364,6 +445,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
   @override
   void initState() {
     super.initState();
+    _session = widget.state.sessionStart;
     Future<void>.microtask(_refresh);
   }
 
@@ -377,13 +459,13 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
     super.dispose();
   }
 
-  bool get _valid => (_status?.flags ?? 0) & 0x08 != 0;
+  bool get _valid => ((_status?.flags ?? 0) & 0x0f) == 0x0a;
   String get _name => _types.firstWhere((e) => e.$1 == _kind).$2;
 
   String get _stateText {
     final s = _status;
     if (s == null) return 'NO DATA';
-    if (s.flags & 0x20 != 0) return 'RUNNING';
+    if (s.flags & 0x01 != 0) return 'RUNNING';
     if (s.flags & 0x04 != 0) return 'FAILED';
     if (s.flags & 0x02 != 0) return 'DONE';
     return 'IDLE';
@@ -393,7 +475,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
     final s = _status;
     if (s == null) return p.fgMute;
     if (s.flags & 0x04 != 0) return p.stFault;
-    if (s.flags & 0x20 != 0) return p.stWarn;
+    if (s.flags & 0x01 != 0) return p.stWarn;
     if (s.flags & 0x02 != 0) return p.stNormal;
     return p.fgDim;
   }
@@ -413,7 +495,8 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
 
   void _captureIfDone(TuneStatusDto s) {
     if ((s.flags & 0x06) == 0) return;
-    final key = '$_kind:${s.elapsedMs}:${s.f0}:${s.f1}:${s.f2}:${s.f3}';
+    final key =
+        '$_kind:${s.flags}:${s.failure}:${s.elapsedMs}:${s.f0}:${s.f1}:${s.f2}:${s.f3}';
     if (_captured.contains(key)) return;
     _captured.add(key);
     final rec = _TuneRecord(
@@ -439,94 +522,141 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
     );
     setState(() {
       _records.add(rec);
-      _selectedId ??= rec.id;
+      _selectedId = rec.id;
     });
-    if (_runActive && !_autoStopped) {
-      _autoStopped = true;
-      _runActive = false;
-      unawaited(_stopFoc(quiet: true));
-    }
     widget.onLog(
       'TUNE',
-      '$_name 结果 #${rec.id} 已缓存，推荐度 ${rec.score.toStringAsFixed(1)}',
+      rec.valid
+          ? '$_name 结果 #${rec.id} 已缓存'
+          : '$_name FAIL ${s.failure} · ${tuneFailure(s)}',
     );
   }
 
-  Future<void> _refresh() async {
-    if (!widget.state.connected) {
-      if (mounted) setState(() => _status = null);
-      return;
-    }
-    final s = await widget.state.tuneControl(0, _kind);
-    if (!mounted || s == null) return;
-    setState(() => _status = s);
-    _captureIfDone(s);
-    if (s.flags & 0x01 != 0) {
-      _poll?.cancel();
-      _poll = Timer.periodic(
-        const Duration(milliseconds: 300),
-        (_) => _refresh(),
-      );
-    } else {
-      _poll?.cancel();
-      _poll = null;
-    }
+  void _schedule() {
+    _poll?.cancel();
+    _poll = Timer(const Duration(milliseconds: 300), _refresh);
   }
 
-  List<double> get _startArgs => switch (_kind) {
-    2 => <double>[double.tryParse(_maxCurrent.text) ?? 2.0],
-    3 => <double>[
-      double.tryParse(_speed.text) ?? 2.0,
-      double.tryParse(_revs.text) ?? 4.0,
-    ],
-    4 => <double>[double.tryParse(_tolerance.text) ?? 0.35],
-    _ => const <double>[],
-  };
-
-  Future<void> _run(int op, [List<double> args = const <double>[]]) async {
-    if (!widget.state.connected) {
-      showGuiToast(context, '请先连接设备', tone: ToastTone.warn);
+  void _accept(TuneStatusDto s) {
+    _misses = 0;
+    _poll?.cancel();
+    setState(() => _status = s);
+    if ((s.flags & 1) != 0) {
+      _schedule();
       return;
     }
+    // 停机属于本次运行，不得被重复结果去重、失败或中止分支跳过。
+    if (_runActive) unawaited(_stopFoc(quiet: true));
+    _captureIfDone(s);
+  }
+
+  Future<void> _refresh() async {
+    if (!mounted || !_current || _busy || _reading) return;
+    final generation = _generation;
+    final kind = _kind;
+    _reading = true;
+    final s = await widget.state.tuneControl(0, kind);
+    if (!mounted || !_current || generation != _generation) return;
+    _reading = false;
+    if (s == null || s.kind != kind) {
+      if (_active && ++_misses < 3) {
+        _schedule();
+      } else if (_active) {
+        if (_runActive) unawaited(_stopFoc(quiet: true));
+        showGuiToast(context, '状态连续回读失败，请确认停机并刷新', tone: ToastTone.error);
+      }
+      return;
+    }
+    _accept(s);
+  }
+
+  void _invalidatePoll() {
+    _poll?.cancel();
+    _generation++;
+    _reading = false;
+    _misses = 0;
+  }
+
+  void _start() {
+    final args = switch (_kind) {
+      2 => [double.tryParse(_maxCurrent.text) ?? double.nan],
+      3 => [
+        double.tryParse(_speed.text) ?? double.nan,
+        double.tryParse(_revs.text) ?? double.nan,
+      ],
+      4 => [double.tryParse(_tolerance.text) ?? double.nan],
+      _ => const <double>[],
+    };
+    final error = tuneInputError(_kind, args);
+    if (error != null) {
+      showGuiToast(context, error, tone: ToastTone.warn);
+      return;
+    }
+    unawaited(_run(1, args));
+  }
+
+  Future<void> _run(int op, [List<double> args = const <double>[]]) async {
+    if (!mounted || !_current || _busy || (op == 1 && _active)) return;
+    _invalidatePoll();
     setState(() => _busy = true);
     final s = await widget.state.tuneControl(op, _kind, args: args);
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      if (s != null) _status = s;
-    });
-    if (s == null) {
+    if (!mounted || !_current) return;
+    setState(() => _busy = false);
+    if (s == null || s.kind != _kind) {
       showGuiToast(
         context,
-        '自整定请求失败：${widget.state.lastError}',
+        '整定请求未确认：${widget.state.lastError}',
         tone: ToastTone.error,
       );
+      if (op == 2 && _runActive) unawaited(_stopFoc(quiet: true));
+      _schedule(); // 仅读状态，不自动重发 START、SAVE 或 CLEAR。
       return;
     }
     if (op == 1) {
       _runActive = true;
-      _autoStopped = false;
-    }
-    _captureIfDone(s);
-    if (op == 1 && s.flags & 0x01 != 0) {
-      _runActive = true;
-      _autoStopped = false;
       _applied = false;
+      _captured.removeWhere((key) => key.startsWith('$_kind:'));
       widget.onLog('TUNE', '$_name 自整定开始');
-      showGuiToast(context, '$_name 自整定已启动', tone: ToastTone.info);
-      _refresh();
-    } else if (op == 2) {
-      _poll?.cancel();
-      _poll = null;
-      _runActive = false;
-      unawaited(_stopFoc(quiet: true));
-      widget.onLog('TUNE', '$_name 自整定已中止');
     }
+    if (op == 5) {
+      _applied = false;
+      _selectedId = null;
+      _records.removeWhere((record) => record.kind == _kind);
+      _status = null;
+      showGuiToast(context, '已清除$_name存储记录，不等于清故障', tone: ToastTone.info);
+      return;
+    }
+    _accept(s);
+    if (op == 2) {
+      if (_runActive) unawaited(_stopFoc(quiet: true));
+      widget.onLog('TUNE', '$_name 已请求中止');
+    }
+  }
+
+  Future<void> _erase() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('擦除$_name标定记录？'),
+        content: const Text('此操作会删除设备 Flash 中的标定数据，不能用来清故障。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('确认擦除'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted && _current && !_active) await _run(5);
   }
 
   Future<void> _applySelected() async {
     final rec = _selectedRecord;
-    if (rec == null) return;
+    if (rec == null || !rec.valid || _active) return;
     if (rec.kind == 3) {
       final latest = _currentRecords
           .where((r) => r.kind == 3)
@@ -545,9 +675,10 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
       await _applyAndSaveCogging();
       return;
     }
-    if (!await _ensureFocOff() || !mounted) return;
+    if (!await _ensureFocOff() || !mounted || !_current) return;
+    _applied = false;
     final s = await widget.state.tuneControl(6, rec.kind, args: rec.applyArgs);
-    if (!mounted) return;
+    if (!mounted || !_current) return;
     setState(() {
       _busy = false;
       if (s != null) _status = s;
@@ -574,9 +705,11 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
   }
 
   Future<void> _enableFoc() async {
-    _autoStopped = false;
+    if (!mounted || !_current || _active || _busy) return;
+    setState(() => _busy = true);
     final ok = await widget.state.ctrlStart();
-    if (!mounted) return;
+    if (mounted && _current) setState(() => _busy = false);
+    if (!mounted || !_current) return;
     showGuiToast(
       context,
       ok ? '使能请求已接收，请核对运行状态' : 'FOC 使能失败：${widget.state.lastError}',
@@ -585,9 +718,10 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
   }
 
   Future<void> _stopFoc({bool quiet = false}) async {
+    if (!mounted || !_current) return;
     _runActive = false;
     final ok = await widget.state.ctrlStop();
-    if (!mounted || (quiet && ok)) return;
+    if (!mounted || !_current || (quiet && ok)) return;
     showGuiToast(
       context,
       ok ? '停机请求已接收，等待状态回读' : 'FOC 停止失败：${widget.state.lastError}',
@@ -596,10 +730,11 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
   }
 
   Future<bool> _ensureFocOff() async {
-    if (_busy) return false;
+    if (_busy || _active || !mounted || !_current) return false;
+    _invalidatePoll();
     setState(() => _busy = true);
     final ok = await widget.state.stopAndWaitIdle();
-    if (!mounted) return false;
+    if (!mounted || !_current) return false;
     if (!ok) {
       setState(() => _busy = false);
       showGuiToast(
@@ -615,9 +750,10 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
 
   Future<void> _applyCurrent() async {
     if (_busy || !_valid) return;
-    if (!await _ensureFocOff() || !mounted) return;
+    if (!await _ensureFocOff() || !mounted || !_current) return;
+    _applied = false;
     final s = await widget.state.tuneControl(3, _kind);
-    if (!mounted) return;
+    if (!mounted || !_current) return;
     setState(() {
       _busy = false;
       if (s != null) _status = s;
@@ -637,9 +773,10 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
 
   Future<void> _applyAndSaveCogging() async {
     if (_busy) return;
-    if (!await _ensureFocOff() || !mounted) return;
+    if (!await _ensureFocOff() || !mounted || !_current) return;
+    _applied = false;
     final applied = await widget.state.tuneControl(3, _kind);
-    if (!mounted) return;
+    if (!mounted || !_current) return;
     if (applied == null) {
       setState(() => _busy = false);
       showGuiToast(
@@ -651,14 +788,14 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
     }
     final session = widget.state.sessionStart;
     await Future<void>.delayed(const Duration(milliseconds: 120));
-    if (!mounted) return;
+    if (!mounted || !_current) return;
     if (session != widget.state.sessionStart) {
       setState(() => _busy = false);
       showGuiToast(context, '连接已变更，未保存', tone: ToastTone.warn);
       return;
     }
     final saved = await widget.state.tuneControl(4, _kind);
-    if (!mounted) return;
+    if (!mounted || !_current) return;
     setState(() {
       _busy = false;
       if (saved != null) _status = saved;
@@ -675,14 +812,14 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
     }
     _applied = true;
     widget.onLog('TUNE', '齿槽表已应用并保存 flash');
-    showGuiToast(context, '齿槽表已应用并保存', tone: ToastTone.success);
+    await _reportSaved('齿槽表已应用并保存');
   }
 
   Future<void> _saveCurrent() async {
     if (_busy || !_valid || !_applied) return;
-    if (!await _ensureFocOff() || !mounted) return;
+    if (!await _ensureFocOff() || !mounted || !_current) return;
     final s = await widget.state.tuneControl(4, _kind);
-    if (!mounted) return;
+    if (!mounted || !_current) return;
     setState(() {
       _busy = false;
       if (s != null) _status = s;
@@ -695,7 +832,23 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
       );
     } else {
       widget.onLog('TUNE', '$_name 结果已保存 flash');
-      showGuiToast(context, '整定结果已保存', tone: ToastTone.success);
+      await _reportSaved('整定结果已保存');
+    }
+  }
+
+  Future<void> _reportSaved(String message) async {
+    final faults = await widget.state.readBackFaults();
+    if (!mounted || !_current) return;
+    if (faults == null) {
+      showGuiToast(context, '$message，但故障回读失败，请核对状态', tone: ToastTone.warn);
+    } else if (faults != 0) {
+      showGuiToast(
+        context,
+        '$message · ${tuneFaultText(faults)}',
+        tone: ToastTone.warn,
+      );
+    } else {
+      showGuiToast(context, message, tone: ToastTone.success);
     }
   }
 
@@ -706,6 +859,8 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
     String f(double v, [int digits = 3]) => v.toStringAsFixed(digits);
     return switch (_kind) {
       0 => <(String, String)>[
+        ('读错 / 跳变 / 保持', '${s.u0} / ${s.u1} / ${s.u2}'),
+        ('探针行程', '${f(s.f6, 4)} rad'),
         ('电角度偏移', '${f(s.f0, 4)} rad'),
         ('方向', f(s.f1, 0)),
         ('质量', f(s.f2)),
@@ -714,6 +869,9 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
         ('峰值电流', '${f(s.f5, 2)} A'),
       ],
       1 => <(String, String)>[
+        ('阶段 / 细因', '${s.u1} / ${s.u0}'),
+        ('无效采样', '${s.u2}'),
+        ('阶跃验收', s.u3 == 1 ? '通过' : '未确认'),
         ('Rs', '${f(s.f0, 5)} Ω'),
         ('Ld', '${f(s.f1, 6)} H'),
         ('Kp', f(s.f2, 4)),
@@ -897,7 +1055,7 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
         filled: true,
       ),
       footer: const HostPanelFoot(
-        left: 'FOC READY · AXIS FREE · 结果先 APPLY 再 SAVE',
+        left: '先使能 · 轴空闲 · 停机后应用并保存',
         right: 'STATUS READBACK · 300 ms',
       ),
       child: Padding(
@@ -913,11 +1071,10 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
                   _TunePick(
                     label: name,
                     active: _kind == id,
-                    onTap: _busy
+                    onTap: _busy || _active
                         ? null
                         : () {
-                            _poll?.cancel();
-                            _poll = null;
+                            _invalidatePoll();
                             setState(() {
                               _kind = id;
                               _status = null;
@@ -964,16 +1121,20 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
               children: <Widget>[
                 GuiButton(
                   label: 'FOC 使能',
-                  onPressed: _busy ? null : _enableFoc,
+                  onPressed: _busy || _active || !widget.state.confirmedIdle
+                      ? null
+                      : _enableFoc,
                 ),
                 GuiButton(
                   label: '开始',
                   variant: GuiButtonVariant.primary,
-                  onPressed: _busy ? null : () => _run(1, _startArgs),
+                  onPressed: _busy || _active || !widget.state.canStartTuning
+                      ? null
+                      : _start,
                 ),
                 GuiButton(
                   label: '停止',
-                  onPressed: _busy ? null : () => _stopFoc(),
+                  onPressed: widget.state.connected ? () => _stopFoc() : null,
                 ),
                 GuiButton(
                   label: '应用',
@@ -985,11 +1146,17 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
                       ? null
                       : _saveCurrent,
                 ),
-                GuiButton(label: '中止', onPressed: _busy ? null : () => _run(2)),
+                GuiButton(
+                  label: '中止',
+                  onPressed: _busy || !_active ? null : () => _run(2),
+                ),
+                HostFaultClearButton(state: widget.state),
                 if (_kind == 1 || _kind == 3)
                   GuiButton(
-                    label: '清除',
-                    onPressed: _busy ? null : () => _run(5),
+                    label: _kind == 1 ? '擦除电流标定' : '擦除齿槽表',
+                    onPressed: _busy || _active || !widget.state.confirmedIdle
+                        ? null
+                        : _erase,
                   ),
                 GuiButton(label: '刷新', onPressed: _busy ? null : _refresh),
               ],
@@ -1015,6 +1182,21 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
+                    if (widget.state.deviceFaults != 0)
+                      Text(
+                        tuneFaultText(widget.state.deviceFaults),
+                        style: t.body.copyWith(fontSize: 11, color: p.stFault),
+                      ),
+                    if (s != null && (s.flags & 4) != 0)
+                      Text(
+                        'FAIL ${s.failure} · ${tuneFailure(s)}',
+                        style: t.body.copyWith(fontSize: 11, color: p.stFault),
+                      )
+                    else if (_kind == 0)
+                      Text(
+                        '空载自由轴 · 先使能再开始 · 双向扫描与探针约 26 s · 完成后停机',
+                        style: t.body.copyWith(fontSize: 11, color: p.fgDim),
+                      ),
                     Row(
                       children: <Widget>[
                         Text(
@@ -1081,7 +1263,10 @@ class _AutoTunePanelState extends State<_AutoTunePanel> {
                         GuiButton(
                           label: '应用选中',
                           variant: GuiButtonVariant.primary,
-                          onPressed: _busy || !(_selectedRecord?.valid ?? false)
+                          onPressed:
+                              _busy ||
+                                  _active ||
+                                  !(_selectedRecord?.valid ?? false)
                               ? null
                               : _applySelected,
                         ),

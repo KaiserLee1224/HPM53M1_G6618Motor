@@ -39,6 +39,7 @@ class HostShell extends StatefulWidget {
 
 class _HostShellState extends State<HostShell> with WindowListener {
   int _index = 0;
+  DateTime? _tuneSession;
   String _clock = '--:--:--';
   Timer? _clockTimer;
   final List<HostLogEntry> _logs = <HostLogEntry>[];
@@ -302,6 +303,7 @@ class _HostShellState extends State<HostShell> with WindowListener {
       listenable: widget.state,
       builder: (context, _) {
         final p = GuiPalette.of(context);
+        if (_index == 1) _tuneSession = widget.state.sessionStart;
         return Scaffold(
           body: Container(
             decoration: BoxDecoration(color: p.bgBase),
@@ -317,7 +319,31 @@ class _HostShellState extends State<HostShell> with WindowListener {
                       Expanded(
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(6, 5, 6, 5),
-                          child: _page(context),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (_index != 1) _page(context),
+                              // 离开整定页仍须回读结果并停机。重连时销毁旧会话的历史和定时器。
+                              if (_index == 1 ||
+                                  (_tuneSession != null &&
+                                      _tuneSession ==
+                                          widget.state.sessionStart))
+                                Offstage(
+                                  key: ValueKey((
+                                    widget.state,
+                                    widget.state.sessionStart,
+                                  )),
+                                  offstage: _index != 1,
+                                  child: TickerMode(
+                                    enabled: _index == 1,
+                                    child: HostTunePage(
+                                      state: widget.state,
+                                      onLog: _log,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -341,7 +367,6 @@ class _HostShellState extends State<HostShell> with WindowListener {
         onOpenTune: () => setState(() => _index = 1),
         onOpenScope: () => setState(() => _index = 2),
       ),
-      1 => HostTunePage(state: widget.state, onLog: _log),
       2 => HostScopePage(state: widget.state),
       3 => HostParamsPage(state: widget.state),
       4 => HostTerminalPage(state: widget.state),
