@@ -15,6 +15,9 @@ typedef struct {
     uint32_t profile; /**< 出厂基线和机型指纹 */
     uint32_t mask;    /**< 仅恢复明确保存的字段 */
     float gains[9];   /**< 连续时间增益 */
+    uint32_t model;      /**< PID2：Rs / Ls / PWM，独立于机械参数 */
+    uint32_t sources;    /**< PID2：每项 3 bit */
+    uint32_t version;    /**< 0=旧 PID1，2=统一 PID2 */
 } app_pid_overlay_t;
 
 /** @brief 启动读取；0 有记录，1 空，负数 I/O 或格式错误。 */

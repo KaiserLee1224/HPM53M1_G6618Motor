@@ -22,7 +22,7 @@ _Static_assert(PID_SECTOR + PID_BYTES == BOOT_SLOT_BACKUP_ADDR, "PID overlaps sl
 typedef struct {
     uint32_t magic;
     app_pid_overlay_t data;
-    uint32_t reserved[3];
+    /* PID1 的 12 字节保留区现属于 data，CRC 偏移仍为 60。 */
     uint32_t crc;
 } pid_record_t;
 _Static_assert(sizeof(pid_record_t) == 64, "PID journal ABI");
@@ -51,6 +51,7 @@ static int pid_scan(const intf_flash_t* flash, app_pid_overlay_t* last, uint32_t
         *next = offset + sizeof(record);
         if (record.magic != PID_MAGIC) return -1; /* 未知用途或不兼容版本，不覆盖 */
         if (record.crc != boot_crc32(&record, offsetof(pid_record_t, crc))) continue;
+        if (record.data.version != 0U && record.data.version != 2U) return -1;
         *last = record.data;
         valid = true;
     }
@@ -71,7 +72,7 @@ int app_pid_store_write(const app_pid_overlay_t* overlay) {
     int status = pid_scan(flash, &last, &offset);
     if (status < 0) return -1;
     if ((status == 0 && memcmp(&last, overlay, sizeof(last)) == 0) ||
-        (offset == 0 && !overlay->mask)) return 0;
+        (offset == 0 && !overlay->mask && !overlay->version)) return 0;
     if (offset == PID_BYTES) {
         /* 满卷仅回收用户区；断电最坏回退到未被该机制修改的启动基线。 */
         if (flash->erase_sector(PID_SECTOR)) return -1;

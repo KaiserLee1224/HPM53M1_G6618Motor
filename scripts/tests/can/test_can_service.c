@@ -40,6 +40,7 @@ static app_pid_values_t s_pid;
 bool app_pid_off(void) { return s_off; }
 bool app_pid_editing(void) { return s_edit; }
 void app_pid_set_editing(bool active) { s_edit=active; }
+uint32_t app_pid_revision(void) { return 1; }
 uint32_t app_pid_status(void) { return 0; }
 bool app_pid_read(app_pid_values_t* out) { *out=s_pid; return true; }
 const app_pid_values_t* app_pid_factory(void) { return &s_pid; }

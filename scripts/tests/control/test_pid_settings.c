@@ -225,5 +225,35 @@ void test_pid_settings(void) {
     CHECK(app_pid_save()==APP_PID_CONFLICT);
     startup();
     CHECK(app_pid_factory_reset()==APP_PID_OK);
+    /* CAN 保存 → USB 旧快照被拒 → USB 保存后两端和重启都读新值。 */
+    app_pid_view_t view;
+    CHECK(app_pid_view(&view));
+    next.value[3] = 40;
+    CHECK(app_pid_apply(&next,8)==APP_PID_OK && app_pid_save()==APP_PID_OK);
+    next.value[3] = 35;
+    CHECK(app_pid_update(APP_PID_COMMIT,APP_PID_USB,&next,8,view.revision)==APP_PID_CONFLICT);
+    CHECK(app_pid_view(&view) && view.active.value[3]==40);
+    app_pid_set_editing(true);
+    CHECK(app_pid_update(APP_PID_COMMIT,APP_PID_USB,&next,8,view.revision)==APP_PID_BUSY);
+    app_pid_set_editing(false);
+    g_pid_write_fail=1;
+    CHECK(app_pid_update(APP_PID_COMMIT,APP_PID_USB,&next,8,view.revision)==APP_PID_FLASH);
+    g_pid_write_fail=0;
+    CHECK(app_pid_read(&actual) && actual.value[3]==40);
+    CHECK(app_pid_update(APP_PID_COMMIT,APP_PID_USB,&next,8,view.revision)==APP_PID_OK);
+    startup();
+    app_can_pid_init(480000000U);
+    CHECK(command(1,33,0x20,0,0)==0x420c0000U);
+    CHECK(app_pid_view(&view) && view.saved.value[3]==35 && !view.dirty);
+    CHECK(((view.sources>>9)&7)==APP_PID_USB);
+    next.value[8]=.25f;
+    CHECK(app_pid_apply(&next,256)==APP_PID_OK);
+    CHECK(app_pid_update(APP_PID_COMMIT,APP_PID_YAML,&next,16,app_pid_revision())==APP_PID_OK);
+    CHECK(app_pid_view(&view) && view.dirty==256 && view.saved.value[8]==0);
+    CHECK(app_pid_update(APP_PID_REVERT,APP_PID_USB,NULL,256,view.revision)==APP_PID_OK);
+    CHECK(app_pid_view(&view) && !view.dirty && view.active.value[8]==0);
+    CHECK(app_pid_update(APP_PID_RESET,APP_PID_USB,NULL,8,view.revision)==APP_PID_OK);
+    startup();
+    CHECK(app_pid_view(&view) && view.saved.value[3]==32.5f && view.active.value[4]==700);
     mock_intf_flash_reset();
 }

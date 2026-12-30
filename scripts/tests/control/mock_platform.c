@@ -88,6 +88,7 @@ void mock_set_pwm_hz(uint32_t hz) { s_hw.inverter.pwm_freq_hz = hz; }
 void mock_set_deadtime_comp_ns(uint32_t ns) { s_hw.inverter.deadtime_comp_ns = ns; }
 
 const app_hardware_params_t* app_hardware_params_current(void) { return &s_hw; }
+const app_software_params_t* app_software_params_default(void) { return &s_sw; }
 const app_software_params_t* app_software_params_current(void) { return &s_sw; }
 const app_motor_params_t* app_motor_params_current(void) { return &s_motor; }
 app_motor_params_t* app_motor_params_mutable(void) { return &s_motor; }

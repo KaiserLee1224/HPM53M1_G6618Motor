@@ -32,7 +32,7 @@ static pid_transaction_t s_transaction;
 static uint32_t s_timeout_cycles;
 static uint8_t s_expired_tid;
 static uint32_t s_last_completion;
-static uint32_t s_last_mask;
+static uint32_t s_last_mask, s_last_revision;
 static uint8_t s_last_tid;
 
 /** @brief 无对齐、无宿主端序假设。 */
@@ -129,6 +129,7 @@ static uint8_t process(uint8_t op, uint8_t tid, uint8_t key, uint32_t word,
     if (op != PID_WRITE && op != PID_PENDING && op != PID_APPLY && op != PID_CANCEL)
         return BAD_COMMAND;
     if (!txn->tid && op == PID_APPLY && tid == s_last_tid && word == s_last_mask) {
+        if (s_last_revision != app_pid_revision()) return APP_PID_CONFLICT;
         *result = word; /* ACK 丢失，仅确认已完成的事务，不再次发布 */
         return APP_PID_OK;
     }
@@ -165,6 +166,7 @@ static uint8_t process(uint8_t op, uint8_t tid, uint8_t key, uint32_t word,
     if (!rc) {
         *result = s_last_mask = word;
         s_last_tid = tid;
+        s_last_revision = app_pid_revision();
         s_last_completion = now;
     }
     cancel();

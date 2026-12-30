@@ -114,8 +114,8 @@ SCHEMA = {
         ("fault.enc_err_delta", "fault.enc_err_delta", "u8", 1, 255),
         ("control.motion_input.vel_ramp_rate", "motion_input.vel_ramp_rate", "f32", 0.0, None),
         ("control.motion_input.torque_ramp_rate", "motion_input.torque_ramp_rate", "f32", 0.0, None),
-        ("control.current_loop.kp", "control.current_loop.kp", "f32", None, None),
-        ("control.current_loop.ki", "control.current_loop.ki", "f32", None, None),
+        ("control.current_loop.kp", "control.current_loop.kp", "f32", 0.0, 10.0),
+        ("control.current_loop.ki", "control.current_loop.ki", "f32", 0.0, 10000.0),
         ("control.current_loop.bandwidth_rad_s", "control.current_loop.bandwidth_rad_s", "f32", 0.0, None),
         ("control.current_loop.decoupling_en", "control.current_loop.decoupling_en", "u8", 0, 1),
         ("control.current_loop.output_delay_s", "current_loop_output_delay_s", "f32", 0.0, 1.0e-3),
@@ -124,8 +124,12 @@ SCHEMA = {
          "speed_observer.bandwidth_rad_s", "f32", 1.0, None),
         ("control.speed_observer.max_speed_rad_s",
          "speed_observer.max_speed_rad_s", "f32", 1.0, None),
-        ("control.speed_loop.kp", "control.speed_loop.kp", "f32", None, None),
-        ("control.speed_loop.ki", "control.speed_loop.ki", "f32", None, None),
+        ("control.current_loop.kd", "pid_extra.current_kd", "f32", 0.0, 0.0001),
+        ("control.speed_loop.kd", "pid_extra.speed_kd", "f32", 0.0, 0.01),
+        ("control.position_loop.ki", "pid_extra.position_ki", "f32", 0.0, 100.0),
+        ("control.position_loop.kd", "pid_extra.position_kd", "f32", 0.0, 1.0),
+        ("control.speed_loop.kp", "control.speed_loop.kp", "f32", 0.0, 100.0),
+        ("control.speed_loop.ki", "control.speed_loop.ki", "f32", 0.0, 1000.0),
         ("control.speed_loop.friction_coulomb_nm",
          "control.speed_loop.friction_coulomb_nm", "f32", 0.0, 100.0),
         ("control.speed_loop.friction_viscous_nm_per_rad_s",
@@ -303,6 +307,12 @@ APPLY_REBOOT = {
 # FOC 停机期消费项：param set 仅在 FOC OFF 接受，下一次 foc on 重载模型/角度链生效。
 # 与 APPLY_REBOOT 区分：不要求重启，但必须保证功率级无输出。
 APPLY_FOC_OFF = {
+    "software.control." + k for k in (
+        "current_loop.kp", "current_loop.ki", "current_loop.kd",
+        "speed_loop.kp", "speed_loop.ki", "speed_loop.kd",
+        "position_loop.pos_gain", "position_loop.ki", "position_loop.kd",
+    )
+} | {
     # 硬件：逆变器死区补偿（foc on 时 reload_model 折算为占空比偏移）
     "hardware.inverter.deadtime_comp_ns",
     "motor.pole_pairs",
@@ -960,6 +970,10 @@ def main(argv=None) -> int:
         loaded = {d: load_domain(config_dir, d) for d in DOMAINS}
         flats = {d: loaded[d][0] for d in DOMAINS}
         all_marks = {d: loaded[d][1] for d in DOMAINS}
+        # PID2: legacy YAML omits the four trim terms (equivalent to zero).
+        for path, member, *_ in SCHEMA["software"]:
+            if member.startswith("pid_extra."):
+                flats["software"].setdefault(path, 0.0)
         for d in DOMAINS:
             validate_domain(d, flats[d], all_marks[d])
         symbols, leaves = build_symbols(flats, all_marks)

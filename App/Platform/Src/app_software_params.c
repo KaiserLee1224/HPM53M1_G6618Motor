@@ -18,7 +18,7 @@
 #include <stddef.h>
 
 _Static_assert(
-    sizeof(app_software_params_t) + sizeof(app_param_record_header_t) <= APP_PARAM_DATA_MAX,
+    APP_SOFTWARE_SPRM_BYTES + sizeof(app_param_record_header_t) <= APP_PARAM_DATA_MAX,
     "software params record exceeds app_param slot");
 /* 追加字段迁移基准：旧记录（到 storage 为止）必须能被前缀拷贝接受 */
 #define APP_SOFTWARE_PARAMS_V1_SIZE (offsetof(app_software_params_t, speed_observer))
@@ -58,7 +58,7 @@ int app_software_params_load(app_software_params_t* out) {
         return 0;
     }
     int rc = app_param_record_load_prefix(
-        APP_PARAM_KEY_SOFTWARE_PARAMS, out, sizeof(*out), APP_SOFTWARE_PARAMS_V1_SIZE, 1U);
+        APP_PARAM_KEY_SOFTWARE_PARAMS, out, APP_SOFTWARE_SPRM_BYTES, APP_SOFTWARE_PARAMS_V1_SIZE, 1U);
     out->storage = g_software_params_factory.storage;
     return rc;
 }
@@ -71,7 +71,7 @@ int app_software_params_store(void) {
     if (s_pid_mask & 8U) copy.control.speed_loop.kp = s_stored_pid[2];
     if (s_pid_mask & 16U) copy.control.speed_loop.ki = s_stored_pid[3];
     if (s_pid_mask & 64U) copy.control.position_loop.pos_gain = s_stored_pid[4];
-    int rc = app_param_record_store(APP_PARAM_KEY_SOFTWARE_PARAMS, &copy, sizeof(copy), 1U);
+    int rc = app_param_record_store(APP_PARAM_KEY_SOFTWARE_PARAMS, &copy, APP_SOFTWARE_SPRM_BYTES, 1U);
     if (rc == 0) remember_pid(&copy);
     return rc;
 }

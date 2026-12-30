@@ -127,7 +127,7 @@ static void test_params_persistence(void) {
     CHECK(
         app_param_record_store(
             APP_PARAM_KEY_SOFTWARE_PARAMS, app_software_params_default(),
-            sizeof(app_software_params_t), 2U)
+            APP_SOFTWARE_SPRM_BYTES, 2U)
         == 0); /* 异代次记录 */
     CHECK(app_software_params_load(app_software_params_mutable()) != 0);
     /* 代次不符 = 本次烧录清除语义：整体回落出厂值（非保留内存） */

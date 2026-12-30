@@ -14,6 +14,7 @@
 #define APP_SW_PARAMS_H
 
 #include <stdint.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -220,7 +221,16 @@ typedef struct {
     app_software_position_travel_t position_travel; /**< 多圈行程保护（追加字段） */
     app_software_mit_t mit;                         /**< MIT 阻抗控制（追加字段） */
     app_software_comm_t comm;                       /**< CAN 通信看门狗（追加字段） */
+    /* 仅运行镜像；持久化边界固定在此字段之前，旧 SPRM 布局不变。 */
+    struct {
+        float current_kd;
+        float speed_kd;
+        float position_ki;
+        float position_kd;
+    } pid_extra;
 } app_software_params_t;
+
+#define APP_SOFTWARE_SPRM_BYTES offsetof(app_software_params_t, pid_extra)
 
 /** @brief 工厂默认参数（只读，指向生成常量） */
 const app_software_params_t* app_software_params_default(void);

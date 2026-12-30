@@ -26,7 +26,7 @@ typedef enum {
 void app_pid_init(void);
 /** @brief 从控制对象而非待写参数读出九个增益。 */
 bool app_pid_read(app_pid_values_t* out);
-/** @brief 返回启动基线（FCUR 优先，其次 SPRM/YAML）。 */
+/** @brief 返回启动基线（FCUR 优先，其次 YAML）。 */
 const app_pid_values_t* app_pid_factory(void);
 /** @brief 校验连续时间增益；不修改状态。 */
 app_pid_result_t app_pid_validate(unsigned index, float value);
@@ -43,4 +43,34 @@ void app_pid_set_editing(bool editing);
 bool app_pid_editing(void);
 /** @brief 返回生效/持久掩码及启动恢复诊断。 */
 uint32_t app_pid_status(void);
+
+/** @brief 来源只作追溯，不决定覆盖优先级。 */
+typedef enum {
+    APP_PID_DEFAULT, APP_PID_FCUR, APP_PID_CAN, APP_PID_USB, APP_PID_TERMINAL,
+    APP_PID_YAML, APP_PID_LEGACY
+} app_pid_source_t;
+typedef enum {
+    APP_PID_APPLY, APP_PID_COMMIT, APP_PID_REVERT, APP_PID_RESET, APP_PID_STORE, APP_PID_BASELINE
+} app_pid_op_t;
+/** @brief 一个 IO 任务内的完整快照，saved 为下次按当前模型恢复的有效值。 */
+typedef struct {
+    app_pid_values_t active, saved, baseline, defaults;
+    uint32_t revision, status, dirty, sources, invalid;
+} app_pid_view_t;
+
+/** @brief 普通参数名映射；非 PID 返回 -1。 */
+int app_pid_index(const char* name);
+/** @brief 读取一致状态，不依赖上位机缓存。 */
+bool app_pid_view(app_pid_view_t* out);
+/** @brief 当前乐观锁版本，每次成功更新后推进。 */
+uint32_t app_pid_revision(void);
+/** @brief 使用指定版本和掩码执行一次操作；跨通道编辑冲突不修改控制器。 */
+app_pid_result_t app_pid_update(app_pid_op_t op, app_pid_source_t source,
+                                const app_pid_values_t* values, uint32_t mask, uint32_t revision);
+/** @brief 启动时记录是否存在有效的 FCUR 推荐 PI。 */
+void app_pid_boot_fcur(bool present);
+/** @brief FCUR 已应用/保存/清除后刷新模型；不改动外环和其它标定。 */
+int app_pid_rebase_current(bool calibrated, bool stored);
+/** @brief 软件参数整体复位后重建 PID 镜像，不改用户配置。 */
+void app_pid_sync_mirror(void);
 #endif

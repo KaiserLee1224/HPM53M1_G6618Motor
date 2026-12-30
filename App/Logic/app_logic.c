@@ -267,6 +267,7 @@ void app_init(void) {
     /* 13. FOC（电流环编排；上电 OFF，不使能输出） */
     {
         int rc = app_current_identify_restore();
+        app_pid_boot_fcur(rc == 0);
         app_debug_printf(
             "[FOC] current tuning: %s\r\n", rc == 0  ? "restored(flash)"
                                             : rc > 0 ? "default(yaml)"

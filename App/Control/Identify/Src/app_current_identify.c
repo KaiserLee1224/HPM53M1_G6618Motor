@@ -14,6 +14,7 @@
 #include "app_cold_ram.h"
 #include "app_encoder.h"
 #include "app_foc.h"
+#include "app_pid.h"
 #include "app_foc_current.h"
 #include "app_hardware_params.h"
 #include "app_motor_params.h"
@@ -783,6 +784,7 @@ static const app_current_identify_result_t* current_identify_applicable(bool* re
 }
 
 int app_current_identify_apply(void) {
+    if (app_pid_editing()) return -1;
     if (s_current_identify_result.active)
         return -3;
     if (app_foc_get_state() != APP_FOC_STATE_OFF)
@@ -805,7 +807,8 @@ int app_current_identify_apply(void) {
     software->control.current_loop.kp = source->kp;
     software->control.current_loop.ki = source->ki;
     software->control.current_loop.bandwidth_rad_s = source->bandwidth_hz * 6.283185307f;
-    app_foc_current_init(); /* 同步解耦模型的电感 */
+    app_foc_current_init();
+    if (app_pid_rebase_current(true, false)) return -1; /* 同步解耦模型的电感 */
     s_current_identify_applied = true;
     s_applied_result = *source;
     s_applied_retained = retained;
@@ -813,6 +816,7 @@ int app_current_identify_apply(void) {
 }
 int app_current_identify_apply_values(float rs_ohm, float ld_h, float kp, float ki,
                                       float bandwidth_hz) {
+    if (app_pid_editing()) return -1;
     if (s_current_identify_result.active || (app_foc_get_state() != APP_FOC_STATE_OFF)
         || !foc_finite(rs_ohm) || !foc_finite(ld_h) || !foc_finite(kp) || !foc_finite(ki)
         || !foc_finite(bandwidth_hz) || (rs_ohm <= 0.0f) || (ld_h <= 0.0f)
@@ -825,6 +829,7 @@ int app_current_identify_apply_values(float rs_ohm, float ld_h, float kp, float 
     software->control.current_loop.ki = ki;
     software->control.current_loop.bandwidth_rad_s = bandwidth_hz * 6.283185307f;
     app_foc_current_init();
+    if (app_pid_rebase_current(true, false)) return -1;
     memset(&s_applied_result, 0, sizeof(s_applied_result));
     s_applied_result.rs_ohm = rs_ohm;
     s_applied_result.ld_h = ld_h;
@@ -837,6 +842,7 @@ int app_current_identify_apply_values(float rs_ohm, float ld_h, float kp, float 
 }
 
 int app_current_identify_save(void) {
+    if (app_pid_editing()) return -1;
     if ((app_foc_get_state() != APP_FOC_STATE_OFF) || app_foc_stop_pending()
         || !s_current_identify_applied)
         return -1;
@@ -858,7 +864,9 @@ int app_current_identify_save(void) {
         software->control.current_loop.kp,
         software->control.current_loop.ki,
         software->control.current_loop.bandwidth_rad_s / 6.283185307f};
-    return app_param_store(APP_PARAM_KEY_FOC_CURRENT, &record, sizeof(record));
+    int rc = app_param_store(APP_PARAM_KEY_FOC_CURRENT, &record, sizeof(record));
+    if (rc == 0) return app_pid_rebase_current(true, true);
+    return rc;
 }
 int app_current_identify_get_saved(app_current_identify_saved_t* out) {
     current_identify_record_t record;
@@ -900,6 +908,7 @@ int app_current_identify_restore(void) {
 }
 
 int app_current_identify_clear(void) {
+    if (app_pid_editing()) return -1;
     if (app_foc_get_state() != APP_FOC_STATE_OFF || s_current_identify_result.active) {
         return -1;
     }
@@ -907,5 +916,7 @@ int app_current_identify_clear(void) {
     s_retained_pass_valid = false;
     s_current_identify_applied = false;
     s_applied_retained = false;
-    return app_param_erase(APP_PARAM_KEY_FOC_CURRENT);
+    int rc = app_param_erase(APP_PARAM_KEY_FOC_CURRENT);
+    if (rc == 0) return app_pid_rebase_current(false, true);
+    return rc;
 }
