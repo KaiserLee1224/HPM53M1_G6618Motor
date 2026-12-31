@@ -7,7 +7,7 @@
  *       → 本模块（执行/计数/看门狗/反馈）。
  *
  * 执行模型（不可回退）：
- *   - RX 中断只做两件事：过滤并记喂狗时间戳（本机合法控制帧）+ 入队；零协议逻辑
+ *   - RX 中断只做两件事：过滤并记原始到达时间（不喂狗）+ 入队；零协议逻辑
  *   - 解析/执行/回帧在 1kHz io 任务，有界（每拍 ≤8 帧、≤8 回帧）
  *   - 反馈为问询式：每收到一条未超时且通过校验的本机帧回一帧
  *   - 模式切换：运动进行中收到不同运动模式的帧 → 释放输出并丢弃本帧，下一拍接受
@@ -41,7 +41,7 @@ void app_can_service_step(void);
  */
 void app_can_service_suspend_watchdog(bool suspend);
 
-/** @brief 看门狗是否已 arm（收到首个有效控制帧后为 true） */
+/** @brief 看门狗是否已 arm（使能或运动命令实际接受后为 true） */
 bool app_can_service_watchdog_armed(void);
 
 /** @brief 看门狗完整状态（诊断；任一输出可为 NULL） */

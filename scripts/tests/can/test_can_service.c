@@ -304,3 +304,4 @@ void test_can_service(void) {
     CHECK(!app_control_heartbeat(2U));
     app_can_deinit();
 }
+void app_fault_recovered(uint32_t bits) { (void)bits; }

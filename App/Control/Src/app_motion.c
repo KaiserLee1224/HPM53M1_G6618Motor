@@ -120,6 +120,10 @@ static float s_input_pos, s_input_vel_ff, s_input_torque_ff; /**< 位置模式�
 static float s_pos_gain, s_pos_filter_bw;     /**< 位置环增益（init/gains 消费；0=禁用/直通） */
 static algo_motion_pos_filter_t s_pos_filter; /**< 输入二阶滤波（15kHz CH0 拍） */
 static float s_vel_cmd_rad_s;                 /**< 位置环输出（同拍 position→velocity 交接） */
+/** @brief 避免 15 kHz ISR 调入 XIP libm。 */
+static inline float motion_magnitude(float value) { return value < 0.0f ? -value : value; }
+
+static float s_static_load_s; /**< 低速承载时长 */
 static algo_stall_state_t s_stall_state;      /**< STALL 判据状态（15 kHz 推进） */
 
 /**
@@ -266,6 +270,9 @@ static void motion_clear_output(app_motion_reason_t reason) {
     s_motion.accel_cmd_rad_s2 = 0;
     s_hold_samples = 0;
     s_velocity_gap = false;
+    s_static_load_s = 0.0f;
+    s_motion.static_load = false;
+    if (s_stall_state.fired) app_fault_recovered(APP_FAULT_STALL);
     s_stall_state = (algo_stall_state_t){0};
     s_motion.hold_active = false;
     s_motion.regen_limited = false;
@@ -1354,10 +1361,24 @@ void app_motion_step(void) {
         } else if (s_motion.mode == APP_MOTION_MODE_MIT) {
             vel_cmd = s_mit_cmd.v_des_rad_s;
         }
+        /* 静态支撑与堵转互斥：依据已接受的给定观察，不把零速承载当作停机依据。 */
+        bool supporting = (s_motion.mode == APP_MOTION_MODE_TORQUE
+                           || s_motion.mode == APP_MOTION_MODE_MIT)
+                          && s_motion.active && execution_ours && motion_iq_limit > 0.0f
+                          && stall_cfg.time_s > 0.0f && stall_cfg.iq_ratio > 0.0f
+                          && motion_magnitude(vel_cmd) < stall_cfg.vel_rad_s
+                          && motion_magnitude(s_motion.speed_rad_s) <= stall_cfg.vel_floor_rad_s
+                          && motion_magnitude(s_motion.iq_accepted_a) >= stall_cfg.iq_ratio * motion_iq_limit;
+        if (!supporting) s_static_load_s = 0.0f;
+        else if (s_static_load_s < stall_cfg.time_s) s_static_load_s += ramp_dt;
+        s_motion.static_load = supporting && s_static_load_s >= stall_cfg.time_s;
+        bool was_stalled = s_stall_state.fired;
         if (algo_stall_step(&s_stall_state, &stall_cfg, s_motion.active,
                             s_motion.mode != APP_MOTION_MODE_TORQUE, vel_cmd,
                             s_motion.speed_rad_s, s_motion.iq_a, motion_iq_limit, ramp_dt)) {
             app_fault_raise(APP_FAULT_STALL);
+        } else if (was_stalled && !s_stall_state.fired) {
+            app_fault_recovered(APP_FAULT_STALL);
         }
     }
 

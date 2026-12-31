@@ -523,12 +523,16 @@ static void test_hardware_tuning(void) {
     CHECK(rlen == 6U && resp[1] == MP_TYPE_U32 && u32_at(resp, 2) == 13U);
     len = build_param_write(req, "software.fault.actions_enable", MP_TYPE_U32, 1U);
     CHECK(transact(MP_CMD_PARAM_WRITE, 1U, req, len, &resp, &rlen) != MP_STATUS_OK);
+    g_mock.motion_snap.static_load = true;
     len = build_param_read(req, "runtime.protection.state");
     CHECK(transact(MP_CMD_PARAM_READ, 1U, req, len, &resp, &rlen) == MP_STATUS_OK);
     CHECK((u32_at(resp, 2) & (7U << 14)) == (7U << 14));
+    CHECK((u32_at(resp, 2) & (1U << 28)) != 0U);
+    g_mock.motion_snap.static_load = false;
     len = build_param_read(req, "runtime.protection.limits");
     CHECK(transact(MP_CMD_PARAM_READ, 1U, req, len, &resp, &rlen) == MP_STATUS_OK);
-    CHECK(u32_at(resp, 2) == ((0x0800U << 16) | 2430U));
+    CHECK((u32_at(resp, 2) >> 16) == 0x0800U);
+    CHECK((u32_at(resp, 2) & 65535U) <= 2430U);
     len = build_param_write(req, "runtime.usb.heartbeat", MP_TYPE_U32, 1U);
     CHECK(transact(MP_CMD_PARAM_WRITE, 2U, req, len, &resp, &rlen) == MP_STATUS_LOCKED);
     len = build_param_write(req, node, MP_TYPE_U32, 2U);

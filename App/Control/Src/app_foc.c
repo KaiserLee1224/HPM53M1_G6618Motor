@@ -747,7 +747,10 @@ void app_foc_run_once(void) {
     s_dt_s = app_foc_measure_dt();
     g_foc_loop_dt_us = (uint32_t)(s_dt_s * 1000000.0f);
     if (s_stop_pending) {
-        app_foc_stop_step();
+        if (app_fault_get_state() == APP_FAULT_STATE_FAULT || g_foc_fault_request)
+            s_stop_pending = false; /* 硬跳优先，避免继续覆盖给定或进入软停机等待。 */
+        else
+            app_foc_stop_step();
     }
     app_foc_run_body();
     {

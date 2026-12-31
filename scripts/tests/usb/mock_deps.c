@@ -438,3 +438,4 @@ app_fault_action_t app_fault_get_action(void) { return APP_FLT_ACT_WARN; }
 uint8_t app_fault_clear_reason(void) { return 0U; }
 float app_foc_current_get_i_limit(void) { return 24.3f; }
 uint16_t app_thermal_diagnostics(void) { return 0x0800U; }
+void app_fault_recovered(uint32_t bits) { (void)bits; }

@@ -315,7 +315,7 @@ static bool fault_conditions_ok(void) {
 
 /**
  * @brief 复位故障状态与去抖计数（清除路径；须在 ISR 上下文调用）。
- *        语义：F = 完整复位——状态/锁存/首故障/快照/事件计数全部归零。
+ *        清本次锁存和快照；保留上电累计次数和最近事件。
  */
 /** @brief 全量复位故障状态（1kHz 保护节拍 / clear 路径） */
 APP_ATTR_RAMFUNC
@@ -346,10 +346,6 @@ static void fault_reset_all(void) {
     s_fault_ctx.state = APP_FAULT_STATE_NORMAL;
     fault_publish();
 
-    /* 重装 L1 WDOG 中断（ISR 命中后驱动自动关闭该通道） */
-    for (uint8_t ch = (uint8_t)ADC_CH_I_U; ch <= (uint8_t)ADC_CH_I_W; ch++) {
-        app_adc_wdog_reenable((adc_channel_t)ch);
-    }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -691,7 +687,7 @@ void app_fault_tick(void) {
      * state 由 app_fault_eval_state() 统一计算：**仅当生效动作为 TRIP 才进 FAULT**。
      * STOP 不进 FAULT（否则会被 FOC 门控立即急停，违背"受控停机"本意）→ 由
      * app_fault_take_stop_request() 以边沿请求交 app_foc_run_once 发起软停机。
-     * 台架默认 software.fault.actions_enable=0 时生效表全部退为 WARN → 与 v1 逐字段一致。
+     * 最低模式保留必要 TRIP，其余默认 WARN。
      * 总开关 = software.fault.actions_enable（运行期可 fault protect on/off 覆盖）。 */
     fault_eval_state(pending);
 }
@@ -813,6 +809,18 @@ int app_fault_clear(void) {
      *  WDOG 的 ISR 插入（视为独立事件），因此仍需关中断保护。 */
     mstatus = intf_sys_irq_save();
     ok = app_fault_clear_reason() == 0U;
+    /* 只重臂被屏蔽的相，不清掉正常通道在临界区内刚出现的硬件事件。 */
+    for (unsigned i = 0; ok && i < APP_FAULT_OC_COUNT; ++i) {
+        adc_channel_t ch = (adc_channel_t)(ADC_CH_I_U + i);
+        if (!app_adc_wdog_armed(ch)) {
+            app_adc_wdog_reenable(ch);
+            ok = app_adc_wdog_armed(ch);
+            if (!ok) {
+                s_fault_ctx.wdog_locked[i] = 1U;
+                fault_raise(APP_FAULT_OC_FAST_U << i, 0U);
+            }
+        }
+    }
     if (ok) {
         fault_reset_all();
     }
@@ -855,9 +863,11 @@ void app_fault_set_policy(uint32_t code, app_fault_action_t act) {
     }
     if (bit != code || (unsigned)act > APP_FLT_ACT_TRIP
         || (app_fault_policy_default(bit) == APP_FLT_ACT_TRIP && act != APP_FLT_ACT_TRIP)) return;
+    uint32_t irq = intf_sys_irq_save();
     s_policy[__builtin_ctz(bit)] = act;
     fault_rebuild_action_mask();
     fault_eval_state(false);
+    intf_sys_irq_restore(irq);
 }
 
 APP_ATTR_RAMFUNC
@@ -911,9 +921,12 @@ APP_ATTR_RAMFUNC /* 30kHz ISR 门控调用 */
 bool app_fault_actions_enabled(void) { return s_actions_en; }
 
 void app_fault_set_actions_enable(bool on) {
+    uint32_t irq = intf_sys_irq_save();
     s_actions_en = on;
     fault_reload_policy();
+    s_fault_ctx.stop_request = 0U;
     fault_eval_state(false);
+    intf_sys_irq_restore(irq);
 }
 
 void app_fault_set_derate_scale(float scale) {
@@ -924,13 +937,14 @@ void app_fault_set_derate_scale(float scale) {
 
 void app_fault_set_vbus_levels(float ov_v, float ov_trip_v, float uv_v, uint16_t ov_ms,
                                uint16_t uv_ms) {
-    if (fault_finite(ov_v) && (ov_v > 0.0f)) {
+    if (fault_finite(ov_v) && ov_v > s_fault_ctx.vbus_uv_v && ov_v < s_fault_ctx.vbus_ov_trip_v) {
         s_fault_ctx.vbus_ov_v = ov_v;
     }
-    if (fault_finite(ov_trip_v) && (ov_trip_v > 0.0f)) {
+    if (fault_finite(ov_trip_v) && ov_trip_v > s_fault_ctx.vbus_ov_v
+        && ov_trip_v <= APP_FAULT_VBUS_OV_TRIP_V_DEFAULT) {
         s_fault_ctx.vbus_ov_trip_v = ov_trip_v;
     }
-    if (fault_finite(uv_v) && (uv_v > 0.0f)) {
+    if (fault_finite(uv_v) && uv_v > 0.0f && uv_v < s_fault_ctx.vbus_ov_v) {
         s_fault_ctx.vbus_uv_v = uv_v;
     }
     if (ov_ms > 0U) {

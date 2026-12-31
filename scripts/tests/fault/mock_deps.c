@@ -20,11 +20,13 @@
 static uint16_t s_mock_raw[ADC_CH_COUNT];
 static uint32_t s_mock_sequence;
 int g_mock_wdog_reenable_calls;
+bool g_mock_wdog_stuck;
 int g_mock_wdog_reenable_last_ch = -1;
 
 void mock_deps_reset(void) {
     memset(s_mock_raw, 0, sizeof(s_mock_raw));
     s_mock_sequence = 0U;
+    g_mock_wdog_stuck = false;
     g_mock_wdog_reenable_calls = 0;
     g_mock_wdog_reenable_last_ch = -1;
 }
@@ -124,7 +126,7 @@ void mock_params_defaults(void) {
 /* ---- intf_sys ---- */
 uint32_t intf_sys_irq_save(void) { return 0U; }
 void intf_sys_irq_restore(uint32_t state) { (void)state; }
-bool app_adc_wdog_armed(adc_channel_t ch) { (void)ch; return true; }
+bool app_adc_wdog_armed(adc_channel_t ch) { return !g_mock_wdog_stuck || ch != ADC_CH_I_U; }
 bool app_3phase_inverter_is_enabled(void) { return false; }
 bool app_3phase_inverter_gate_power_is_on(void) { return false; }
 bool app_analog_signal_ntc_temp_c(adc_channel_t ch, float* temp) {

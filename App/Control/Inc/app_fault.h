@@ -79,7 +79,7 @@ typedef enum {
  */
 typedef struct {
     float oc_fast_a;        /**< L1 相电流阈值 [A]，0 = 默认 72.9A */
-    float oc_slow_a;        /**< L2 RMS 阈值 [A]，0 = 默认 72.9A */
+    float oc_slow_a;        /**< L2 RMS 阈值 [A]，0 = 电机额定相电流 */
     float vbus_ov_v;        /**< 过压 [V]，0 = 默认 36V */
     float vbus_uv_v;        /**< 欠压 [V]，0 = 默认 9V */
     uint16_t slow_debounce; /**< L2/L3 去抖次数，0 = 默认 5 */
@@ -143,7 +143,7 @@ void app_fault_tick(void);
 void app_fault_on_wdog(adc_channel_t ch, uint16_t value, void* user);
 
 /**
- * @brief 清除锁存（条件须已恢复；完整复位——状态/锁存/首故障/快照/事件计数）。
+ * @brief 清除锁存（条件须已恢复；保留上电累计计数与最近事件）。
  *        内部使用全局中断临界区，与故障 ISR 互斥。
  * @return 0 = 已清除；-1 = 条件未恢复/未初始化
  */
@@ -181,7 +181,7 @@ void app_fault_encoder_storage_checkpoint(void);
 uint32_t app_fault_get_first(void);
 
 /**
- * @brief 各故障事件计数（按 bit0..；自上次清除以来）
+ * @brief 各故障事件计数（按 bit0..；自本次上电以来）
  * @param out 输出数组
  * @param n 输出数组长度
  */
@@ -296,7 +296,7 @@ void app_fault_wdog_service(void);
 void app_fault_set_wdog_rearm(uint16_t rearm_ms, uint16_t rearm_max);
 
 /**
- * @brief 某相自上次清除以来已自动重臂次数
+ * @brief 某相自本次上电以来已自动重臂次数
  * @param phase 0 = U，1 = V，2 = W
  * @return 重臂次数；参数非法返回 0
  */

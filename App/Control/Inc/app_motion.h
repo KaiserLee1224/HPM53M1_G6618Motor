@@ -96,6 +96,7 @@ typedef struct {
     bool hold_active;         /**< STALL HOLD 生效中（冻结指令、拒绝新命令） */
     bool regen_limited;       /**< 本拍再生限幅生效 */
     float regen_p_allow_w;    /**< 本拍允许的再生功率 [W]（0 = 未限幅/关闭） */
+    bool static_load; /**< 低速大电流持续保持（MIT/力矩），仅诊断，不判机械堵转 */
 } app_motion_snapshot_t;
 /** @brief 初始化/恢复参数；采样计时回调停止期间调用，不使能 */
 void app_motion_init(void);

@@ -132,4 +132,21 @@ void test_fault_wdog_ignored_during_settle(void) {
     CHECK(g_mock_wdog_reenable_last_ch == ADC_CH_I_U);
     app_fault_on_wdog(ADC_CH_I_V, RAW_OVER_HI, NULL);
     CHECK((app_fault_get_latched() & APP_FAULT_OC_FAST_V) != 0U);
+    /* WDOG 重装失败不得 ACK 或丢失原始故障。 */
+    extern bool g_mock_wdog_stuck;
+    extern void mock_set_sequence(uint32_t seq);
+    mock_set_raw(ADC_CH_I_V, RAW_IN_WINDOW);
+    mock_set_raw(ADC_CH_I_W, RAW_IN_WINDOW);
+    mock_set_sequence(1U);
+    app_fault_tick();
+    g_mock_wdog_stuck = true;
+    CHECK(app_fault_clear() != 0);
+    CHECK((app_fault_armed_mask() & 1U) == 0U);
+    CHECK((app_fault_get_latched() & APP_FAULT_OC_FAST_V) != 0U);
+    CHECK(!app_fault_ready_to_enable());
+    g_mock_wdog_stuck = false;
+    CHECK(app_fault_clear() == 0);
+    CHECK(app_fault_armed_mask() == 7U);
+    CHECK(app_fault_ready_to_enable());
+    CHECK(app_fault_last_event() != 0U);
 }

@@ -23,6 +23,7 @@ static bool s_expired;
 static bool s_heartbeat_seen;
 
 void app_control_release(void) {
+    if (s_expired) app_fault_recovered(APP_FAULT_COMM_TIMEOUT);
     s_owner = APP_OWNER_IDLE;
     s_expired = false;
     s_heartbeat_seen = false;
@@ -47,6 +48,7 @@ bool app_control_allowed(app_control_owner_t source) {
 
 void app_control_accept(app_control_owner_t source, uint32_t cycle, bool enable) {
     if (enable && s_owner == source) return;
+    if (s_expired) app_fault_recovered(APP_FAULT_COMM_TIMEOUT);
     s_owner = source;
     s_last_cycle = cycle;
     s_elapsed = 0U;

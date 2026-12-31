@@ -6,7 +6,7 @@
  * 覆盖目标：
  *   ① 设计表（app_fault_policy_default）与设计一致（oc_fast=trip / oc_slow=derate /
  *      vbus=stop / adc_timeout=trip / enc_read=warn）；且编译期台架总保险成立：
- *      `software.fault.actions_enable=0`（台架默认）时**生效**表全部退为 WARN，
+ *      `software.fault.actions_enable=0`（台架默认）时保留强制 TRIP、其他为 WARN，
  *      且运行期可用 app_fault_set_actions_enable() 切换（取代原编译期宏）；
  *   ② `app_fault_get_action()` 取"当前生效的最高级动作"（TRIP > STOP > DERATE > WARN）；
  *   ③ WARN 码不进入 FAULT、不阻塞使能；带动作码（STOP/TRIP）进入 FAULT 且阻塞使能；
@@ -115,7 +115,7 @@ void test_fault_policy_defaults(void) {
     CHECK(app_fault_policy_default(APP_FAULT_ADC_TIMEOUT) == APP_FLT_ACT_TRIP);
     CHECK(app_fault_policy_default(APP_FAULT_ENC_READ) == APP_FLT_ACT_WARN);
     CHECK(app_fault_policy_default(APP_FAULT_OC_TRIP) == APP_FLT_ACT_TRIP);
-    /* 台架默认（actions_enable=0）：仅硬保护（行为与改动前逐字段一致） */
+    /* 台架默认（actions_enable=0）：仅硬保护 */
     CHECK(!app_fault_actions_enabled());
     app_fault_set_policy(APP_FAULT_OC_FAST_U, APP_FLT_ACT_WARN);
     CHECK(app_fault_get_policy(APP_FAULT_COMM_TIMEOUT) == APP_FLT_ACT_WARN);
@@ -240,6 +240,15 @@ void test_fault_actions_enable_switch(void) {
     app_fault_set_actions_enable(false);
     CHECK(app_fault_get_policy(APP_FAULT_OC_FAST_U) == APP_FLT_ACT_TRIP);
     CHECK(app_fault_get_action() == APP_FLT_ACT_WARN);
+    const uint32_t optional[] = {APP_FAULT_ENC_READ, APP_FAULT_STALL, APP_FAULT_VBUS_UV,
+                                 APP_FAULT_VBUS_OV, APP_FAULT_OC_SLOW_U};
+    for (unsigned i = 0; i < sizeof(optional) / sizeof(optional[0]); ++i) {
+        CHECK(app_fault_inject(optional[i], true) == 0);
+        CHECK(app_fault_get_action() == APP_FLT_ACT_WARN);
+        CHECK(app_fault_get_blocking_latched() == 0U);
+        CHECK(app_fault_take_stop_request() == 0U);
+        CHECK(app_fault_inject(optional[i], false) == 0);
+    }
     app_fault_raise(APP_FAULT_COMM_TIMEOUT);
     CHECK(app_fault_take_stop_request() == 0U);
     CHECK(app_fault_get_blocking_latched() == 0U);

@@ -1322,6 +1322,8 @@ static uint16_t proto_dispatch(uint8_t cmd, const uint8_t *payload, uint16_t len
             const char* key = s_name + 19;
             uint32_t word;
             if (strcmp(key, "state") == 0) {
+                app_motion_snapshot_t protection_motion;
+                app_motion_get_snapshot(&protection_motion);
                 word = (app_fault_get_blocking_latched() & 0x3fffU)
                        | ((uint32_t)app_fault_armed_mask() << 14)
                        | ((uint32_t)app_control_owner() << 17)
@@ -1329,9 +1331,14 @@ static uint16_t proto_dispatch(uint8_t cmd, const uint8_t *payload, uint16_t len
                        | ((uint32_t)app_fault_actions_enabled() << 22)
                        | ((uint32_t)app_analog_signal_offsets_valid() << 23)
                        | ((uint32_t)app_control_expired() << 24)
-                       | ((uint32_t)app_fault_clear_reason() << 25);
+                       | ((uint32_t)app_fault_clear_reason() << 25)
+                       | ((uint32_t)protection_motion.static_load << 28)
+                       | ((uint32_t)protection_motion.regen_limited << 29)
+                       | ((uint32_t)protection_motion.speed_limited << 30);
             } else if (strcmp(key, "limits") == 0) {
                 float amps = app_foc_current_get_i_limit();
+                float absolute = app_software_params_current()->control.limits.i_q_max_a;
+                if (absolute >= 0.0f && absolute < amps) amps = absolute;
                 uint32_t limit = (amps > 0.0f && amps < 655.35f) ? (uint32_t)(amps * 100.0f + 0.5f) : 0U;
                 word = limit | ((uint32_t)app_thermal_diagnostics() << 16);
             } else if (strcmp(key, "history") == 0) {

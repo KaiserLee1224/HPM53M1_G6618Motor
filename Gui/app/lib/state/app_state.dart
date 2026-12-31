@@ -307,7 +307,7 @@ class AppState extends ChangeNotifier {
       ? (_protection! & 0x3fff) | (deviceFaults & ~_knownFaults)
       : deviceFaults;
   int get clearReason => ((_protection ?? 0) >> 25) & 7;
-  bool get sensorWarning => hasProtection && _limits >> 16 != 0;
+  bool get sensorWarning => hasProtection && ((_limits >> 16) != 0 || (_protection! & (1 << 28)) != 0);
 
   String get protectionSummary {
     final word = _protection;
@@ -317,6 +317,11 @@ class AppState extends ChangeNotifier {
     final owner = const ['无', 'CAN', 'USB', '本地'][(word >> 17) & 3];
     final armed = [for (var i = 0; i < 3; i++)
       if (word & (1 << (14 + i)) != 0) 'UVW'[i]].join();
+    final conditions = [
+      if ((word & (1 << 28)) != 0) '静态高负载',
+      if ((word & (1 << 29)) != 0) '再生限幅',
+      if ((word & (1 << 30)) != 0) '速度限幅',
+    ];
     final why = const ['允许', '门驱仍开', '未冷却', '等待连续有效转子角', '检查电流、母线和采样'];
     String hex(int v) => '0x${v.toRadixString(16).toUpperCase()}';
     String sensor(int shift) {
@@ -333,6 +338,7 @@ WDOG 已布防  ${armed.isEmpty ? '无' : armed}    电流零点  ${word & (1 <<
 阻塞  ${hex(blockingFaults)}    清错  ${clearReason < why.length ? why[clearReason] : '未知'}
 首故障  ${hex(_events & 0xffff)}    最近  ${hex(_events >> 16)}
 电流上限  ${((_limits & 65535) / 100).toStringAsFixed(2)} A
+运动限制  ${conditions.isEmpty ? "无" : conditions.join(" / ")}
 NTC0  ${sensor(16)}    NTC1  ${sensor(24)}
 最低保护下通信超时只告警，不自动停车。''';
   }
@@ -2053,6 +2059,7 @@ NTC0  ${sensor(16)}    NTC1  ${sensor(24)}
       notifyListeners();
     } catch (e) {
       if (stale()) return;
+      _protection = null;
       _linkFailures++;
       if (_linkFailures >= 3) {
         _handleLinkLost(e);
