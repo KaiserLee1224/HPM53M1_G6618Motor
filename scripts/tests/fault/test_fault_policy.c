@@ -249,13 +249,21 @@ void test_fault_actions_enable_switch(void) {
         CHECK(app_fault_take_stop_request() == 0U);
         CHECK(app_fault_inject(optional[i], false) == 0);
     }
+    CHECK(app_fault_shadow_count(APP_FLT_ACT_STOP) == 0U);
     app_fault_raise(APP_FAULT_COMM_TIMEOUT);
+    app_fault_raise(APP_FAULT_COMM_TIMEOUT);
+    app_fault_raise(APP_FAULT_STALL);
+    app_fault_raise(APP_FAULT_OC_SLOW_U);
+    CHECK(app_fault_shadow_count(APP_FLT_ACT_STOP) == 1U);
+    CHECK(app_fault_shadow_count(APP_FLT_ACT_HOLD) == 1U);
+    CHECK(app_fault_shadow_count(APP_FLT_ACT_DERATE) == 1U);
     CHECK(app_fault_take_stop_request() == 0U);
     CHECK(app_fault_get_blocking_latched() == 0U);
     CHECK(app_fault_clear() == 0);
     app_fault_set_actions_enable(true);
     app_fault_raise(APP_FAULT_COMM_TIMEOUT);
     CHECK(app_fault_take_stop_request() == APP_FAULT_COMM_TIMEOUT);
+    CHECK(app_fault_shadow_count(APP_FLT_ACT_STOP) == 1U);
     CHECK(app_fault_take_stop_request() == 0U);
     app_fault_raise(APP_FAULT_ADC_TIMEOUT);
     CHECK(app_fault_get_action() == APP_FLT_ACT_TRIP);

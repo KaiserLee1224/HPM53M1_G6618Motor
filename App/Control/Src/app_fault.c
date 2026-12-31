@@ -111,6 +111,7 @@ static const app_fault_action_t s_policy_design[APP_FAULT_CODE_COUNT] = {
     APP_FLT_ACT_TRIP,   /* 13 THERMAL    —— 热模型越限：硬件安全底线 */
 };
 static app_fault_action_t s_policy[APP_FAULT_CODE_COUNT];
+static volatile uint16_t s_shadow_events[APP_FAULT_EVENT_COUNT];
 static uint32_t s_action_mask; /**< 生效表中 policy ∈ {STOP,TRIP} 的码位 */
 static uint32_t s_injected;    /**< 台架注入集合（独立于 active/latched） */
 static float s_derate_scale = APP_FAULT_DERATE_SCALE_DEFAULT;
@@ -254,6 +255,9 @@ static void fault_raise(uint32_t code, uint16_t oc_fast_raw) {
 
     for (bit = 0U; bit < APP_FAULT_EVENT_COUNT; bit++) {
         if ((code & (1UL << bit)) != 0U) {
+            /* ISR 只按位累计，不访问 Flash 中的设计表；二级 OV 等强制跳闸除外。 */
+            if (s_policy[bit] == APP_FLT_ACT_WARN && !(s_hard_latched & code)
+                && s_shadow_events[bit] < UINT16_MAX) ++s_shadow_events[bit];
             if (s_fault_ctx.event_cnt[bit] < 0xFFFFU) {
                 s_fault_ctx.event_cnt[bit]++;
             }
@@ -410,6 +414,7 @@ void app_fault_init(const app_fault_cfg_t* cfg) {
 
     s_hard_latched = 0U;
     s_phase_count = 0;
+    for (unsigned i = 0; i < APP_FAULT_EVENT_COUNT; ++i) s_shadow_events[i] = 0U;
     s_phase_energy = 0.0f;
     s_last_event = 0;
     s_recovery_ticks = 0;
@@ -840,6 +845,15 @@ uint32_t app_fault_get_latched(void) { return fault_effective_latched(); }
 uint32_t app_fault_get_injected(void) { return s_injected; }
 
 /* ---- policy / 分级动作 / 注入（2026-10-27 v2）---- */
+
+uint32_t app_fault_shadow_count(app_fault_action_t action) {
+    if (action < APP_FLT_ACT_DERATE || action > APP_FLT_ACT_STOP) return 0U;
+    uint32_t count = 0U;
+    for (unsigned i = 0; i < APP_FAULT_EVENT_COUNT; ++i) {
+        if (s_policy_design[i] == action) count += s_shadow_events[i];
+    }
+    return count;
+}
 
 app_fault_action_t app_fault_policy_default(uint32_t code) {
     uint32_t bit = fault_code_bit(code);

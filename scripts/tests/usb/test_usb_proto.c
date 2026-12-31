@@ -529,6 +529,10 @@ static void test_hardware_tuning(void) {
     CHECK((u32_at(resp, 2) & (7U << 14)) == (7U << 14));
     CHECK((u32_at(resp, 2) & (1U << 28)) != 0U);
     g_mock.motion_snap.static_load = false;
+    CHECK((u32_at(resp, 2) >> 31) == 1U);
+    len = build_param_read(req, "runtime.protection.shadow");
+    CHECK(transact(MP_CMD_PARAM_READ, 1U, req, len, &resp, &rlen) == MP_STATUS_OK);
+    CHECK(rlen == 6U && u32_at(resp, 2) == ((1U << 30) | (1023U << 20) | (2U << 10) | 1U));
     len = build_param_read(req, "runtime.protection.limits");
     CHECK(transact(MP_CMD_PARAM_READ, 1U, req, len, &resp, &rlen) == MP_STATUS_OK);
     CHECK((u32_at(resp, 2) >> 16) == 0x0800U);

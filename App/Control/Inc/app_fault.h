@@ -212,6 +212,11 @@ typedef enum {
  */
 app_fault_action_t app_fault_policy_default(uint32_t code);
 
+/** @brief 查询仅告警时原设计动作对应的新锁存次数，不参与动作决策。
+ *  @param action DERATE、HOLD 或 STOP
+ *  @return 自上电累计值；无效类别返回 0。 */
+uint32_t app_fault_shadow_count(app_fault_action_t action);
+
 /** @brief 生效动作表（`fault.actions_enable=0` 时全部退为 WARN） */
 app_fault_action_t app_fault_get_policy(uint32_t code);
 /** @brief 运行期改生效表（RAM，不持久化） */

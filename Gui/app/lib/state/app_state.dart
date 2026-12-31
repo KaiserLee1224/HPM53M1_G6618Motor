@@ -296,6 +296,7 @@ class AppState extends ChangeNotifier {
   int _knownFaults = 0;
   int _limits = 0;
   int _events = 0;
+  int? _shadow;
   bool _readingProtection = false;
   Timer? _heartbeatTimer;
   int _heartbeat = 0;
@@ -312,6 +313,14 @@ class AppState extends ChangeNotifier {
   String get protectionSummary {
     final word = _protection;
     if (word == null) return '保护诊断未就绪';
+    final stats = _shadow;
+    String count(int raw) => raw == 1023 ? '≥1023' : raw.toString();
+    final estimate = stats == null
+        ? '无影子统计'
+        : (stats >> 30) != 1
+        ? '未知保护表版本'
+        : '设计表 v1 · 仅告警事件按原策略统计（非实际动作）\n'
+          '降额 ${count(stats & 1023)} / 保持 ${count((stats >> 10) & 1023)} / 停机 ${count((stats >> 20) & 1023)}';
     final action = const ['WARN', 'DERATE', 'HOLD', 'STOP', 'TRIP'];
     final index = (word >> 19) & 7;
     final owner = const ['无', 'CAN', 'USB', '本地'][(word >> 17) & 3];
@@ -340,6 +349,7 @@ WDOG 已布防  ${armed.isEmpty ? '无' : armed}    电流零点  ${word & (1 <<
 电流上限  ${((_limits & 65535) / 100).toStringAsFixed(2)} A
 运动限制  ${conditions.isEmpty ? "无" : conditions.join(" / ")}
 NTC0  ${sensor(16)}    NTC1  ${sensor(24)}
+$estimate
 最低保护下通信超时只告警，不自动停车。''';
   }
 
@@ -359,9 +369,11 @@ NTC0  ${sensor(16)}    NTC1  ${sensor(24)}
       final limits = await field('limits');
       final events = await field('history');
       final word = await field('state');
+      final projection = (word & (1 << 31)) != 0 ? await field('shadow') : null;
       if (stale()) return;
       _limits = limits;
       _events = events;
+      _shadow = projection;
       _knownFaults = observed;
       _protection = word;
       if (((word >> 17) & 3) != 2 && !motorRunning) _heartbeatTimer?.cancel();

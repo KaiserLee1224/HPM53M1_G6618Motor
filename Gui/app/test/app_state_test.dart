@@ -34,11 +34,14 @@ void main() {
     state.capabilities = 0x80;
     state.onParamRead = (name) async => ParamValueDto(
       ty: 1,
-      raw: name.endsWith('.state') ? (7 << 14) | (1 << 23) : 0,
+      raw: name.endsWith('.state')
+          ? (7 << 14) | (1 << 23) | (1 << 31)
+          : name.endsWith('.shadow') ? (1 << 30) | (3 << 20) | (2 << 10) | 1 : 0,
     );
     await state.refreshProtection();
     expect(state.confirmedIdle, isTrue);
     expect(state.protectionSummary, contains('UVW'));
+    expect(state.protectionSummary, contains('降额 1 / 保持 2 / 停机 3'));
     state.latchedFlags = 0x801;
     expect(state.blockingFaults, 1);
     state.onParamRead = (_) async => throw StateError('link lost');

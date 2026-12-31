@@ -430,6 +430,9 @@ app_pid_result_t app_pid_update(app_pid_op_t op, app_pid_source_t src,
 }
 uint32_t app_fault_get_blocking_latched(void) { return g_mock.fault_latched & ~APP_FAULT_COMM_TIMEOUT; }
 uint32_t app_fault_get_first(void) { return g_mock.fault_latched; }
+uint32_t app_fault_shadow_count(app_fault_action_t action) {
+    return action == APP_FLT_ACT_STOP ? 5000U : (uint32_t)action;
+}
 uint32_t app_fault_last_event(void) { return g_mock.fault_latched; }
 uint8_t app_fault_armed_mask(void) { return 7U; }
 bool app_analog_signal_offsets_valid(void) { return true; }

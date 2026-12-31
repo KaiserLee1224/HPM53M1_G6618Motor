@@ -1334,7 +1334,14 @@ static uint16_t proto_dispatch(uint8_t cmd, const uint8_t *payload, uint16_t len
                        | ((uint32_t)app_fault_clear_reason() << 25)
                        | ((uint32_t)protection_motion.static_load << 28)
                        | ((uint32_t)protection_motion.regen_limited << 29)
-                       | ((uint32_t)protection_motion.speed_limited << 30);
+                       | ((uint32_t)protection_motion.speed_limited << 30)
+                       | (1U << 31); /* 支持只读影子统计 */
+            } else if (strcmp(key, "shadow") == 0) {
+                word = 1U << 30; /* 保护表版本 1 */
+                for (unsigned i = 0; i < 3U; ++i) {
+                    uint32_t count = app_fault_shadow_count((app_fault_action_t)(APP_FLT_ACT_DERATE + i));
+                    word |= (count > 1023U ? 1023U : count) << (10U * i);
+                }
             } else if (strcmp(key, "limits") == 0) {
                 float amps = app_foc_current_get_i_limit();
                 float absolute = app_software_params_current()->control.limits.i_q_max_a;
