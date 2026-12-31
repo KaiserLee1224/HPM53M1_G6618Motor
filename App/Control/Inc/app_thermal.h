@@ -10,6 +10,9 @@
 #ifndef APP_THERMAL_H
 #define APP_THERMAL_H
 
+#include <stdbool.h>
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -22,6 +25,10 @@ void app_thermal_init(void);
  * @param dt_s 步长 [s]（通常 0.001）
  */
 void app_thermal_step(float dt_s);
+/** @brief 热跳闸后须冷却至降额终点以下方可清除。 */
+bool app_thermal_clear_allowed(void);
+/** @brief NTC0/1 各占一字节：无效、低轨、高轨、温度高、码值停滞、过温。 */
+uint16_t app_thermal_diagnostics(void);
 
 /**
  * @brief 当前热降额后的电流上限 [A]。

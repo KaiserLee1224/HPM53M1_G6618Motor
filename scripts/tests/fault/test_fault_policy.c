@@ -18,6 +18,7 @@
  */
 
 #include "app_fault.h"
+#include "app_thermal.h"
 #include "test_util.h"
 
 extern void mock_deps_reset(void);
@@ -123,6 +124,18 @@ void test_fault_policy_defaults(void) {
     CHECK(app_fault_get_policy(APP_FAULT_OC_FAST_U) == APP_FLT_ACT_TRIP);
     CHECK(app_fault_get_policy(APP_FAULT_VBUS_OV) == APP_FLT_ACT_WARN);
 
+    app_fault_sample_currents(10.0f, -10.0f, 0.0f);
+    app_fault_sample_currents(-10.0f, 10.0f, 0.0f);
+    app_fault_process();
+    CHECK_NEAR(app_fault_phase_energy(), 200.0f / 3.0f, 0.001f);
+    CHECK_NEAR(app_fault_vector_trip(0.0f), 72.9f, 0.001f);
+    CHECK_NEAR(app_fault_vector_trip(20.0f), 20.0f, 0.001f);
+    app_thermal_init();
+    mock_set_raw(ADC_CH_NTC0, 0U);
+    mock_set_raw(ADC_CH_NTC1, 30000U);
+    app_thermal_step(0.1f);
+    CHECK(app_thermal_get_temp_c() > 25.0f);
+    CHECK(app_thermal_diagnostics() == 0x0803U);
     /* 无故障 → 最低级动作、无阻塞、限幅倍率 1.0 */
     CHECK(app_fault_get_action() == APP_FLT_ACT_WARN);
     CHECK(app_fault_get_blocking_latched() == 0U);

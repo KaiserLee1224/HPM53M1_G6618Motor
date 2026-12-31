@@ -297,3 +297,5 @@ void hpm_trgm_driver_register(void) {}
 void hpm_hrpwm_driver_register(void) {}
 void hpm_gptmr_driver_register(void) {}
 bool intf_adc_wdog_armed(intf_adc_ch_t ch) { (void)ch; return true; }
+uint32_t intf_sys_irq_save(void) { return 0U; }
+void intf_sys_irq_restore(uint32_t state) { (void)state; }

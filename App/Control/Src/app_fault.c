@@ -14,6 +14,10 @@
 #include "app_ramfunc.h"
 
 #include "algo_rms.h"
+#include "app_3phase_inverter.h"
+#include "app_motor_params.h"
+#include "app_thermal.h"
+#include <math.h>
 #include "app_analog_signal.h"
 #include "app_encoder.h"
 #include "app_hardware_params.h"
@@ -113,6 +117,11 @@ static uint32_t s_injected;    /**< 台架注入集合（独立于 active/latche
 static float s_derate_scale = APP_FAULT_DERATE_SCALE_DEFAULT;
 static volatile uint32_t s_hard_latched; /**< 不可由策略降级的故障原因 */
 static bool s_config_valid;
+static uint32_t s_last_event;
+static volatile float s_phase_sum[3];
+static volatile uint32_t s_phase_count;
+static float s_phase_energy;
+static uint16_t s_recovery_ticks;
 static bool s_actions_en; /**< 保护动作总开关（源自 software.fault.actions_enable） */
 
 static void fault_rebuild_action_mask(void); /* 前置声明：定义在后 */
@@ -164,6 +173,7 @@ APP_ATTR_RAMFUNC /* 30kHz ISR 路径（WDOG 回调 / FOC 门控） */
 static void fault_eval_state(bool pending) {
     uint32_t soft = fault_effective_latched();
 
+    uint32_t irq = intf_sys_irq_save();
     if (app_fault_get_action() == APP_FLT_ACT_TRIP) {
         s_fault_ctx.state = APP_FAULT_STATE_FAULT;
     } else if ((soft != 0U) || pending) {
@@ -172,6 +182,7 @@ static void fault_eval_state(bool pending) {
         s_fault_ctx.state = APP_FAULT_STATE_NORMAL;
     }
     fault_publish();
+    intf_sys_irq_restore(irq);
 }
 
 /** @brief 由生效表重建"带动作码掩码" */
@@ -237,6 +248,7 @@ static void fault_raise(uint32_t code, uint16_t oc_fast_raw) {
         intf_sys_irq_restore(irq);
         return;      /* 已锁存：仅维持 active */
     }
+    s_last_event = code;
     s_fault_ctx.latched |= code;
     if (app_fault_get_policy(code) == APP_FLT_ACT_STOP && !s_fault_ctx.stop_request)
         s_fault_ctx.stop_request = code;
@@ -315,7 +327,7 @@ static void fault_reset_all(void) {
     s_fault_ctx.active = 0U;
     s_fault_ctx.first = 0U;
     memset(&s_fault_ctx.snap, 0, sizeof(s_fault_ctx.snap));
-    memset(s_fault_ctx.event_cnt, 0, sizeof(s_fault_ctx.event_cnt));
+    /* 累计次数和最近事件仅在重启时清零。 */
     memset(s_fault_ctx.oc_slow_cnt, 0, sizeof(s_fault_ctx.oc_slow_cnt));
     s_fault_ctx.vbus_ov_cnt = 0U;
     s_fault_ctx.vbus_uv_cnt = 0U;
@@ -360,7 +372,7 @@ void app_fault_init(const app_fault_cfg_t* cfg) {
     s_fault_ctx.oc_fast_a =
         ((cfg != NULL) && (cfg->oc_fast_a > 0.0f)) ? cfg->oc_fast_a : software->fault.oc_trip_a;
     s_fault_ctx.oc_slow_a =
-        ((cfg != NULL) && (cfg->oc_slow_a > 0.0f)) ? cfg->oc_slow_a : software->fault.oc_trip_a;
+        ((cfg != NULL) && (cfg->oc_slow_a > 0.0f)) ? cfg->oc_slow_a : app_motor_params_current()->i_rated_a;
     s_fault_ctx.vbus_ov_v =
         ((cfg != NULL) && (cfg->vbus_ov_v > 0.0f)) ? cfg->vbus_ov_v : software->fault.vbus_ov_v;
     s_fault_ctx.vbus_uv_v =
@@ -380,7 +392,8 @@ void app_fault_init(const app_fault_cfg_t* cfg) {
      * 注2：65535 = 16bit 满量程（与 app_adc 默认分辨率一致；改分辨率需同步） */
     dev_v = s_fault_ctx.oc_fast_a / hardware->current_sense.a_per_volt;
     dev_cnt = dev_v * (65535.0f / (INTF_ADC_DEFAULT_VREF_MV / 1000.0f));
-    s_config_valid = fault_finite(dev_cnt) && dev_cnt >= 1.0f && dev_cnt < 32767.0f
+    s_config_valid = fault_finite(s_fault_ctx.oc_slow_a) && s_fault_ctx.oc_slow_a > 0.0f
+        && fault_finite(dev_cnt) && dev_cnt >= 1.0f && dev_cnt < 32767.0f
         && fault_finite(s_fault_ctx.vbus_uv_v) && s_fault_ctx.vbus_uv_v > 0.0f
         && fault_finite(s_fault_ctx.vbus_ov_v) && s_fault_ctx.vbus_uv_v < s_fault_ctx.vbus_ov_v
         && s_fault_ctx.vbus_ov_v < APP_FAULT_VBUS_OV_TRIP_V_DEFAULT;
@@ -401,6 +414,11 @@ void app_fault_init(const app_fault_cfg_t* cfg) {
     }
 
     s_hard_latched = 0U;
+    s_phase_count = 0;
+    s_phase_energy = 0.0f;
+    s_last_event = 0;
+    s_recovery_ticks = 0;
+    for (unsigned i = 0; i < 3; ++i) s_phase_sum[i] = 0.0f;
     s_actions_en = (software->fault.actions_enable != 0U);
     fault_reload_policy();
     s_injected = 0U;
@@ -421,17 +439,51 @@ void app_fault_init(const app_fault_cfg_t* cfg) {
     fault_publish();
 }
 
+/** @brief 相电流平方先于降采样，避免正反电流抵消；中断只做乘加。 */
+APP_ATTR_RAMFUNC
+void app_fault_sample_currents(float u_a, float v_a, float w_a) {
+    if (s_phase_count >= 65535U || !fault_finite(u_a) || !fault_finite(v_a) || !fault_finite(w_a)) return;
+    s_phase_sum[0] += u_a * u_a;
+    s_phase_sum[1] += v_a * v_a;
+    s_phase_sum[2] += w_a * w_a;
+    ++s_phase_count;
+}
+
+float app_fault_phase_energy(void) { return s_phase_energy; }
+uint32_t app_fault_last_event(void) { return s_last_event; }
+
+APP_ATTR_RAMFUNC
+void app_fault_recovered(uint32_t bits) {
+    uint32_t irq = intf_sys_irq_save();
+    s_fault_ctx.active &= ~bits;
+    intf_sys_irq_restore(irq);
+}
+
 APP_ATTR_RAMFUNC
 void app_fault_process(void) {
-    app_analog_values_t v;
-
-    if (!s_ready || !app_analog_signal_read_all(&v)) {
-        return;
+    if (!s_ready) return;
+    float square[3];
+    uint32_t irq = intf_sys_irq_save();
+    uint32_t count = s_phase_count;
+    for (unsigned i = 0; i < 3; ++i) {
+        square[i] = s_phase_sum[i];
+        s_phase_sum[i] = 0.0f;
     }
-
-    (void)s_rms[0].step(&s_rms[0], v.i_u_a);
-    (void)s_rms[1].step(&s_rms[1], v.i_v_a);
-    (void)s_rms[2].step(&s_rms[2], v.i_w_a);
+    s_phase_count = 0U;
+    intf_sys_irq_restore(irq);
+    if (!count) {
+        /* OFF 没有 FOC 快样本，沿用当前采样用于解除过流条件。 */
+        app_analog_values_t values;
+        if (!app_analog_signal_read_all(&values)) return;
+        square[0] = values.i_u_a * values.i_u_a;
+        square[1] = values.i_v_a * values.i_v_a;
+        square[2] = values.i_w_a * values.i_w_a;
+        count = 1U;
+    }
+    float inverse = 1.0f / (float)count;
+    s_phase_energy = (square[0] + square[1] + square[2]) * (inverse / 3.0f);
+    for (unsigned i = 0; i < 3; ++i)
+        (void)s_rms[i].step(&s_rms[i], sqrtf(square[i] * inverse));
 }
 
 /* 只区分健康事件与有效故障，不修改历史记录、策略、保护门控或控制权。 */
@@ -443,6 +495,16 @@ static void fault_encoder_health(uint32_t delta, bool adc_fresh) {
     bool burst = delta >= (uint32_t)s_fault_ctx.enc_err_delta;
     if (burst) {
         fault_raise(APP_FAULT_ENC_READ, 0U);
+    }
+    if (s_hard_latched & APP_FAULT_ENC_READ) {
+        app_encoder_rotor_snapshot_t rotor;
+        if (!adc_fresh || delta || app_encoder_get_rotor_snapshot(&rotor) != 0
+            || !rotor.valid || rotor.jumped || rotor.read_failed || rotor.seq == s_fault_ctx.enc_pair_last) {
+            s_recovery_ticks = 0U;
+        } else {
+            s_fault_ctx.enc_pair_last = rotor.seq;
+            if (s_recovery_ticks < APP_FAULT_ENC_CLEAN_TICKS) ++s_recovery_ticks;
+        }
     }
     if (!(s_fault_ctx.latched & APP_FAULT_ENC_READ) || s_fault_ctx.enc_pinned)
         return;
@@ -604,24 +666,24 @@ void app_fault_tick(void) {
     /* ---- 条件恢复时清除 active（latched 保持锁存；ENC_READ 为事件型仅经清除解除） ---- */
     for (uint8_t i = 0U; i < APP_FAULT_OC_COUNT; i++) {
         if (s_fault_ctx.oc_slow_cnt[i] == 0U) {
-            s_fault_ctx.active &= ~(APP_FAULT_OC_SLOW_U << i);
+            app_fault_recovered(APP_FAULT_OC_SLOW_U << i);
         }
     }
     if (s_fault_ctx.vbus_ov_cnt == 0U) {
-        s_fault_ctx.active &= ~APP_FAULT_VBUS_OV;
+        app_fault_recovered(APP_FAULT_VBUS_OV);
     }
     if (s_fault_ctx.vbus_uv_cnt == 0U) {
-        s_fault_ctx.active &= ~APP_FAULT_VBUS_UV;
+        app_fault_recovered(APP_FAULT_VBUS_UV);
     }
     if (s_fault_ctx.adc_stall_cnt == 0U) {
-        s_fault_ctx.active &= ~APP_FAULT_ADC_TIMEOUT;
+        app_fault_recovered(APP_FAULT_ADC_TIMEOUT);
     }
     for (uint8_t ch = (uint8_t)ADC_CH_I_U; ch <= (uint8_t)ADC_CH_I_W; ch++) {
         uint16_t raw = 0U;
 
         if (app_adc_get_raw((adc_channel_t)ch, &raw) && (raw <= s_fault_ctx.wdog_thshd_high)
             && (raw >= s_fault_ctx.wdog_thshd_low)) {
-            s_fault_ctx.active &= ~(APP_FAULT_OC_FAST_U << (uint8_t)(ch - (uint8_t)ADC_CH_I_U));
+            app_fault_recovered(APP_FAULT_OC_FAST_U << (uint8_t)(ch - (uint8_t)ADC_CH_I_U));
         }
     }
 
@@ -737,7 +799,11 @@ int app_fault_clear(void) {
      *  不重开 MIE），故 ISR 一旦进入即运行至完成；但"复检 → 复位"之间仍可能被
      *  WDOG 的 ISR 插入（视为独立事件），因此仍需关中断保护。 */
     mstatus = intf_sys_irq_save();
-    ok = fault_conditions_ok();
+    uint32_t blocking = app_fault_get_blocking_latched();
+    ok = (!blocking || (!app_3phase_inverter_is_enabled() && !app_3phase_inverter_gate_power_is_on()))
+         && (!(blocking & APP_FAULT_THERMAL) || app_thermal_clear_allowed())
+         && (!(s_hard_latched & APP_FAULT_ENC_READ) || s_recovery_ticks >= APP_FAULT_ENC_CLEAN_TICKS)
+         && fault_conditions_ok();
     if (ok) {
         fault_reset_all();
     }
@@ -919,6 +985,7 @@ void app_fault_raise(uint32_t code) {
         if (bit == APP_FAULT_ENC_READ) {
             uint32_t irq = intf_sys_irq_save();
             s_fault_ctx.enc_pinned = true;
+            s_recovery_ticks = 0;
             s_hard_latched |= bit;
             s_fault_ctx.state = APP_FAULT_STATE_FAULT;
             intf_sys_irq_restore(irq);

@@ -21,6 +21,8 @@ shopt -s nullglob
 APP_SRC=(
     "$ROOT/App/Control/Src/app_fault.c"
     "$ROOT/App/Algorithm/Src/algo_rms.c"
+    "$ROOT/App/Algorithm/Src/algo_thermal.c"
+    "$ROOT/App/Control/Src/app_thermal.c"
 )
 TEST_SRC=("$HERE"/test_*.c)
 MOCK_SRC=("$HERE"/mock_*.c)

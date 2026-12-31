@@ -119,6 +119,14 @@ float app_fault_vector_trip(float requested_a);
  * @brief 1kHz 任务：三相电流 RMS 累加
  */
 void app_fault_process(void);
+/** @brief ISR 累加同拍三相电流平方；单位 A。 */
+void app_fault_sample_currents(float u_a, float v_a, float w_a);
+/** @brief 最近一个统计间隔的三相平均平方电流，单位 A²。 */
+float app_fault_phase_energy(void);
+/** @brief 本次上电最近一次新锁存事件（清错保留）。 */
+uint32_t app_fault_last_event(void);
+/** @brief 清除已消失的条件，不删除锁存和快照。 */
+void app_fault_recovered(uint32_t bits);
 
 /**
  * @brief 1kHz（ADC1 序列完成回调，ISR 上下文；驱动保证每帧一次）：

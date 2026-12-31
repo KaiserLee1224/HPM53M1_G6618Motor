@@ -326,7 +326,9 @@ void app_analog_signal_process(void) {
         for (uint8_t ch = (uint8_t)ADC_CH_NTC0; ch <= (uint8_t)ADC_CH_NTC1; ch++) {
             float temp_c = 0.0f;
 
-            s_ntc_temp_valid[ch] = app_analog_signal_ntc_temp_from_ohm(
+            uint16_t raw;
+            s_ntc_temp_valid[ch] = app_adc_get_raw((adc_channel_t)ch, &raw)
+                                   && app_analog_signal_ntc_temp_from_ohm(
                 s_phys_values[ch], ntc->r25_ohm, ntc->b_value_k, &temp_c);
             if (s_ntc_temp_valid[ch]) {
                 s_ntc_temp_c[ch] = temp_c;

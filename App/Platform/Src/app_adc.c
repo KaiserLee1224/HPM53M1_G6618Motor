@@ -8,6 +8,7 @@
  */
 
 #include "app_adc.h"
+#include "intf_sys.h"
 
 #include "app_hardware_params.h"
 #include "app_hrpwm.h"
@@ -426,6 +427,12 @@ void app_adc_slow_process(void) {
         uint16_t raw = 0U;
 
         if (intf_adc_read(enc, &raw) != 0) {
+            /* 不能让失败的慢通道继续冒充有效温度。 */
+            if (ch == ADC_CH_NTC0 || ch == ADC_CH_NTC1) {
+                uint32_t state = intf_sys_irq_save();
+                s_valid_mask &= ~(1UL << ch);
+                intf_sys_irq_restore(state);
+            }
             continue;
         }
         s_raw_codes[ch] = raw;

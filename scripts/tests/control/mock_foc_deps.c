@@ -201,5 +201,7 @@ int app_3phase_inverter_gate_power_on(void) {
 }
 uint8_t app_fault_armed_mask(void) { return 7U; }
 bool app_fault_ready_to_enable(void) { return !g_mock_fault_blocking; }
+void app_fault_sample_currents(float u, float v, float w) { (void)u; (void)v; (void)w; }
+float app_fault_phase_energy(void) { return 0.0f; }
 float app_fault_vector_trip(float requested) { return requested > 0.0f ? requested : 72.9f; }
 bool app_3phase_inverter_gate_power_is_on(void) { return s_mock_gate_prepared || g_mock_pid_gate_on != 0; }

@@ -406,7 +406,13 @@ void app_io_step(void) {
      * 该中断已移除）；两者必须在同一上下文相邻调用，否则判断会读到未更新的 RMS。 */
     app_fault_process();
     app_fault_tick();
-    app_thermal_step(0.001f);
+    /* 使用实际间隔积分，包括门驱等待与 Flash 窗口，首拍采用标称值。 */
+    static uint32_t s_thermal_cycle;
+    uint32_t now_cycle = intf_clock_get_cycle();
+    float elapsed_s = s_thermal_cycle ? (float)(now_cycle - s_thermal_cycle)
+                                          / (float)intf_clock_get_cpu_freq() : 0.001f;
+    s_thermal_cycle = now_cycle;
+    app_thermal_step(elapsed_s);
 
     /* L1 WDOG 自动重臂服务（1kHz；消除"命中后该相硬件保护长期失效"） */
     app_fault_wdog_service();

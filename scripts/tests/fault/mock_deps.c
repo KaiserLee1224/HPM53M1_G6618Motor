@@ -7,6 +7,7 @@
  */
 
 #include "app_adc.h"
+#include "app_motor_params.h"
 #include "app_analog_signal.h"
 #include "app_encoder.h"
 #include "app_hardware_params.h"
@@ -124,3 +125,20 @@ void mock_params_defaults(void) {
 uint32_t intf_sys_irq_save(void) { return 0U; }
 void intf_sys_irq_restore(uint32_t state) { (void)state; }
 bool app_adc_wdog_armed(adc_channel_t ch) { (void)ch; return true; }
+bool app_3phase_inverter_is_enabled(void) { return false; }
+bool app_3phase_inverter_gate_power_is_on(void) { return false; }
+bool app_analog_signal_ntc_temp_c(adc_channel_t ch, float* temp) {
+    (void)ch;
+    *temp = 105.0f;
+    return true;
+}
+const app_motor_params_t* app_motor_params_current(void) {
+    static const app_motor_params_t motor = {.i_rated_a = 7.0f,
+        .protection = {.thermal_t_lower_c=100,.thermal_t_upper_c=130,
+                       .thermal_t_trip_c=150,.thermal_tau_s=115}};
+    return &motor;
+}
+int app_encoder_get_rotor_snapshot(app_encoder_rotor_snapshot_t* out) {
+    *out = (app_encoder_rotor_snapshot_t){.valid=true,.seq=s_mock_sequence};
+    return 0;
+}

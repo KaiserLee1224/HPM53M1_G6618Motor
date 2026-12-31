@@ -562,6 +562,8 @@ void app_foc_isr_step(void) {
         }
     }
 
+    if (!fault) app_fault_sample_currents(i_u, i_v, i_w);
+
     /* 母线电压：**固定使用快通道**（ADC1 SEQ 与三相电流同源触发、同拍，见 app_adc）。
      * 快通道为唯一正式来源（2026-10-26 配对 A/B 定案）；仅当它不可用
      * （尚无首帧 / ADC1 序列异常 / 参数非法 → NAN）时回退 1kHz 缓存值——这是启动期与
@@ -768,6 +770,9 @@ void app_foc_run_once(void) {
                 g_foc_current_snapshot.i_d_a * g_foc_current_snapshot.i_d_a
                 + g_foc_current_snapshot.i_q_a * g_foc_current_snapshot.i_q_a);
         }
+        /* 平衡三相时 Id²+Iq² = 2 × 三相平均平方；不漏掉换向和标定脉冲。 */
+        float peak_sq = 2.0f * app_fault_phase_energy();
+        if (active && peak_sq > i_mag * i_mag) i_mag = foc_sqrtf(peak_sq);
         app_foc_current_limit_update(i_mag, dt);
     }
     g_foc_loop_cycles = intf_clock_get_cycle() - t0;
