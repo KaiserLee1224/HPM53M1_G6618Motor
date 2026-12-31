@@ -94,6 +94,8 @@ static void test_params_persistence(void) {
     app_motor_params_mutable()->reducer_ratio = 25.0f;
     app_motor_params_mutable()->encoder.electrical_offset_valid = 1U;
     app_software_params_mutable()->control.speed_loop.kp = 9.0f;
+    app_software_params_mutable()->fault.actions_enable = !app_software_params_default()->fault.actions_enable;
+    app_software_params_mutable()->fault.oc_trip_a = 999.0f;
     CHECK(app_motor_params_store() == 0);
     CHECK(app_software_params_store() == 0);
     /* 模拟重启：先回落工厂，再 load 应恢复 flash 值 */
@@ -104,6 +106,8 @@ static void test_params_persistence(void) {
     CHECK(app_motor_params_current()->reducer_ratio == 25.0f);
     CHECK(app_motor_params_current()->encoder.electrical_offset_valid == 1U);
     CHECK(app_software_params_current()->control.speed_loop.kp == 9.0f);
+    CHECK(app_software_params_current()->fault.actions_enable == app_software_params_default()->fault.actions_enable);
+    CHECK(app_software_params_current()->fault.oc_trip_a == app_software_params_default()->fault.oc_trip_a);
     /* USB/终端保存其它字段时，用户增益不能混入 SPRM 基线。 */
     app_software_params_pid_mask(0x1ffU);
     app_software_params_mutable()->control.speed_loop.kp = 22.0f;

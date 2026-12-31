@@ -19,6 +19,7 @@
 #include <stdio.h>
 
 #include "app_3phase_inverter.h"
+#include "app_control_lease.h"
 #include "app_adc.h"
 #include "app_analog_signal.h"
 #include "app_fault.h"
@@ -260,6 +261,8 @@ static int cmd_foc(int argc, char** argv) {
         return 0;
     }
 
+    if ((!strcmp(sub, "on") || !strcmp(sub, "vtest"))
+        && !app_control_allowed(APP_OWNER_LOCAL)) return -1;
     if (strcmp(sub, "on") == 0) {
         if (!app_terminal_cmd_require_no_fault(csh)) {
             return -1;
@@ -288,6 +291,7 @@ static int cmd_foc(int argc, char** argv) {
                 return -1;
             }
         }
+        app_control_accept(APP_OWNER_LOCAL, 0U, true);
         app_terminal_cmd_foc_status(csh);
         return 0;
     }
@@ -552,6 +556,7 @@ static int cmd_motion(int argc, char** argv) {
                 return app_terminal_cmd_usage(csh, "motion friction cal [tol_pct]");
             if (tolerance != 0)
                 tolerance /= 100.0f; /* 百分比输入 */
+            if (!app_control_allowed(APP_OWNER_LOCAL)) return -1;
             if (app_terminal_job_start(&s_friction_cal_job) != 0) {
                 csh_printf(csh, "FAIL: job start\r\n");
                 return -1;
@@ -741,6 +746,10 @@ static int cmd_motion(int argc, char** argv) {
         else
             csh_printf(csh, "ERR: motion save rejected (requires FOC OFF, calibrated)\r\n");
         return rc == 0 ? 0 : -1;
+    }
+    if (strcmp(sub, "off") != 0 && !app_control_allowed(APP_OWNER_LOCAL)) {
+        csh_printf(csh, "LOCKED: CAN/USB owns motion; stop before handover\r\n");
+        return -1;
     }
     if (strcmp(sub, "off") == 0) {
         rc = app_motion_stop();

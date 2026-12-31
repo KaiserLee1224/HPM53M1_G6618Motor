@@ -98,6 +98,9 @@ void app_thermal_step(float dt_s) {
     if (!s_ready) return;
     thermal_build_cfg(&cfg);
     float trip = motor->protection.thermal_t_trip_c;
+    float ceiling = app_motor_params_default()->protection.thermal_t_trip_c;
+    if (!(trip > 0.0f && trip <= ceiling)) trip = ceiling;
+    if (s_reset_temp_c >= trip) s_reset_temp_c = trip - 5.0f;
     s_ntc_flags = thermal_sensor_flags(0, dt_s, &cfg, trip)
                   | (uint16_t)(thermal_sensor_flags(1, dt_s, &cfg, trip) << 8);
     /* 三相平均 i² 与额定相 RMS 同口径，同时覆盖 Id、Iq、换向和辨识激励。 */
@@ -105,8 +108,7 @@ void app_thermal_step(float dt_s) {
     s_limit_a = s_state.limit_a;
 
     /* 热 TRIP 是唯一允许卸力的例外；已锁存时不重复 raise（避免事件计数膨胀） */
-    if ((motor->protection.thermal_t_trip_c > 0.0f)
-        && (s_state.temp_c >= motor->protection.thermal_t_trip_c)
+    if ((trip > 0.0f) && (s_state.temp_c >= trip)
         && ((app_fault_get_latched() & APP_FAULT_THERMAL) == 0U)) {
         app_fault_raise(APP_FAULT_THERMAL);
     } else if (app_thermal_clear_allowed() && (app_fault_get_codes() & APP_FAULT_THERMAL)) {

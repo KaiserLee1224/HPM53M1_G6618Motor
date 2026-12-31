@@ -80,7 +80,7 @@ const _routes = <String, _Route>{
   'software.can.can_id': _Route.sprm,
   'software.can.rx_control_id': _Route.sprm,
   'software.can.tx_report_id': _Route.sprm,
-  'software.fault.actions_enable': _Route.sprm,
+  'software.fault.actions_enable': _Route.build,
   'software.fault.oc_trip_a': _Route.sprm,
   'software.fault.vbus_ov_v': _Route.sprm,
   'software.fault.vbus_uv_v': _Route.sprm,
@@ -235,7 +235,7 @@ class ParamPolicy {
     if (route == _Route.build) {
       return result(
         Retention.compiled,
-        key == 'software.storage'
+        key == 'software.storage' || key == 'software.fault.actions_enable'
             ? '启动策略由编译时配置决定。请改 G6618_cfg.yaml 并重新构建固件，在线修改不能改变启动策略。'
             : '硬件域不保存此项，重启前的 RAM 改动无法用于下次初始化。请修改固件配置并重新构建。',
       );

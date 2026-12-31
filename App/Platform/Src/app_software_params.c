@@ -60,6 +60,12 @@ int app_software_params_load(app_software_params_t* out) {
     int rc = app_param_record_load_prefix(
         APP_PARAM_KEY_SOFTWARE_PARAMS, out, APP_SOFTWARE_SPRM_BYTES, APP_SOFTWARE_PARAMS_V1_SIZE, 1U);
     out->storage = g_software_params_factory.storage;
+    /* 不允许旧 SPRM 中的全策略开关在升级后静默恢复 STOP/HOLD。 */
+    out->fault.actions_enable = g_software_params_factory.fault.actions_enable;
+    if (!(out->fault.oc_trip_a > 0.0f && out->fault.oc_trip_a <= g_software_params_factory.fault.oc_trip_a))
+        out->fault.oc_trip_a = g_software_params_factory.fault.oc_trip_a;
+    if (!out->fault.adc_stall_ms || out->fault.adc_stall_ms > g_software_params_factory.fault.adc_stall_ms)
+        out->fault.adc_stall_ms = g_software_params_factory.fault.adc_stall_ms;
     return rc;
 }
 

@@ -521,6 +521,8 @@ static void test_hardware_tuning(void) {
     uint16_t len = build_param_read(req, node);
     CHECK(transact(MP_CMD_PARAM_READ, 1U, req, len, &resp, &rlen) == MP_STATUS_OK);
     CHECK(rlen == 6U && resp[1] == MP_TYPE_U32 && u32_at(resp, 2) == 13U);
+    len = build_param_write(req, "software.fault.actions_enable", MP_TYPE_U32, 1U);
+    CHECK(transact(MP_CMD_PARAM_WRITE, 1U, req, len, &resp, &rlen) != MP_STATUS_OK);
     len = build_param_read(req, "runtime.protection.state");
     CHECK(transact(MP_CMD_PARAM_READ, 1U, req, len, &resp, &rlen) == MP_STATUS_OK);
     CHECK((u32_at(resp, 2) & (7U << 14)) == (7U << 14));

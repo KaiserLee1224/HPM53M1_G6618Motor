@@ -142,3 +142,4 @@ int app_encoder_get_rotor_snapshot(app_encoder_rotor_snapshot_t* out) {
     *out = (app_encoder_rotor_snapshot_t){.valid=true,.seq=s_mock_sequence};
     return 0;
 }
+const app_motor_params_t* app_motor_params_default(void) { return app_motor_params_current(); }

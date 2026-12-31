@@ -47,6 +47,7 @@
 #include "app_cogging_identify.h"
 #include "app_cogging_store.h"
 #include "app_motor_params.h"
+#include "app_control_lease.h"
 #include "app_software_params.h"
 #include "foc_math.h"
 
@@ -69,6 +70,7 @@ static int cmd_motor(int argc, char** argv) {
         return 0;
     }
 
+    if (argc >= 3 && !app_control_allowed(APP_OWNER_LOCAL)) return -1;
     if (strcmp(sub, "id") == 0) {
         float value;
         app_foc_current_snapshot_t snap;
@@ -315,6 +317,7 @@ static int cmd_cal_encoder(chry_shell_t* csh, const char* sub) {
         csh_printf(csh, "WARN: motor must be FREE to rotate (no load); I_cal=2A d-axis; "
                         "adaptive probe 2/4A; ~26s; any key aborts\r\n");
         /* 先启动 job（会中止旧 job），再启动校准 */
+        if (!app_control_allowed(APP_OWNER_LOCAL)) return -1;
         if (app_terminal_job_start(&s_cal_encoder_job) != 0) {
             csh_printf(csh, "FAIL: job start\r\n");
             return -1;
@@ -657,6 +660,7 @@ static app_terminal_job_t s_cal_rl_job = {
 static int cmd_cal_rl(chry_shell_t* csh, const char* sub) {
     if (!sub) {
         if (app_current_identify_is_active()) return -1;
+        if (!app_control_allowed(APP_OWNER_LOCAL)) return -1;
         if (app_terminal_job_start(&s_cal_rl_job)) return -1;
         if (app_current_identify_start()) {
             app_terminal_job_abort();
@@ -819,6 +823,7 @@ static int cal_inertia_start(chry_shell_t* csh, float current_a) {
         csh_printf(csh, "ERR: FOC must be READY/RUN (use 'foc on' first)\r\n");
         return -1;
     }
+    if (!app_control_allowed(APP_OWNER_LOCAL)) return -1;
     if (app_terminal_job_start(&s_cal_inertia_job) != 0) {
         csh_printf(csh, "FAIL: job start\r\n");
         return -1;
@@ -1025,6 +1030,7 @@ static int cal_cogging_start(chry_shell_t* csh, float speed_rad_s, uint32_t revs
         csh_printf(csh, "ERR: FOC must be READY/RUN (use 'foc on' first)\r\n");
         return -1;
     }
+    if (!app_control_allowed(APP_OWNER_LOCAL)) return -1;
     if (app_terminal_job_start(&s_cal_cogging_job) != 0) {
         csh_printf(csh, "FAIL: job start\r\n");
         return -1;

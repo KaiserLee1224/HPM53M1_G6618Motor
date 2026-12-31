@@ -59,7 +59,7 @@ motor:
   protection:
     thermal_t_lower_c: 100.0        # [℃] 热降额起点（低于此值不改变电流上限）
     thermal_t_upper_c: 130.0        # [℃] 热降额终点（此后保持 i_rated_a）
-    thermal_t_trip_c: 150.0         # [℃] 热 TRIP（0 = 关闭；唯一允许卸力的例外）
+    thermal_t_trip_c: 150.0         # [℃] 热 TRIP（运行时仅可收紧）
     thermal_tau_s: 115.0            # [s] 一阶热模型时间常数（由 10s/2s 手册点拟合）
     stall_vel_rad_s: 1.0            # [rad/s] 堵转判据：命令速度下限（轴端）
     stall_vel_floor_rad_s: 0.1      # [rad/s] 堵转判据：反馈速度上限（轴端）
@@ -145,7 +145,7 @@ software:
     tx_report_id: 0x181        # [deprecated] 旧占位：参数回报帧 CAN ID
 
   fault:
-    actions_enable: false  # false=最低保护（硬故障 TRIP，其余 WARN）；true=全策略；重启生效
+    actions_enable: false  # false=最低保护（硬故障 TRIP，其余 WARN）；true=全策略；编译期启动配置，不读取 Flash 开关
     oc_trip_a: "3 * motor.i_peak_10s_a"     # 过流阈值 [A] → 72.9
     vbus_ov_v: 36.0                         # 母线过压 [V]（24V 系统门限，1.5× 系统额定）
     vbus_uv_v: 9.0                          # 母线欠压 [V]（24V 系统门限）

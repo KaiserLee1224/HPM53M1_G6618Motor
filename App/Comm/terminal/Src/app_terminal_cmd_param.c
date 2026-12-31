@@ -168,6 +168,12 @@ static int cmd_param_set(chry_shell_t* csh, const char* name, const char* text) 
         csh_printf(csh, "ERR: unknown parameter '%s' (try 'param list')\r\n", name);
         return -1;
     }
+    if (strcmp(name, "software.fault.actions_enable") == 0 ||
+        ((strncmp(name, "software.fault.", 15) == 0 || strncmp(name, "motor.protection.", 17) == 0 ||
+          strcmp(name, "software.control.limits.i_trip_a") == 0) && !app_pid_off())) {
+        csh_printf(csh, "LOCKED: boot profile is build-only; protection edits require OFF\r\n");
+        return -1;
+    }
     if ((meta->apply == PARAM_META_APPLY_FOC_OFF)
         && (app_foc_get_state() != APP_FOC_STATE_OFF)) {
         csh_printf(
@@ -202,6 +208,8 @@ static int cmd_param_set(chry_shell_t* csh, const char* name, const char* text) 
         if (((float)value < meta->min) || ((float)value > meta->max)) {
             goto out_of_range;
         }
+        if (strcmp(name, "software.fault.adc_stall_ms") == 0
+            && value > app_software_params_default()->fault.adc_stall_ms) goto out_of_range;
         *(uint16_t*)data = (uint16_t)value;
         break;
     }
@@ -226,6 +234,10 @@ static int cmd_param_set(chry_shell_t* csh, const char* name, const char* text) 
             csh_printf(csh, "ERR: invalid float value '%s'\r\n", text);
             return -1;
         }
+        if (strcmp(name, "software.fault.oc_trip_a") == 0
+            && !(value > 0.0f && value <= app_software_params_default()->fault.oc_trip_a)) goto out_of_range;
+        if (strcmp(name, "motor.protection.thermal_t_trip_c") == 0
+            && !(value > 0.0f && value <= app_motor_params_default()->protection.thermal_t_trip_c)) goto out_of_range;
         if (!isfinite(value) || (value < meta->min) || (value > meta->max)) {
             goto out_of_range;
         }

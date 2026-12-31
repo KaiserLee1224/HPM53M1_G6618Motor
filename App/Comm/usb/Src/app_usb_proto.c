@@ -598,7 +598,18 @@ static uint16_t proto_param_write(const uint8_t *payload, uint16_t len, uint8_t 
         return proto_status_only(out, MP_STATUS_LOCKED);
     }
 
+    if (strcmp(s_name, "software.fault.actions_enable") == 0 ||
+        ((strncmp(s_name, "software.fault.", 15) == 0 || strncmp(s_name, "motor.protection.", 17) == 0 ||
+          strcmp(s_name, "software.control.limits.i_trip_a") == 0) && !app_pid_off()))
+        return proto_status_only(out, MP_STATUS_LOCKED);
     value = proto_value_as_float(meta->type, raw);
+    if ((strcmp(s_name, "software.fault.oc_trip_a") == 0 &&
+         !(value > 0.0f && value <= app_software_params_default()->fault.oc_trip_a)) ||
+        (strcmp(s_name, "software.fault.adc_stall_ms") == 0 &&
+         value > app_software_params_default()->fault.adc_stall_ms) ||
+        (strcmp(s_name, "motor.protection.thermal_t_trip_c") == 0 &&
+         !(value > 0.0f && value <= app_motor_params_default()->protection.thermal_t_trip_c)))
+        return proto_status_only(out, MP_STATUS_RANGE_ERR);
     if ((meta->type == PARAM_META_TYPE_F32) && !foc_finite(value)) {
         return proto_status_only(out, MP_STATUS_RANGE_ERR);
     }
