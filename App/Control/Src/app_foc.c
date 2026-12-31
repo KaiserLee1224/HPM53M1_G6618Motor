@@ -779,6 +779,24 @@ void app_foc_run_once(void) {
     g_foc_loop_cycles = intf_clock_get_cycle() - t0;
 }
 
+/** @brief 使能与 1 kHz 保护在同一 IO 任务；稳定等待期间不能漏掉短暂的二级过压。 */
+static bool foc_gate_check(void) {
+    app_fault_process();
+    app_fault_tick();
+    app_fault_wdog_service();
+    return s_state == APP_FOC_STATE_OFF && !s_stop_pending && !s_isr_inhibited
+           && !g_foc_fault_request && !(s_estop_request && *s_estop_request)
+           && app_fault_get_blocking_latched() == 0U && app_fault_armed_mask() == 7U;
+}
+
+int app_foc_prepare_gate(void) {
+    if (!s_initialized || s_state != APP_FOC_STATE_OFF || s_stop_pending || s_isr_inhibited
+        || g_foc_fault_request || (s_estop_request && *s_estop_request)
+        || !app_analog_signal_offsets_valid() || !app_adc_is_valid()
+        || !app_fault_ready_to_enable()) return -2;
+    return app_3phase_inverter_gate_power_on_checked(foc_gate_check);
+}
+
 int app_foc_enable(void) {
     if (app_pid_editing() || s_stop_pending)
         return -1;
@@ -843,7 +861,8 @@ int app_foc_enable(void) {
     if (app_foc_current_zero_vector() != 0) return -1;
     bool already_powered = app_3phase_inverter_gate_power_is_on();
     uint32_t before = app_adc_get_sequence();
-    if (app_3phase_inverter_gate_power_on() != 0) return -1;
+    int gate_result = app_foc_prepare_gate();
+    if (gate_result != 0) return gate_result;
     bool fresh = (already_powered || app_adc_get_sequence() != before)
                  && app_adc_is_valid() && app_fault_ready_to_enable()
                  && app_encoder_get_rotor_snapshot(&rotor) == 0 && rotor.valid

@@ -188,7 +188,7 @@ static int cmd_driver(int argc, char** argv) {
     }
 
     if (strcmp(argv[2], "on") == 0) {
-        if (app_3phase_inverter_gate_power_on() != 0) {
+        if (app_foc_prepare_gate() != 0) {
             csh_printf(csh, "ERR: gate power on rejected\r\n");
             return -1;
         }

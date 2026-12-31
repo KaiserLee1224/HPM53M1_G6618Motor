@@ -93,6 +93,13 @@ void app_3phase_inverter_disable_soft(void);
 int app_3phase_inverter_gate_power_on(void);
 
 /**
+ * @brief 在供电稳定等待中按毫秒调用检查函数（PWM 未启动）。
+ * @param check 非空时每毫秒检查一次，返回 false 立即撤销供电。
+ * @return 0 成功；-1 状态非法或供电中断；-2 检查拒绝
+ */
+int app_3phase_inverter_gate_power_on_checked(bool (*check)(void));
+
+/**
  * @brief 手动关闭 +12V 栅极供电（要求 PWM 输出未使能）
  * @return 0 成功；-1 输出已使能
  */

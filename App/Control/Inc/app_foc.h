@@ -158,6 +158,10 @@ void app_foc_isr_step(void);
 /** @brief 运行中保护零矢量提交失败，硬关桥并锁存故障。 */
 void app_foc_output_failure(void);
 
+/** @brief 仅在 OFF 下预备门驱，等待期间继续慢保护，不启动 PWM。
+ *  @return 0 成功，负数表示状态或保护拒绝。 */
+int app_foc_prepare_gate(void);
+
 /**
  * @brief 使能（OFF → READY）：检查故障/ADC/编码器/参数 → 使能逆变桥
  * @return 0 = 成功；-1 = 拒绝

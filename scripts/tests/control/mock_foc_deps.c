@@ -193,10 +193,15 @@ static uint32_t s_mock_adc_sequence;
 int g_mock_gate_fault;
 bool app_analog_signal_offsets_valid(void) { return true; }
 uint32_t app_adc_get_sequence(void) { return s_mock_adc_sequence; }
-int app_3phase_inverter_gate_power_on(void) {
+void app_fault_process(void) {}
+int app_3phase_inverter_gate_power_on_checked(bool (*check)(void)) {
     s_mock_gate_prepared = true;
     ++s_mock_adc_sequence;
     if (g_mock_gate_fault) g_mock_fault_blocking = APP_FAULT_OC_FAST_U;
+    if (!check()) {
+        s_mock_gate_prepared = false;
+        return -2;
+    }
     return 0;
 }
 uint8_t app_fault_armed_mask(void) { return 7U; }

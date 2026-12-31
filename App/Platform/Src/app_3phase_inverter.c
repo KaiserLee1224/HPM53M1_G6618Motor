@@ -95,6 +95,10 @@ void app_3phase_inverter_init(const app_3phase_inverter_cfg_t* cfg) {
 }
 
 int app_3phase_inverter_gate_power_on(void) {
+    return app_3phase_inverter_gate_power_on_checked(NULL);
+}
+
+int app_3phase_inverter_gate_power_on_checked(bool (*check)(void)) {
     if (s_enabled) {
         return -1; /* 输出使能时不允许单独改栅极供电 */
     }
@@ -103,7 +107,14 @@ int app_3phase_inverter_gate_power_on(void) {
     }
     app_gpio_set(PIN_GDRV_12V_EN, 1U);
     s_gate_power_on = true;
-    intf_clock_delay_ms(APP_3PHASE_GATE_POWER_ON_DELAY_MS);
+    for (uint32_t elapsed = 0U; elapsed < APP_3PHASE_GATE_POWER_ON_DELAY_MS; ++elapsed) {
+        intf_clock_delay_ms(1U);
+        if (!s_gate_power_on) return -1;
+        if (check != NULL && !check()) {
+            (void)app_3phase_inverter_gate_power_off();
+            return -2;
+        }
+    }
     return s_gate_power_on ? 0 : -1; /* ISR 急停撤销供电不可在等待后被覆盖 */
 }
 
