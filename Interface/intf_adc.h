@@ -342,6 +342,8 @@ void intf_adc_reset_diag_max(void);
  * @param ch 通道
  */
 void intf_adc_wdog_reenable(intf_adc_ch_t ch);
+/** @brief 读取硬件通道比较中断实际使能状态，未配置返回 false。 */
+bool intf_adc_wdog_armed(intf_adc_ch_t ch);
 
 #ifdef __cplusplus
 }

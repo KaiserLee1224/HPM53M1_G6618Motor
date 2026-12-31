@@ -394,6 +394,14 @@ int intf_adc_stop(intf_adc_ch_t ch)
 }
 
 extern void adc_wdog_reenable(uint8_t inst, uint8_t ch);
+extern bool adc_wdog_armed(uint8_t inst, uint8_t ch);
+
+/** @brief 读回对应物理通道 WDOG 中断使能位。 */
+ATTR_RAMFUNC
+bool intf_adc_wdog_armed(intf_adc_ch_t ch)
+{
+    return adc_wdog_armed(INTF_ADC_CH_INST(ch), INTF_ADC_CH_IDX(ch));
+}
 
 /** @brief 重臂 ADC 硬件 WDOG（1kHz 保护服务调用，须驻留 ILM） */
 ATTR_RAMFUNC

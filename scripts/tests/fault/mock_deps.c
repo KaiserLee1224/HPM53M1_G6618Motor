@@ -123,3 +123,4 @@ void mock_params_defaults(void) {
 /* ---- intf_sys ---- */
 uint32_t intf_sys_irq_save(void) { return 0U; }
 void intf_sys_irq_restore(uint32_t state) { (void)state; }
+bool app_adc_wdog_armed(adc_channel_t ch) { (void)ch; return true; }

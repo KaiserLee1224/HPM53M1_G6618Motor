@@ -66,7 +66,7 @@ typedef enum {
  * 以下为内部时序量（待 FOC 时序体系定义后接入 YAML，见参数管线设计 §10）
  * ============================================================================ */
 #define APP_FAULT_RMS_WINDOW_DEFAULT \
-    (250U) /* 10ms @25kHz（TBD：FOC 时序体系接入后随 pwm_freq 派生） */
+    (250U) /* 250 ms @1kHz */
 #define APP_FAULT_SETTLE_TICKS_DEFAULT (50U) /* 上电静默期（≈50ms @1kHz） */
 
 /* L1 WDOG 自动重臂（1kHz tick 计数；1ms = 1 tick）。消除 v1 spec §10 记录的
@@ -108,9 +108,13 @@ typedef struct {
  * @param cfg 故障阈值配置；NULL = 全默认
  */
 void app_fault_init(const app_fault_cfg_t* cfg);
+/** @brief 获取 U/V/W 实际布防位图。 */
+uint8_t app_fault_armed_mask(void);
+/** @brief 判断启动联锁与保护布防条件。 */
+bool app_fault_ready_to_enable(void);
 
 /**
- * @brief 25kHz 主循环：三相电流 RMS 累加
+ * @brief 1kHz 任务：三相电流 RMS 累加
  */
 void app_fault_process(void);
 
@@ -225,7 +229,7 @@ void app_fault_raise(uint32_t code);
  * 一级 `ov_v` + `ov_ms` 拍 → 按 policy（设计表为 STOP）；
  * 二级 `ov_trip_v` 单拍越限 → 直接 TRIP（无去抖，硬件风险优先）；
  * 欠压 `uv_v` + `uv_ms` 拍 → 按 policy（设计表为 STOP）。
- * 注意：二级仅在 `policy(VBUS_OV) ∈ {STOP,TRIP}` 时生效 —— 台架全 WARN 时不改变行为。
+ * 二级严重过压不随一级策略关闭。
  */
 void app_fault_set_vbus_levels(float ov_v, float ov_trip_v, float uv_v, uint16_t ov_ms,
                                uint16_t uv_ms);
@@ -251,7 +255,7 @@ void app_fault_set_derate_scale(float scale);
  * @brief 保护动作总开关（运行期；源自 software.fault.actions_enable，ILM 常驻）
  *
  * `true`  = 按 policy 表执行动作（STOP/TRIP/DERATE）；
- * `false` = 仅警告，不改写任何控制输出（台架默认；行为与 v1 逐字段一致）。
+ * `false` = 仅保留硬保护，其余默认 WARN。
  * 取代原编译期宏（`app_protect_policy.h` 已于 2026-10-27 删除）。
  */
 bool app_fault_actions_enabled(void);

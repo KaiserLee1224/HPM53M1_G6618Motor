@@ -126,6 +126,10 @@ void test_fault_wdog_ignored_during_settle(void) {
     for (int i = 0; i < 60; i++) {
         app_fault_tick();
     }
+    app_fault_wdog_service();
+    CHECK(g_mock_wdog_reenable_calls == 1);
+    extern int g_mock_wdog_reenable_last_ch;
+    CHECK(g_mock_wdog_reenable_last_ch == ADC_CH_I_U);
     app_fault_on_wdog(ADC_CH_I_V, RAW_OVER_HI, NULL);
     CHECK((app_fault_get_latched() & APP_FAULT_OC_FAST_V) != 0U);
 }

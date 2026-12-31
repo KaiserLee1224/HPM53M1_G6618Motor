@@ -496,3 +496,10 @@ void app_adc_wdog_reenable(adc_channel_t ch) {
     }
     intf_adc_wdog_reenable(INTF_ADC_CH(s_adc_map[ch].inst, s_adc_map[ch].hw_ch));
 }
+
+/** @brief 查询实际中断使能而不是配置副本。 */
+APP_ATTR_RAMFUNC
+bool app_adc_wdog_armed(adc_channel_t ch) {
+    return (unsigned)ch < ADC_CH_COUNT &&
+           intf_adc_wdog_armed(INTF_ADC_CH(s_adc_map[ch].inst, s_adc_map[ch].hw_ch));
+}

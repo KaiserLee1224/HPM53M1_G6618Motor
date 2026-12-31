@@ -301,7 +301,8 @@ static void adc_generic_isr(uint8_t inst) {
      * FOC 电流环、后处理 WDOG → 越限的停机动作要等下一拍（+33µs）才生效。
      * 本块只读状态 + 调回调，命中由上层在本拍就地执行 TRIP。 */
     /* Watchdog threshold violation */
-    uint32_t wdog_status = ADC16_INT_STS_WDOG_GET(status);
+    /* PMT 与 WDOG 共用中断，屏蔽期间不得重复投递越窗事件。 */
+    uint32_t wdog_status = ADC16_INT_STS_WDOG_GET(status & base->INT_EN);
     if (wdog_status) {
         for (uint8_t ch = 0; ch < ADC_MAX_CHANNELS; ch++) {
             if ((wdog_status & (1u << ch)) && ai->wdog.enabled[ch]) {
@@ -611,6 +612,14 @@ void adc_reset_diag_max(void)
  * WDOG re-enable helper (public for App manual re-arm)
  * ============================================================================ */
 
+ATTR_RAMFUNC
+bool adc_wdog_armed(uint8_t inst, uint8_t ch) {
+    if (inst >= INTF_ADC_INSTANCE_COUNT || ch >= ADC_MAX_CHANNELS) return false;
+    const adc_inst_t* ai = &s_adc_instances[inst];
+    return ai->initialized && ai->wdog.enabled[ch] && ((ai->base->INT_EN & (1UL << ch)) != 0U);
+}
+
+/** @brief 重新使能指定通道的硬件比较中断。 */
 ATTR_RAMFUNC
 void adc_wdog_reenable(uint8_t inst, uint8_t ch) {
     if (inst >= INTF_ADC_INSTANCE_COUNT || ch >= ADC_MAX_CHANNELS)

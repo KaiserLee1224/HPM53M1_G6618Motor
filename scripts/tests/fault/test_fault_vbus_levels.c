@@ -7,8 +7,7 @@
  *   ① 一级 OV（vbus_ov_v）连续 N 拍 → 动作 STOP（**不是** TRIP：卸转矩本身即降压）；
  *   ② 二级 OV（vbus_ov_trip_v）单拍越限 → 动作 TRIP（无去抖，硬件风险优先）；
  *   ③ UV → STOP；
- *   ④ 台架全 WARN（software.fault.actions_enable=0 的默认生效表）时二级亦不生效：
- *      41V 仍只按**一级去抖**计数告警，动作保持 WARN（行为与 v1 一致）；
+ *   ④ 最低保护保留严重过压跳闸。
  *   ⑤ STOP 在"无法软停机"状态（OFF-但桥使能 / CALIB / vtest）下由调用方降级 TRIP：
  *      以 app_fault_note_stop_rejected() 表达，动作升级为 TRIP。
  *
@@ -36,6 +35,8 @@ static void setup(void) {
 /** @brief 推进 n 拍（跳过上电静默期后由调用方自行控制） */
 static void tick_n(int n) {
     for (int i = 0; i < n; i++) {
+        extern void mock_set_sequence(uint32_t seq);
+        mock_set_sequence(app_adc_get_sequence() + 1U);
         app_fault_tick();
     }
 }
@@ -80,12 +81,19 @@ void test_fault_vbus_levels_bench_defaults(void) {
     app_fault_set_vbus_levels(36.0f, 40.0f, 9.0f, 3U, 3U);
     tick_n(60);
 
-    /* ④ 生效表全 WARN（台架保险）→ 41V 也只按一级去抖告警，动作保持 WARN */
-    mock_set_vbus_fast(41.0f);
+    mock_set_vbus_fast(37.0f);
     tick_n(3);
-    CHECK((app_fault_get_codes() & APP_FAULT_VBUS_OV) != 0U);
     CHECK(app_fault_get_action() == APP_FLT_ACT_WARN);
-    CHECK(app_fault_get_state() != APP_FAULT_STATE_FAULT);
+    CHECK(app_fault_take_stop_request() == 0U);
+    mock_set_vbus_fast(41.0f);
+    tick_n(1);
+    CHECK(app_fault_get_action() == APP_FLT_ACT_TRIP);
+    CHECK(app_fault_clear() != 0);
+    mock_set_vbus_fast(24.0f);
+    tick_n(5);
+    CHECK(app_fault_get_action() == APP_FLT_ACT_TRIP);
+    CHECK(app_fault_get_blocking_latched() & APP_FAULT_VBUS_OV);
+    CHECK(app_fault_clear() == 0);
 }
 
 void test_fault_stop_rejected_escalates(void) {

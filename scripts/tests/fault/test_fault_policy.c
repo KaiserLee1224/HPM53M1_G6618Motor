@@ -114,9 +114,13 @@ void test_fault_policy_defaults(void) {
     CHECK(app_fault_policy_default(APP_FAULT_ADC_TIMEOUT) == APP_FLT_ACT_TRIP);
     CHECK(app_fault_policy_default(APP_FAULT_ENC_READ) == APP_FLT_ACT_WARN);
     CHECK(app_fault_policy_default(APP_FAULT_OC_TRIP) == APP_FLT_ACT_TRIP);
-    /* 台架默认（actions_enable=0）：生效表全 WARN（行为与改动前逐字段一致） */
+    /* 台架默认（actions_enable=0）：仅硬保护（行为与改动前逐字段一致） */
     CHECK(!app_fault_actions_enabled());
-    CHECK(app_fault_get_policy(APP_FAULT_OC_FAST_U) == APP_FLT_ACT_WARN);
+    app_fault_set_policy(APP_FAULT_OC_FAST_U, APP_FLT_ACT_WARN);
+    CHECK(app_fault_get_policy(APP_FAULT_COMM_TIMEOUT) == APP_FLT_ACT_WARN);
+    CHECK(app_fault_get_policy(APP_FAULT_STALL) == APP_FLT_ACT_WARN);
+    CHECK(app_fault_get_policy(APP_FAULT_ADC_TIMEOUT) == APP_FLT_ACT_TRIP);
+    CHECK(app_fault_get_policy(APP_FAULT_OC_FAST_U) == APP_FLT_ACT_TRIP);
     CHECK(app_fault_get_policy(APP_FAULT_VBUS_OV) == APP_FLT_ACT_WARN);
 
     /* 无故障 → 最低级动作、无阻塞、限幅倍率 1.0 */
@@ -204,9 +208,13 @@ void test_fault_actions_enable_switch(void) {
     setup();
     clear_all();
 
-    /* 关闭（默认）：生效表全 WARN —— 只判断不动作 */
+    /* 关闭（默认）：仅硬保护 —— 只判断不动作 */
     CHECK(!app_fault_actions_enabled());
-    CHECK(app_fault_get_policy(APP_FAULT_OC_FAST_U) == APP_FLT_ACT_WARN);
+    app_fault_set_policy(APP_FAULT_OC_FAST_U, APP_FLT_ACT_WARN);
+    CHECK(app_fault_get_policy(APP_FAULT_COMM_TIMEOUT) == APP_FLT_ACT_WARN);
+    CHECK(app_fault_get_policy(APP_FAULT_STALL) == APP_FLT_ACT_WARN);
+    CHECK(app_fault_get_policy(APP_FAULT_ADC_TIMEOUT) == APP_FLT_ACT_TRIP);
+    CHECK(app_fault_get_policy(APP_FAULT_OC_FAST_U) == APP_FLT_ACT_TRIP);
 
     /* 打开总开关 → 生效表 = 设计表（取代原编译期 software.fault.actions_enable） */
     app_fault_set_actions_enable(true);
@@ -215,10 +223,20 @@ void test_fault_actions_enable_switch(void) {
     CHECK(app_fault_get_policy(APP_FAULT_VBUS_OV) == APP_FLT_ACT_STOP);
     CHECK(app_fault_get_policy(APP_FAULT_ENC_READ) == APP_FLT_ACT_WARN);
 
-    /* 再关闭 → 回到全 WARN，且不残留动作 */
+    /* 再关闭 → 回到最低保护，且不残留动作 */
     app_fault_set_actions_enable(false);
-    CHECK(app_fault_get_policy(APP_FAULT_OC_FAST_U) == APP_FLT_ACT_WARN);
+    CHECK(app_fault_get_policy(APP_FAULT_OC_FAST_U) == APP_FLT_ACT_TRIP);
     CHECK(app_fault_get_action() == APP_FLT_ACT_WARN);
+    app_fault_raise(APP_FAULT_COMM_TIMEOUT);
+    CHECK(app_fault_take_stop_request() == 0U);
+    CHECK(app_fault_get_blocking_latched() == 0U);
+    CHECK(app_fault_clear() == 0);
+    app_fault_set_actions_enable(true);
+    app_fault_raise(APP_FAULT_COMM_TIMEOUT);
+    CHECK(app_fault_take_stop_request() == APP_FAULT_COMM_TIMEOUT);
+    CHECK(app_fault_take_stop_request() == 0U);
+    app_fault_raise(APP_FAULT_ADC_TIMEOUT);
+    CHECK(app_fault_get_action() == APP_FLT_ACT_TRIP);
 }
 
 /**

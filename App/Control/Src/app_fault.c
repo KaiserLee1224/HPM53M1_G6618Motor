@@ -111,6 +111,8 @@ static app_fault_action_t s_policy[APP_FAULT_CODE_COUNT];
 static uint32_t s_action_mask; /**< 生效表中 policy ∈ {STOP,TRIP} 的码位 */
 static uint32_t s_injected;    /**< 台架注入集合（独立于 active/latched） */
 static float s_derate_scale = APP_FAULT_DERATE_SCALE_DEFAULT;
+static volatile uint32_t s_hard_latched; /**< 不可由策略降级的故障原因 */
+static bool s_config_valid;
 static bool s_actions_en; /**< 保护动作总开关（源自 software.fault.actions_enable） */
 
 static void fault_rebuild_action_mask(void); /* 前置声明：定义在后 */
@@ -118,7 +120,8 @@ static void fault_rebuild_action_mask(void); /* 前置声明：定义在后 */
 /** @brief 由 s_actions_en + 设计表重建生效表与动作掩码 */
 static void fault_reload_policy(void) {
     for (uint8_t i = 0U; i < APP_FAULT_CODE_COUNT; i++) {
-        s_policy[i] = s_actions_en ? s_policy_design[i] : APP_FLT_ACT_WARN;
+        s_policy[i] = (s_actions_en || s_policy_design[i] == APP_FLT_ACT_TRIP)
+                          ? s_policy_design[i] : APP_FLT_ACT_WARN;
     }
     fault_rebuild_action_mask();
 }
@@ -183,7 +186,7 @@ static void fault_rebuild_action_mask(void) {
     s_action_mask = mask;
 }
 
-/* RMS：三相真有效值（10ms 滑窗 @25kHz） */
+/* 1kHz 滑窗，快采样能量由积累器提供。 */
 static algo_rms_t s_rms[APP_FAULT_OC_COUNT];
 static float s_rms_buf[APP_FAULT_OC_COUNT][APP_FAULT_RMS_WINDOW_DEFAULT];
 
@@ -225,13 +228,18 @@ APP_ATTR_RAMFUNC
 static void fault_raise(uint32_t code, uint16_t oc_fast_raw) {
     uint8_t bit;
 
+    if (code == 0U) return;
+    uint32_t irq = intf_sys_irq_save();
     s_fault_ctx.active |= code;
     fault_publish(); /* 即使已锁存也同步 active 镜像（Ozone 观测变量） */
 
     if ((s_fault_ctx.latched & code) != 0U) {
+        intf_sys_irq_restore(irq);
         return;      /* 已锁存：仅维持 active */
     }
     s_fault_ctx.latched |= code;
+    if (app_fault_get_policy(code) == APP_FLT_ACT_STOP && !s_fault_ctx.stop_request)
+        s_fault_ctx.stop_request = code;
 
     for (bit = 0U; bit < APP_FAULT_EVENT_COUNT; bit++) {
         if ((code & (1UL << bit)) != 0U) {
@@ -254,6 +262,7 @@ static void fault_raise(uint32_t code, uint16_t oc_fast_raw) {
         s_fault_ctx.state = APP_FAULT_STATE_FAULT;
     }
     fault_publish();
+    intf_sys_irq_restore(irq);
 }
 
 /**
@@ -265,7 +274,11 @@ APP_ATTR_RAMFUNC
 static bool fault_conditions_ok(void) {
     app_analog_values_t v;
 
-    if (app_analog_signal_read_all(&v)) {
+    float fast = app_analog_signal_vbus_fast();
+    if (!app_analog_signal_read_all(&v) || !fault_finite(v.v_bus_v)
+        || (fault_finite(fast) && (fast > s_fault_ctx.vbus_ov_v || fast < s_fault_ctx.vbus_uv_v))
+        || s_fault_ctx.adc_stall_cnt != 0U) return false;
+    {
         if ((v.v_bus_v > s_fault_ctx.vbus_ov_v) || (v.v_bus_v < s_fault_ctx.vbus_uv_v)) {
             return false;
         }
@@ -297,6 +310,7 @@ APP_ATTR_RAMFUNC
 static void fault_reset_all(void) {
     s_fault_ctx.enc_clean_ticks = 0U;
     s_fault_ctx.enc_pinned = false;
+    s_hard_latched = 0U;
     s_fault_ctx.latched = 0U;
     s_fault_ctx.active = 0U;
     s_fault_ctx.first = 0U;
@@ -366,7 +380,11 @@ void app_fault_init(const app_fault_cfg_t* cfg) {
      * 注2：65535 = 16bit 满量程（与 app_adc 默认分辨率一致；改分辨率需同步） */
     dev_v = s_fault_ctx.oc_fast_a / hardware->current_sense.a_per_volt;
     dev_cnt = dev_v * (65535.0f / (INTF_ADC_DEFAULT_VREF_MV / 1000.0f));
-    dev = (uint32_t)(dev_cnt + 0.5f);
+    s_config_valid = fault_finite(dev_cnt) && dev_cnt >= 1.0f && dev_cnt < 32767.0f
+        && fault_finite(s_fault_ctx.vbus_uv_v) && s_fault_ctx.vbus_uv_v > 0.0f
+        && fault_finite(s_fault_ctx.vbus_ov_v) && s_fault_ctx.vbus_uv_v < s_fault_ctx.vbus_ov_v
+        && s_fault_ctx.vbus_ov_v < APP_FAULT_VBUS_OV_TRIP_V_DEFAULT;
+    dev = s_config_valid ? (uint32_t)(dev_cnt + 0.5f) : 1U;
     mid = 65535U / 2U;
     s_fault_ctx.wdog_thshd_high = (uint16_t)(((mid + dev) > 65535U) ? 65535U : (mid + dev));
     s_fault_ctx.wdog_thshd_low = (uint16_t)((dev > mid) ? 0U : (mid - dev));
@@ -382,6 +400,7 @@ void app_fault_init(const app_fault_cfg_t* cfg) {
         (void)s_rms[i].init(&s_rms[i], &rms_cfg);
     }
 
+    s_hard_latched = 0U;
     s_actions_en = (software->fault.actions_enable != 0U);
     fault_reload_policy();
     s_injected = 0U;
@@ -534,12 +553,13 @@ void app_fault_tick(void) {
     if (!fault_finite(vbus)) {
         vbus = app_analog_signal_read(ADC_CH_V_VBUS);
     }
-    /* 二级：单拍越限直接置状态；仅当该码已被授予动作时 get_action 才会升级为 TRIP */
-    s_fault_ctx.vbus_ov_trip =
-        (vbus > s_fault_ctx.vbus_ov_trip_v && app_fault_get_policy(APP_FAULT_VBUS_OV)
-                                                  >= APP_FLT_ACT_STOP)
-            ? 1U
-            : 0U;
+    /* 二级不依赖可选策略，掉回一级以下也保持至明确清错。 */
+    s_fault_ctx.vbus_ov_trip = vbus > s_fault_ctx.vbus_ov_trip_v;
+    if (s_fault_ctx.vbus_ov_trip) {
+        uint32_t irq = intf_sys_irq_save();
+        s_hard_latched |= APP_FAULT_VBUS_OV;
+        intf_sys_irq_restore(irq);
+    }
     if (vbus > s_fault_ctx.vbus_ov_v) {
         if (s_fault_ctx.vbus_ov_cnt < 0xFFFFU) {
             s_fault_ctx.vbus_ov_cnt++;
@@ -556,18 +576,11 @@ void app_fault_tick(void) {
     }
     if ((s_fault_ctx.vbus_ov_cnt >= s_fault_ctx.vbus_ov_ms) || (s_fault_ctx.vbus_ov_trip != 0U)) {
         fault_raise(APP_FAULT_VBUS_OV, 0U);
-        /* STOP 类动作不由 state 触发（state 只在 TRIP 时置 FAULT）→ 发一次边沿请求 */
-        if ((app_fault_get_action() == APP_FLT_ACT_STOP) && (s_fault_ctx.stop_request == 0U)) {
-            s_fault_ctx.stop_request = APP_FAULT_VBUS_OV;
-        }
     } else if (s_fault_ctx.vbus_ov_cnt > 0U) {
         pending = true;
     }
     if (s_fault_ctx.vbus_uv_cnt >= s_fault_ctx.vbus_uv_ms) {
         fault_raise(APP_FAULT_VBUS_UV, 0U);
-        if ((app_fault_get_action() == APP_FLT_ACT_STOP) && (s_fault_ctx.stop_request == 0U)) {
-            s_fault_ctx.stop_request = APP_FAULT_VBUS_UV;
-        }
     } else if (s_fault_ctx.vbus_uv_cnt > 0U) {
         pending = true;
     }
@@ -603,11 +616,6 @@ void app_fault_tick(void) {
     if (s_fault_ctx.adc_stall_cnt == 0U) {
         s_fault_ctx.active &= ~APP_FAULT_ADC_TIMEOUT;
     }
-    /* 停机升级位随母线条件一并清除：否则空闲期一次越限会让此后所有 STOP 永久变 TRIP */
-    if ((s_fault_ctx.vbus_ov_cnt == 0U) && (s_fault_ctx.vbus_uv_cnt == 0U)
-        && (s_fault_ctx.vbus_ov_trip == 0U)) {
-        s_fault_ctx.stop_escalated = 0U;
-    }
     for (uint8_t ch = (uint8_t)ADC_CH_I_U; ch <= (uint8_t)ADC_CH_I_W; ch++) {
         uint16_t raw = 0U;
 
@@ -639,6 +647,8 @@ void app_fault_on_wdog(adc_channel_t ch, uint16_t value, void* user) {
      * 与软件判据共用 settle_ticks（由 app_fault_tick 推进）；此时桥尚未使能，
      * 忽略不会失去任何真实保护。 */
     if (s_fault_ctx.settle_ticks < APP_FAULT_SETTLE_TICKS_DEFAULT) {
+        /* 静默期也会屏蔽物理通道；稳定后仍须重臂。 */
+        s_fault_ctx.wdog_hit[ch - ADC_CH_I_U] = 1U;
         return;
     }
     {
@@ -656,9 +666,7 @@ void app_fault_on_wdog(adc_channel_t ch, uint16_t value, void* user) {
  */
 APP_ATTR_RAMFUNC
 void app_fault_wdog_service(void) {
-    if (!s_ready) {
-        return;
-    }
+    if (!s_ready || s_fault_ctx.settle_ticks < APP_FAULT_SETTLE_TICKS_DEFAULT) return;
     for (uint8_t i = 0U; i < APP_FAULT_OC_COUNT; i++) {
         uint16_t raw = 0U;
         adc_channel_t ch = (adc_channel_t)((uint8_t)ADC_CH_I_U + i);
@@ -683,11 +691,19 @@ void app_fault_wdog_service(void) {
             fault_raise(APP_FAULT_OC_FAST_U << i, 0U);
             continue;
         }
+        uint32_t irq = intf_sys_irq_save();
         app_adc_wdog_reenable(ch);
+        if (!app_adc_wdog_armed(ch)) {
+            s_fault_ctx.wdog_locked[i] = 1U;
+            fault_raise(APP_FAULT_OC_FAST_U << i, raw);
+            intf_sys_irq_restore(irq);
+            continue;
+        }
         if (s_fault_ctx.wdog_rearm_cnt[i] < 0xFFFFU) {
             s_fault_ctx.wdog_rearm_cnt[i]++;
         }
         s_fault_ctx.wdog_hit[i] = 0U;
+        intf_sys_irq_restore(irq);
     }
 }
 
@@ -762,6 +778,8 @@ void app_fault_set_policy(uint32_t code, app_fault_action_t act) {
     if (bit == 0U) {
         return;
     }
+    if (bit != code || (unsigned)act > APP_FLT_ACT_TRIP
+        || (app_fault_policy_default(bit) == APP_FLT_ACT_TRIP && act != APP_FLT_ACT_TRIP)) return;
     s_policy[__builtin_ctz(bit)] = act;
     fault_rebuild_action_mask();
     fault_eval_state(false);
@@ -769,6 +787,7 @@ void app_fault_set_policy(uint32_t code, app_fault_action_t act) {
 
 APP_ATTR_RAMFUNC
 app_fault_action_t app_fault_get_action(void) {
+    if (s_hard_latched != 0U) return APP_FLT_ACT_TRIP;
     uint32_t soft = fault_effective_latched();
     uint32_t live = fault_effective_active();
     app_fault_action_t act = APP_FLT_ACT_WARN;
@@ -785,11 +804,6 @@ app_fault_action_t app_fault_get_action(void) {
         /* DERATE 是"条件恢复自动解除" → 依赖 active；STOP/TRIP 依赖锁存（需 fault clear） */
         if ((p == APP_FLT_ACT_DERATE) ? !in_active : !in_latched) {
             continue;
-        }
-        /* 二级母线越限：仅当该码已被授予动作（STOP/TRIP）时升级为 TRIP */
-        if (((1UL << i) == APP_FAULT_VBUS_OV) && (s_fault_ctx.vbus_ov_trip != 0U)
-            && (p >= APP_FLT_ACT_STOP)) {
-            p = APP_FLT_ACT_TRIP;
         }
         /* 受控停机不可用（调用方报告）→ 同样升为 TRIP */
         if ((s_fault_ctx.stop_escalated != 0U) && (p == APP_FLT_ACT_STOP)) {
@@ -816,7 +830,7 @@ float app_fault_get_limit_scale(void) {
     return 1.0f;
 }
 
-uint32_t app_fault_get_blocking_latched(void) { return fault_effective_latched() & s_action_mask; }
+uint32_t app_fault_get_blocking_latched(void) { return (fault_effective_latched() & s_action_mask) | s_hard_latched; }
 
 APP_ATTR_RAMFUNC /* 30kHz ISR 门控调用 */
 bool app_fault_actions_enabled(void) { return s_actions_en; }
@@ -853,9 +867,11 @@ void app_fault_set_vbus_levels(float ov_v, float ov_trip_v, float uv_v, uint16_t
 }
 
 uint32_t app_fault_take_stop_request(void) {
+    uint32_t irq = intf_sys_irq_save();
     uint32_t code = s_fault_ctx.stop_request;
 
     s_fault_ctx.stop_request = 0U;
+    intf_sys_irq_restore(irq);
     return code;
 }
 
@@ -900,8 +916,13 @@ void app_fault_raise(uint32_t code) {
         /* 30 kHz FOC 连续失去换相基准与健康计数共用同一位。
          * 即使已锁存也必须记录此来源，直到显式清故障。 */
         uint32_t bit = fault_code_bit(code);
-        if (bit == APP_FAULT_ENC_READ)
+        if (bit == APP_FAULT_ENC_READ) {
+            uint32_t irq = intf_sys_irq_save();
             s_fault_ctx.enc_pinned = true;
+            s_hard_latched |= bit;
+            s_fault_ctx.state = APP_FAULT_STATE_FAULT;
+            intf_sys_irq_restore(irq);
+        }
         fault_raise(bit, 0U);
     }
 }
@@ -941,4 +962,21 @@ void app_fault_get_wdog_raw(uint16_t* thshd_high, uint16_t* thshd_low) {
     if (thshd_low != NULL) {
         *thshd_low = s_fault_ctx.wdog_thshd_low;
     }
+}
+
+/** @brief 仅在启动检查和诊断使用，位 0..2 对应 U/V/W。 */
+uint8_t app_fault_armed_mask(void) {
+    uint8_t mask = 0U;
+    for (unsigned i = 0; i < APP_FAULT_OC_COUNT; ++i) {
+        if (!s_fault_ctx.wdog_locked[i] && !s_fault_ctx.wdog_hit[i]
+            && app_adc_wdog_armed((adc_channel_t)(ADC_CH_I_U + i))) mask |= (uint8_t)(1U << i);
+    }
+    return mask;
+}
+
+/** @brief 保护就绪不是“无历史告警”；检查实时硬件和原始信号。 */
+bool app_fault_ready_to_enable(void) {
+    return s_ready && s_config_valid && s_fault_ctx.settle_ticks >= APP_FAULT_SETTLE_TICKS_DEFAULT
+           && app_fault_get_blocking_latched() == 0U && app_fault_armed_mask() == 7U
+           && fault_conditions_ok();
 }

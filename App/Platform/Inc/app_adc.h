@@ -165,6 +165,8 @@ bool app_adc_is_canid_released(void);
  * @param ch 逻辑通道
  */
 void app_adc_wdog_reenable(adc_channel_t ch);
+/** @brief 查询逻辑通道硬件比较中断是否已启用。 */
+bool app_adc_wdog_armed(adc_channel_t ch);
 
 /**
  * @brief 全部通道是否均已产出数据
