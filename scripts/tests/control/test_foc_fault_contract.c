@@ -39,6 +39,12 @@ void test_foc_enable_blocked_only_by_action_codes(void) {
     CHECK(app_foc_enable() == 0);
     app_foc_disable();
 
+    /* 等待门驱的窗口内发生故障不得发布 READY。 */
+    extern int g_mock_gate_fault;
+    g_mock_gate_fault = 1;
+    CHECK(app_foc_enable() == -2);
+    CHECK(app_foc_get_state() == APP_FOC_STATE_OFF);
+    g_mock_gate_fault = 0;
     /* 锁存带动作码 → 拒绝 */
     g_mock_fault_blocking = APP_FAULT_VBUS_OV;
     CHECK(app_foc_enable() == -2);

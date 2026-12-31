@@ -103,7 +103,8 @@ int app_encoder_get_rotor_raw(uint16_t* raw, bool* valid, uint32_t* seq) {
 }
 
 /* ---- 逆变桥 / 故障 / 中断 / 时钟 ---- */
-int app_3phase_inverter_enable(void) { return 0; }
+static bool s_mock_gate_prepared;
+int app_3phase_inverter_enable(void) { s_mock_gate_prepared = false; return 0; }
 void app_3phase_inverter_disable(void) {}
 void app_3phase_inverter_coast(void) {}
 void app_3phase_inverter_disable_soft(void) {}
@@ -111,7 +112,7 @@ int app_3phase_inverter_release(app_3phase_id_t phase) {
     (void)phase;
     return 0;
 }
-void app_3phase_inverter_emergency_stop(void) {}
+void app_3phase_inverter_emergency_stop(void) { s_mock_gate_prepared = false; }
 
 /* 桥使能状态替身：默认"未使能"（= 正常空闲）。用例可置 1 模拟"OFF 但桥仍带电"。 */
 int g_mock_inverter_enabled;
@@ -188,4 +189,17 @@ int app_encoder_output_sample(app_encoder_rotor_snapshot_t* rotor, uint16_t* out
 }
 
 int g_mock_pid_gate_on;
-bool app_3phase_inverter_gate_power_is_on(void) { return g_mock_pid_gate_on != 0; }
+static uint32_t s_mock_adc_sequence;
+int g_mock_gate_fault;
+bool app_analog_signal_offsets_valid(void) { return true; }
+uint32_t app_adc_get_sequence(void) { return s_mock_adc_sequence; }
+int app_3phase_inverter_gate_power_on(void) {
+    s_mock_gate_prepared = true;
+    ++s_mock_adc_sequence;
+    if (g_mock_gate_fault) g_mock_fault_blocking = APP_FAULT_OC_FAST_U;
+    return 0;
+}
+uint8_t app_fault_armed_mask(void) { return 7U; }
+bool app_fault_ready_to_enable(void) { return !g_mock_fault_blocking; }
+float app_fault_vector_trip(float requested) { return requested > 0.0f ? requested : 72.9f; }
+bool app_3phase_inverter_gate_power_is_on(void) { return s_mock_gate_prepared || g_mock_pid_gate_on != 0; }

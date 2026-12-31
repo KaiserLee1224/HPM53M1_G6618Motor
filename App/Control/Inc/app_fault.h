@@ -112,6 +112,8 @@ void app_fault_init(const app_fault_cfg_t* cfg);
 uint8_t app_fault_armed_mask(void);
 /** @brief 判断启动联锁与保护布防条件。 */
 bool app_fault_ready_to_enable(void);
+/** @brief 获取 dq 矢量保护有效阈值，用户配置只能收紧。 */
+float app_fault_vector_trip(float requested_a);
 
 /**
  * @brief 1kHz 任务：三相电流 RMS 累加

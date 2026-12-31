@@ -256,6 +256,7 @@ APPLY_REBOOT = {
     "software.can.rx_control_id",
     "software.can.tx_report_id",
     # 软件：保护阈值（init 期换算为 WDOG 寄存器值/RMS 阈值）
+    "software.fault.actions_enable",
     "software.fault.oc_trip_a",
     "software.fault.vbus_ov_v",
     "software.fault.vbus_uv_v",

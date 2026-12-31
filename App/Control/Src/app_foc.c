@@ -295,7 +295,7 @@ static void app_foc_run_body(void) {
     if (s_state == APP_FOC_STATE_FAULT) {
         return;
     }
-    if (app_fault_actions_enabled() && (s_state != APP_FOC_STATE_OFF)
+    if ((s_state != APP_FOC_STATE_OFF)
         && ((app_fault_get_state() == APP_FAULT_STATE_FAULT) || (g_foc_fault_request != 0U))) {
         app_foc_current_zero_vector();
         app_3phase_inverter_emergency_stop(); /* 幂等：ISR 侧可能已执行 */
@@ -303,7 +303,7 @@ static void app_foc_run_body(void) {
         return;
     }
     /* 快速过流跳闸（电流环内置）：零矢量已由保护路径输出，此处关桥并锁存 FAULT */
-    if (app_fault_actions_enabled() && (s_state != APP_FOC_STATE_OFF) && app_foc_current_is_tripped()) {
+    if ((s_state != APP_FOC_STATE_OFF) && app_foc_current_is_tripped()) {
         app_3phase_inverter_emergency_stop();
         s_state = APP_FOC_STATE_FAULT;
         return;
@@ -469,6 +469,8 @@ void app_foc_isr_step(void) {
     }
 
     /* ISR 内即时故障门控：故障模块 FAULT / 外部 estop / 已锁存抑制 → 关桥并锁存 */
+    /* OFF 时总线故障仍锁存，但不向已断电的桥写入新的急停请求。 */
+    if (s_state == APP_FOC_STATE_OFF && !app_3phase_inverter_gate_power_is_on()) goto isr_exit;
     if (s_isr_inhibited || ((s_estop_request != NULL) && (*s_estop_request != 0U))
         || (app_fault_get_state() == APP_FAULT_STATE_FAULT)) {
         if (!s_isr_inhibited) {
@@ -486,7 +488,7 @@ void app_foc_isr_step(void) {
     /* 角度：强制角（辨识/开环）或本拍同步采样（与电流同一触发点） */
     if (s_encoder_loss_latched) {
         degraded = true; /* 包括强制角切换；只有 OFF 后重新使能才能恢复 */
-        fault = app_fault_actions_enabled();
+        fault = true;
     } else if (s_angle_src == APP_FOC_ANGLE_FORCED) {
         theta_e = foc_wrap_2pi(s_forced_theta);
     } else {
@@ -524,7 +526,7 @@ void app_foc_isr_step(void) {
                 omega_e = s_omega_held;
             } else {
                 degraded = true;
-                fault = s_encoder_loss_latched && app_fault_actions_enabled();
+                fault = s_encoder_loss_latched;
             }
         }
     }
@@ -580,8 +582,8 @@ void app_foc_isr_step(void) {
 
     if (fault) {
         app_foc_current_protect();
-        if (app_fault_actions_enabled()) {
-            app_foc_isr_emergency(); /* M1：只判断不动作（本拍零矢量回退，不停机） */
+        if (s_encoder_loss_latched || app_fault_actions_enabled()) {
+            app_foc_isr_emergency();
         }
     } else if (degraded) {
         app_foc_current_protect();   /* 本拍零矢量（无角度）；下拍重试，不停机 */
@@ -633,9 +635,7 @@ void app_foc_isr_step(void) {
             /* 快跳登记故障码（可观测 + 首故障快照）；是否关桥仍由动作层决定
              * （policy=TRIP 时 fault_raise 会置 FAULT，下一拍 ISR 门控即执行）。 */
             app_fault_raise(APP_FAULT_OC_TRIP);
-            if (app_fault_actions_enabled()) {
-                app_foc_isr_emergency();
-            }
+            app_foc_isr_emergency();
         }
         g_foc_current_snapshot.speed_out_valid = s_speed_observer_valid;
     }
@@ -690,7 +690,7 @@ isr_exit:
             /* 孤立尖峰（冷 cache/总线尾延迟）不瞬杀：连续 32 拍超限才判快路径
              * 失控（真触发风暴 = 每拍超限，streak 快速打满）。 */
             s_overrun_streak++;
-            if (app_fault_actions_enabled() && (s_overrun_streak >= APP_FOC_OVR_TRIP_STREAK)) {
+            if (s_overrun_streak >= APP_FOC_OVR_TRIP_STREAK && s_state != APP_FOC_STATE_OFF) {
                 s_isr_disabled = true;
                 app_foc_isr_emergency();
             }
@@ -795,8 +795,10 @@ int app_foc_enable(void) {
     if (s_state != APP_FOC_STATE_OFF) {
         return 0;  /* 已使能：幂等 */
     }
-    /* 仅"带动作码"（STOP/TRIP）的锁存阻塞使能；纯 WARN/DERATE 锁存不阻塞。
-     * 台架总保险 app_fault_actions_enabled()=0 时动作掩码为空 → 等同于不拦截（行为同 v1）。 */
+    /* WARN 历史不阻止使能；硬保护、布防失败、零点无效禁止带病启动。 */
+    if (!app_analog_signal_offsets_valid() || !app_fault_ready_to_enable()
+        || g_foc_fault_request || s_isr_inhibited
+        || (s_estop_request && *s_estop_request)) return -2;
     if (app_fault_get_blocking_latched() != 0U) {
         return -2;
     }
@@ -831,19 +833,19 @@ int app_foc_enable(void) {
         return -1;
     }
 
-    /* 注：app_3phase_inverter_enable() 内含 +12V 栅极供电稳定等待（约 10ms 阻塞）。
-     * 该窗口内桥处于关闭态（PWM 未启动），无电流风险；但 30kHz 环与 L2/L3 保护暂停。
-     * 与既有 V/F 启动路径同构；非阻塞桥使能为 v2 项（spec §10）。 */
-    /* 先预装零矢量再释放强制关断；整组被拒时保持桥关闭。 */
+    /* 等待门驱供电时 PWM 始终关闭，不在关中断区延时。 */
     if (app_foc_current_zero_vector() != 0) return -1;
-    /* 清除调试 inv 可能遗留的逐相强制关断（否则该相输出被屏蔽） */
-    for (uint8_t i = 0U; i < (uint8_t)APP_3PHASE_COUNT; i++) {
-        (void)app_3phase_inverter_release((app_3phase_id_t)i);
+    bool already_powered = app_3phase_inverter_gate_power_is_on();
+    uint32_t before = app_adc_get_sequence();
+    if (app_3phase_inverter_gate_power_on() != 0) return -1;
+    bool fresh = (already_powered || app_adc_get_sequence() != before)
+                 && app_adc_is_valid() && app_fault_ready_to_enable()
+                 && app_encoder_get_rotor_snapshot(&rotor) == 0 && rotor.valid
+                 && !rotor.jumped && !rotor.read_failed && rotor.age_cycles <= s_enc_max_age_cycles;
+    if (!fresh) {
+        app_3phase_inverter_emergency_stop();
+        return -2;
     }
-    if (app_3phase_inverter_enable() != 0) {
-        return -1;
-    }
-    /* 10ms 阻塞（栅极供电稳定）已在临界区之外完成；此处仅短临界区原子发布状态 */
     app_foc_current_reset();
     s_angle.reset(&s_angle);
     if (s_speed_observer_ready) {
@@ -858,8 +860,25 @@ int app_foc_enable(void) {
     {
         uint32_t st = intf_sys_irq_save();
 
-        if (s_estop_request != NULL) {
-            *s_estop_request = 0U;  /* 清除外部锁存，允许本次使能 */
+        /* 等待期间新到的故障必须优先于使能。此时门驱已经稳定，enable 不再等待。 */
+        if (s_state != APP_FOC_STATE_OFF || g_foc_fault_request || s_isr_inhibited
+            || (s_estop_request && *s_estop_request) || app_fault_get_blocking_latched()
+            || !app_3phase_inverter_gate_power_is_on() || app_fault_armed_mask() != 7U) {
+            app_3phase_inverter_emergency_stop();
+            intf_sys_irq_restore(st);
+            return -2;
+        }
+        for (unsigned i = 0U; i < APP_3PHASE_COUNT; ++i) {
+            if (app_3phase_inverter_release((app_3phase_id_t)i) != 0) {
+                app_3phase_inverter_emergency_stop();
+                intf_sys_irq_restore(st);
+                return -1;
+            }
+        }
+        if (app_3phase_inverter_enable() != 0) {
+            app_3phase_inverter_emergency_stop();
+            intf_sys_irq_restore(st);
+            return -1;
         }
         s_rotor_seq_primed = false; /* 重新建立采样序号基准 */
         s_enc_ts_valid = false;     /* 首拍不注入 dt 尖峰 */
@@ -871,7 +890,6 @@ int app_foc_enable(void) {
         s_isr_inhibited = false;
         s_isr_disabled = false;
         s_dt_valid = false;
-        g_foc_fault_request = 0U;
         s_angle_src = APP_FOC_ANGLE_ENCODER;
         s_i_d_ref = 0.0f;
         s_i_q_ref_cmd = 0.0f;

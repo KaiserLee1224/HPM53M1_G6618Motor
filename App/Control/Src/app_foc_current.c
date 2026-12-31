@@ -548,16 +548,14 @@ int app_foc_current_vtest_step_fresh(float i_u_a, float i_v_a, float i_w_a, floa
 
         /* 过流保护（与电流环一致）：|i_dq| 超限 → 跳闸停机 */
         {
-            float i_trip = software->control.limits.i_trip_a;
+            float i_trip = app_fault_vector_trip(software->control.limits.i_trip_a);
             float mag2 = (g_foc_current_snapshot.i_d_a * g_foc_current_snapshot.i_d_a)
                          + (g_foc_current_snapshot.i_q_a * g_foc_current_snapshot.i_q_a);
 
             if (foc_finite(i_trip) && (i_trip > 0.0f) && (mag2 > (i_trip * i_trip))) {
-                if (app_fault_actions_enabled()) {
-                    s_tripped = true; /* 跳闸锁存 + 停 vtest：M1 只判断不动作 */
-                    g_foc_current_snapshot.tripped = true;
-                    app_foc_current_vtest_stop();
-                }
+                s_tripped = true;
+                g_foc_current_snapshot.tripped = true;
+                app_foc_current_vtest_stop();
                 app_foc_current_protect();
                 return -1;
             }
@@ -763,9 +761,9 @@ int app_foc_current_run_fresh(float theta_e_rad, float omega_e_rad_s, float i_d_
     }
 
     /* 快速软件过流保护：|i_dq| 连续 2 拍超限 → 保护性停机（防止失控/母线跌落）。
-     * 阈值 control.limits.i_trip_a（峰值口径，0 = 关闭）。 */
+     * 阈值 control.limits.i_trip_a（峰值口径，0 = 跟随相电流快保护）。 */
     {
-        float i_trip = software->control.limits.i_trip_a;
+        float i_trip = app_fault_vector_trip(software->control.limits.i_trip_a);
 
         if (s_tripped) {
             app_foc_current_protect_reason(APP_FOC_PROT_TRIP);
@@ -776,10 +774,8 @@ int app_foc_current_run_fresh(float theta_e_rad, float omega_e_rad_s, float i_d_
             && ((in.i_d_a * in.i_d_a + in.i_q_a * in.i_q_a) > (i_trip * i_trip))) {
             s_trip_count++;
             if (s_trip_count >= 2U) {
-                if (app_fault_actions_enabled()) {
-                    s_tripped = true; /* 跳闸锁存：M1 只判断不锁存 */
-                    g_foc_current_snapshot.tripped = true;
-                }
+                s_tripped = true;
+                g_foc_current_snapshot.tripped = true;
                 app_foc_current_protect_reason(APP_FOC_PROT_TRIP);
                 app_foc_current_protect();
                 return -1;

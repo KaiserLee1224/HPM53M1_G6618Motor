@@ -30,6 +30,10 @@ void app_debug_inverter_set_output(uint8_t mask) {
     if (mask == 0U) {
         app_3phase_inverter_disable();
     } else {
+#if !defined(APP_ALLOW_RAW_BRIDGE_DEBUG) || !APP_ALLOW_RAW_BRIDGE_DEBUG
+        app_debug_printf("[DEBUG] raw bridge output disabled\r\n");
+        return;
+#endif
         (void)app_3phase_inverter_enable();
         for (uint8_t i = 0U; i < (uint8_t)APP_3PHASE_COUNT; i++) {
             if ((mask & (uint8_t)(1U << i)) != 0U) {

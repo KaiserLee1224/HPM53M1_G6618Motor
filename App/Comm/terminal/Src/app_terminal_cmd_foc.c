@@ -97,7 +97,7 @@ void app_terminal_cmd_foc_status(chry_shell_t* csh) {
                "     i_limit=%.2f A (boost/连续 × DERATE 倍率) | fault action=%s  actions=%s\r\n",
                (double)app_foc_current_get_i_limit(),
                app_terminal_cmd_fault_action_name(app_fault_get_action()),
-               app_fault_actions_enabled() ? "ON" : "OFF(仅警告)");
+               app_fault_actions_enabled() ? "ON" : "MIN(保留硬保护)");
     csh_printf(csh, "     deadtime comp: %.4f duty (%.4fV @ vbus)  vtest: uncompensated\r\n",
                (double)app_foc_current_dt_comp_duty(),
                (double)(app_foc_current_dt_comp_duty() * snap.v_bus_v));
@@ -344,38 +344,16 @@ static int cmd_foc(int argc, char** argv) {
     }
 
     if (strcmp(sub, "bench") == 0) {
-        /* 台架模式：一键关闭“自动停机”类保护（限流电源调试用；参数均为 LIVE）。
-         * 仅关停保护，不改变控制律；vsat 降转矩（非停机）保持启用。 */
-        app_software_params_t* software;
-        uint8_t on;
-
-        if (argc < 3) {
-            csh_printf(csh, "usage: foc bench <0|1>  (1=关闭自动停机保护，0=恢复)\r\n");
-            return -1;
+        if (argc != 3 || (strcmp(argv[2], "0") && strcmp(argv[2], "1"))
+            || app_foc_get_state() != APP_FOC_STATE_OFF || app_3phase_inverter_is_enabled()
+            || app_3phase_inverter_gate_power_is_on()) {
+            return app_terminal_cmd_usage(csh, "foc bench <0|1> (OFF, gates off)");
         }
-        on = (uint8_t)((argv[2][0] == '1') ? 1U : 0U);
-        software = app_software_params_mutable();
-        {
-            /* 恢复值取编译期默认（config 下 yaml），避免硬编码漂移 */
-            const app_software_params_t* defaults = app_software_params_default();
-
-            software->control.limits.i_trip_a = on ? 0.0f : defaults->control.limits.i_trip_a;
-            software->control.limits.speed_max_rad_s =
-                on ? 0.0f : defaults->control.limits.speed_max_rad_s;
-            /* 台架总开关：`bench on` = 仅警告（actions_enable=0），`bench off` = 按 policy 执行 */
-            software->fault.actions_enable =
-                on ? 0U : defaults->fault.actions_enable;
-            app_fault_set_actions_enable(software->fault.actions_enable != 0U);
-        }
-        csh_printf(
-            csh, "bench=%u: i_trip_a=%.1f A  foc_speed_max=%.0f rad/s  actions_enable=%u\r\n",
-            (unsigned)on, (double)software->control.limits.i_trip_a,
-            (double)software->control.limits.speed_max_rad_s,
-            (unsigned)software->fault.actions_enable);
-        if (on != 0U) {
-            csh_printf(
-                csh, "WARN: actions disabled (warn-only; fault protect on to enable)\r\n");
-        }
+        /* 仅切换本次策略，不再写入电流、速度或待保存参数。 */
+        app_fault_set_actions_enable(argv[2][0] == '0'
+                                     && app_software_params_current()->fault.actions_enable);
+        csh_printf(csh, "RAM profile: %s; mandatory trips remain enabled\r\n",
+                   app_fault_actions_enabled() ? "FULL" : "MIN");
         return 0;
     }
 

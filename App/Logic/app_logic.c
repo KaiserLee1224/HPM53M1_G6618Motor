@@ -241,7 +241,7 @@ void app_init(void) {
     if (app_analog_signal_calibrate_offsets() == 0) {
         app_debug_printf("[ADC] zero calibration: OK\r\n");
     } else {
-        app_debug_printf("[ADC] zero calibration: FAILED (default 1.65V in use)\r\n");
+        app_debug_printf("[ADC] zero calibration: FAILED (FOC enable locked)\r\n");
     }
 
     /* 12b. 电角度零点上电恢复（flash "FENC" 记录 → 电机运行参数；须在 app_foc_init 前）。

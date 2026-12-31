@@ -168,9 +168,7 @@ void test_foc_current_integration(void) {
         app_motor_params_mutable()->encoder.direction = 1.0f;
     }
 
-    /* 5) vtest 过流判断：M1 保护动作全关（software.fault.actions_enable=0）
-     *     —— 只判断（rc=-1 + 本拍零矢量回退 + 计数），不锁存跳闸、不停 vtest。
-     *     动作加回（开关置 1）后本组断言应恢复为：tripped==true / vtest_active==false。 */
+    /* 5) vtest 过流始终锁存，测试模式不可绕过。 */
     mock_set_current_gains(0.3f, 100.0f);
     mock_set_i_trip(5.0f);
     app_foc_current_reset();
@@ -178,8 +176,8 @@ void test_foc_current_integration(void) {
     CHECK(app_foc_current_vtest_active() == true);
     rc = app_foc_current_vtest_step_fresh(10.0f, 0.0f, 0.0f, 24.0f, 0.001f);
     CHECK(rc == -1);
-    CHECK(app_foc_current_is_tripped() == false);  /* 只判断：不锁存 */
-    CHECK(app_foc_current_vtest_active() == true); /* 只判断：不停 vtest */
+    CHECK(app_foc_current_is_tripped());
+    CHECK(!app_foc_current_vtest_active());
     CHECK_NEAR(g_mock_duty[0], 0.5f, 1e-6f); /* 本拍零矢量回退（非停机动作） */
 
     /* 6) vtest 计时按传入 dt 推进（ADC 实测 dt，与编码器样本无关） */
@@ -288,7 +286,7 @@ void test_foc_speed_observer(void) {
                 CHECK(!snap.valid);
             }
         }
-        CHECK(app_foc_isr_inhibited() == (i != 0));
+        CHECK(app_foc_isr_inhibited()); /* 连续失去换相基准不受附加策略影响 */
         g_mock_rotor_fail = 0;
         mock_advance_cycle(16000U);
         app_foc_isr_step();

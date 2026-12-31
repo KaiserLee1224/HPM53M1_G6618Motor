@@ -164,6 +164,10 @@ void app_debug_motor_rotation_toggle(void) {
         return;
     }
 
+#if !defined(APP_ALLOW_RAW_BRIDGE_DEBUG) || !APP_ALLOW_RAW_BRIDGE_DEBUG
+        app_debug_printf("[DEBUG] raw bridge output disabled\r\n");
+        return;
+#endif
     /* 防御：占空比开始每周期更新前，重新武装 ADC 触发比较器（on_modify 单次写生效），
      * 避免 PWM 影子寄存器交互导致触发点被扰动（曾观测到 228kHz 触发突发）。 */
     {

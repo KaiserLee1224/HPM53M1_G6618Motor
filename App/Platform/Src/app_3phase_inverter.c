@@ -40,7 +40,7 @@ static const hrpwm_pair_t s_phase_pair[APP_3PHASE_COUNT] = {
 #define APP_3PHASE_INVERTER_DUTY_ZERO (0.5f)
 
 static bool s_enabled;
-static bool s_gate_power_on;
+static volatile bool s_gate_power_on;
 static float s_duty[APP_3PHASE_COUNT];
 
 #define APP_3PHASE_GATE_POWER_ON_DELAY_MS (20U) /**< +12V 上电稳定等待 [ms] */
@@ -102,9 +102,9 @@ int app_3phase_inverter_gate_power_on(void) {
         return 0;
     }
     app_gpio_set(PIN_GDRV_12V_EN, 1U);
-    intf_clock_delay_ms(APP_3PHASE_GATE_POWER_ON_DELAY_MS);
     s_gate_power_on = true;
-    return 0;
+    intf_clock_delay_ms(APP_3PHASE_GATE_POWER_ON_DELAY_MS);
+    return s_gate_power_on ? 0 : -1; /* ISR 急停撤销供电不可在等待后被覆盖 */
 }
 
 int app_3phase_inverter_gate_power_off(void) {
@@ -119,6 +119,7 @@ int app_3phase_inverter_gate_power_off(void) {
     return 0;
 }
 
+APP_ATTR_RAMFUNC
 bool app_3phase_inverter_gate_power_is_on(void) { return s_gate_power_on; }
 
 int app_3phase_inverter_enable(void) {

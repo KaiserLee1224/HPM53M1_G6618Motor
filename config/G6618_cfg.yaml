@@ -145,7 +145,7 @@ software:
     tx_report_id: 0x181        # [deprecated] 旧占位：参数回报帧 CAN ID
 
   fault:
-    actions_enable: false                    # true=启用保护动作（按逐故障 policy 表，fault policy show 可见）；false=仅警告，不改写任何输出（台架默认）。APPLY_REBOOT：改后 make artifacts + 重新烧录；运行期可用 fault protect on/off 覆盖
+    actions_enable: false  # false=最低保护（硬故障 TRIP，其余 WARN）；true=全策略；重启生效
     oc_trip_a: "3 * motor.i_peak_10s_a"     # 过流阈值 [A] → 72.9
     vbus_ov_v: 36.0                         # 母线过压 [V]（24V 系统门限，1.5× 系统额定）
     vbus_uv_v: 9.0                          # 母线欠压 [V]（24V 系统门限）
@@ -226,7 +226,7 @@ software:
       i_q_boost_time_s: 2.0             # [s] 30A 满额 boost 可持续时间（I²t 归一化预算）
       i_q_boost_recover_time_s: 10.0    # [s] boost 从耗尽回满的时间
       i_q_boost_recover_ratio: 0.9      # 低于 i_q_continuous_a×该比例才回充，避免 30/24.3A 边界脉冲
-      i_trip_a: 0.0                     # 快速过流跳闸 [A]（峰值口径；0 = 关闭；连续 2 拍超限 → 零矢量+关桥+FAULT）
+      i_trip_a: 0.0                     # 快速过流跳闸 [A]（峰值口径；0 = 采用已装载的相过流上限；连续 2 拍超限 → 零矢量+关桥+FAULT）
       foc_speed_max_rad_s: 0.0          # [rad/s 电角] FOC 内部连续限速上限（0=关闭；与 motion 独立；G66-18 额定 3300rpm≈3456rad/s）
       foc_speed_limit_gain: 50.0        # [A/(rad/s)] FOC 内部连续限速增益（0=关闭；仅上限>0时生效）
       duty_max: 0.90                     # 24V空载速度试验选定；高占空比采样精度仍需波形验证

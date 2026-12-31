@@ -11,6 +11,7 @@
 
 #include "app_debug_rtt.h"
 #include "app_fault.h"
+#include "app_3phase_inverter.h"
 #include "app_foc.h"
 #include "app_terminal.h"
 
@@ -298,11 +299,17 @@ static int fault_action_parse(const char* text, app_fault_action_t* act) {
  * @brief fault policy show | <code> <warn|derate|hold|stop|trip> ；fault inject <code> on|off
  */
 int app_terminal_cmd_fault_action_cmd(chry_shell_t* csh, int argc, char** argv) {
+    bool read_only = (argc < 3) || (strcmp(argv[1], "policy") == 0 && strcmp(argv[2], "show") == 0);
+    if (!read_only && (app_foc_get_state() != APP_FOC_STATE_OFF
+        || app_3phase_inverter_is_enabled() || app_3phase_inverter_gate_power_is_on())) {
+        csh_printf(csh, "LOCKED: OFF and gate power off required\r\n");
+        return -1;
+    }
     if (strcmp(argv[1], "protect") == 0) {
         if (argc < 3) {
             csh_printf(csh, "actions=%s  (fault protect on|off)\r\n",
                        app_fault_actions_enabled() ? "ON (按 policy 执行动作)"
-                                                   : "OFF (仅警告，不改写任何输出)");
+                                                   : "MIN (hard trips armed, optional WARN)");
             return 0;
         }
         if (strcmp(argv[2], "on") == 0) {
@@ -315,7 +322,7 @@ int app_terminal_cmd_fault_action_cmd(chry_shell_t* csh, int argc, char** argv) 
         csh_printf(csh,
                    "OK: actions=%s (RAM) | oc_fast=%s oc_slow=%s vbus_ov=%s adc_tmo=%s "
                    "enc_err=%s\r\n",
-                   app_fault_actions_enabled() ? "ON" : "OFF",
+                   app_fault_actions_enabled() ? "ON" : "MIN",
                    s_action_names[(uint8_t)app_fault_get_policy(APP_FAULT_OC_FAST_U)],
                    s_action_names[(uint8_t)app_fault_get_policy(APP_FAULT_OC_SLOW_U)],
                    s_action_names[(uint8_t)app_fault_get_policy(APP_FAULT_VBUS_OV)],
@@ -348,12 +355,20 @@ int app_terminal_cmd_fault_action_cmd(chry_shell_t* csh, int argc, char** argv) 
                 return app_terminal_cmd_usage(csh, "fault policy <code> <warn|derate|hold|stop|trip>");
             }
             app_fault_set_policy(code, act);
+            if (app_fault_get_policy(code) != act) {
+                csh_printf(csh, "LOCKED: mandatory protection\r\n");
+                return -1;
+            }
             csh_printf(csh, "OK: policy 0x%08X = %s (RAM)\r\n", (unsigned)code,
                        s_action_names[(uint8_t)act]);
             return 0;
         }
     }
     /* inject */
+#if !defined(APP_ALLOW_FAULT_INJECTION) || !APP_ALLOW_FAULT_INJECTION
+    csh_printf(csh, "LOCKED: injection disabled in production\r\n");
+    return -1;
+#endif
     if (argc < 4) {
         return app_terminal_cmd_usage(csh, "fault inject <code> on|off");
     }

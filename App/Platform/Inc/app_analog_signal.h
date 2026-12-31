@@ -130,6 +130,8 @@ bool app_analog_signal_ntc_temp_c(adc_channel_t ch, float* temp_c);
  * @return 0 成功，-1 失败
  */
 int app_analog_signal_calibrate_offsets(void);
+/** @brief 三相电流零点均已完成有效标定。 */
+bool app_analog_signal_offsets_valid(void);
 
 /**
  * @brief 电流零点标定（非阻塞）：启动状态机。

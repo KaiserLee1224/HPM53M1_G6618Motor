@@ -82,6 +82,9 @@ static bool s_vbus_fast_inited;            /**< 滤波器已初始化（pwm_freq
 
 #define APP_ANALOG_CURRENT_COUNT (3U)
 
+static bool s_offsets_valid;
+bool app_analog_signal_offsets_valid(void) { return s_offsets_valid; }
+
 static float s_zero_volts[APP_ANALOG_CURRENT_COUNT];
 static float s_phys_values[ADC_CH_COUNT];
 static bool s_valid;
@@ -224,6 +227,7 @@ static float filter_step(adc_channel_t ch, float x) {
  * ============================================================================ */
 
 void app_analog_signal_init(void) {
+    s_offsets_valid = false;
     for (uint8_t i = 0U; i < APP_ANALOG_CURRENT_COUNT; i++) {
         s_zero_volts[i] = app_hardware_params_current()->current_sense.bias_v;
     }
@@ -402,6 +406,7 @@ int app_analog_signal_calibrate_start(void) {
     resolution = app_adc_get_config()->resolution;
     full_scale = (1UL << resolution) - 1UL;
 
+    s_offsets_valid = false;
     s_calib.active = true;
     s_calib.start_cycle = intf_clock_get_cycle();
     s_calib.timeout_cycles =
@@ -482,6 +487,7 @@ int app_analog_signal_calibrate_step(void) {
         s_zero_volts[i] = app_adc_code_to_volts(average);
     }
     s_calib.active = false;
+    s_offsets_valid = true;
 
     return 0;
 }

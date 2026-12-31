@@ -980,3 +980,10 @@ bool app_fault_ready_to_enable(void) {
            && app_fault_get_blocking_latched() == 0U && app_fault_armed_mask() == 7U
            && fault_conditions_ok();
 }
+
+/** @brief 旧配置中的 0 不得绕过过流保护。 */
+APP_ATTR_RAMFUNC
+float app_fault_vector_trip(float requested_a) {
+    return fault_finite(requested_a) && requested_a > 0.0f && requested_a < s_fault_ctx.oc_fast_a
+               ? requested_a : s_fault_ctx.oc_fast_a;
+}
