@@ -293,10 +293,12 @@ torque_nm = T_raw/4095    × 400 − 200     // kt × 实测 iq × 减速比，�
 ### 6.3 通信看门狗
 
 - 超时参数为 `software.fault.comm_timeout_ms`（生成器映射到 `sw->comm.comm_timeout_ms`），初始化时读取，默认 100 ms，0 禁用超时检查。
-- 本节点合法运动和状态帧（`0x11N..0x17N`）按 RX 中断时间喂狗；异节点反馈、错误 DLC、非法 magic 和非有限值不喂狗。积压批沿用首次 IRQ 时间，启用超时时，过期的给定、使能、清故障均丢弃且不回包；失能仍处理。
+- CAN 使能成功后开始等待首条运动命令。仅本节点**控制层接受**的运动命令按接收时间续期；无效帧、被拒的给定、重复 FC、FD、FE 和模式切换准备均不续期。积压批沿用首次 IRQ 时间，超时后旧给定、使能、清故障均丢弃且不回包；失能仍处理。
+- OFF / FAULT / 成功失能解除运动计时；清错不重新启动。CAN 与 USB Bulk 的运动控制权互斥，另一端仍可请求停机。切换来源请先确认 OFF。超时在最低模式只记录告警，**不能假设失联会自动停止输出**。
+- USB Bulk 使用独立 1000 ms 心跳；仅接受 USB 控制时的运动提交或专用递增心跳（PARAM_WRITE `runtime.usb.heartbeat`，u32，不入 Flash），普通查询不续期。
 - **PID 请求既不启动也不刷新运动看门狗**，查询、写入、保存及恢复均不例外。持续查询 PID 不能代替周期运动控制。
 - USB CDC 输入（含 `fault clear`）、WinUSB bulk 均不启动或刷新 CAN 看门狗。已由 CAN 接管的节点仍须按周期发送合法控制帧；切勿用 USB 流量维持运动。
-- 已启动、未挂起且间隔**超过**阈值时触发一次 `COMM_TIMEOUT`。仅当保护动作开启且该项策略为 STOP 时请求故障停机；默认 `software.fault.actions_enable=false`，只告警。
+- 已启动、未挂起且间隔**超过**阈值时触发一次 `COMM_TIMEOUT`。仅当该项策略为 STOP 时请求故障停机；默认 `software.fault.actions_enable=false`，只告警。
 - `can` 显示 `wd=idle` 或 `wd=armed`，另列 `susp`、`fired`。重新喂狗会清 `fired`，**不等于清故障锁存**。
 
 ### 6.4 每拍预算

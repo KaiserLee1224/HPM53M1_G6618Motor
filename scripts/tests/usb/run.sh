@@ -31,6 +31,7 @@ INCLUDES=(
 BASE_FLAGS=(-std=c17 -Wall -Wextra -Werror)
 
 SRC=(
+    "$ROOT/App/Control/Src/app_control_lease.c"
     "$HERE/test_main.c"
     "$HERE/test_usb_proto.c"
     "$HERE/mock_deps.c"

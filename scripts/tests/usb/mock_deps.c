@@ -129,6 +129,7 @@ int app_encoder_read_deg(app_encoder_id_t id, float *deg) {
 
 /* ---- 故障 ---- */
 
+void app_fault_raise(uint32_t code) { g_mock.fault_latched |= code; }
 uint32_t app_fault_get_codes(void) { return g_mock.fault_codes; }
 
 uint32_t app_fault_get_latched(void) { return g_mock.fault_latched; }

@@ -255,6 +255,7 @@ sdk_app_src(App/Platform/Src/app_rtos.c)
 # ============================================================================
 
 sdk_app_src(App/Control/Src/app_fault.c)
+sdk_app_src(App/Control/Src/app_control_lease.c)
 sdk_app_src(App/Control/Src/app_thermal.c)
 sdk_app_src(App/Control/Src/app_motor_params.c)
 sdk_app_src(App/Control/Src/app_foc_current.c)

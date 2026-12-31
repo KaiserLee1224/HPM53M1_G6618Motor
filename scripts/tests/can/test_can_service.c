@@ -10,6 +10,7 @@
 #include "app_pid.h"
 #include "app_can_protocol.h"
 #include "app_can_service.h"
+#include "app_control_lease.h"
 #include "app_fault.h"
 #include "app_foc.h"
 #include "app_motion.h"
@@ -99,6 +100,7 @@ void app_fault_raise(uint32_t code) { s_fault |= code; }
 bool app_fault_actions_enabled(void) { return false; }
 app_fault_action_t app_fault_get_policy(uint32_t code) { (void)code; return APP_FLT_ACT_WARN; }
 app_foc_state_t app_foc_get_state(void) { return s_foc_state; }
+bool app_foc_stop_pending(void) { return false; }
 int app_foc_enable(void) { return 0; }
 int app_foc_request_fault_stop(uint32_t code) { (void)code; return 0; }
 void app_foc_current_get_snapshot(app_foc_current_snapshot_t* out) {
@@ -160,7 +162,7 @@ void test_can_service(void) {
     s_pending = 13;
     s_irq(3, INTF_CAN_EVENT_RX_FIFO0_NEW_MSG, NULL);
     CHECK(s_pending == 9);
-    CHECK(app_can_service_watchdog_armed());
+    CHECK(!app_can_service_watchdog_armed()); /* 接收中断本身不续期 */
     CHECK(s_sent == 0);
     app_can_service_step();
     CHECK(s_sent == 8);
@@ -285,5 +287,20 @@ void test_can_service(void) {
     CHECK(stats.last_f_data[0] == 0xF3 && stats.last_f_encoder_loss);
     CHECK(stats.last_f_latched == 0U && stats.last_f_valid);
     CHECK(s_last_tx.data[3] == 0x7F && s_last_tx.data[4] == 0xF7 && s_last_tx.data[5] == 0xFF);
+    s_foc_state = APP_FOC_STATE_OFF;
+    app_can_service_step();
+    CHECK(!app_can_service_watchdog_armed());
+    s_foc_state = APP_FOC_STATE_READY;
+    app_control_accept(APP_OWNER_USB, s_now, true);
+    CHECK(!app_control_allowed(APP_OWNER_CAN));
+    CHECK(app_control_heartbeat(1U));
+    CHECK(!app_control_heartbeat(1U));
+    s_now += 480000001U;
+    app_control_lease_tick(false);
+    CHECK(app_control_expired());
+    s_foc_state = APP_FOC_STATE_OFF;
+    app_control_lease_tick(false);
+    CHECK(app_control_owner() == APP_OWNER_IDLE);
+    CHECK(!app_control_heartbeat(2U));
     app_can_deinit();
 }

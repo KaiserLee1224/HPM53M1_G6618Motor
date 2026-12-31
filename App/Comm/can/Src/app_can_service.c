@@ -15,6 +15,7 @@
 #include "app_can_pid.h"
 #include "app_can_protocol.h"
 #include "app_fault.h"
+#include "app_control_lease.h"
 #include "app_foc.h"
 #include "app_foc_current.h"
 #include "app_motion.h"
@@ -49,10 +50,7 @@ static uint16_t s_timeout_ms; /**< 0 = 禁用 */
 static uint32_t s_cycles_per_ms;
 static bool s_initialized;
 
-static volatile uint32_t s_last_control_cycles; /**< ISR 写入：最后有效控制帧 */
-static volatile bool s_wd_armed;                /**< 首个控制帧后置位 */
 static bool s_wd_suspended;
-static volatile bool s_wd_fired;
 
 static app_can_service_stats_t s_stats;
 
@@ -65,10 +63,10 @@ static uint32_t s_pid_bus_off_count;
 
 /** @brief 沿用 RX IRQ 时间，任务补取不能延长有效期。超时设为 0 时禁用。 */
 static inline bool can_expired(uint32_t age) {
-    return s_timeout_ms != 0U && age > (uint32_t)s_timeout_ms * s_cycles_per_ms;
+    return s_timeout_ms != 0U && age > (uint64_t)s_timeout_ms * s_cycles_per_ms;
 }
 
-/** @brief 在接收环前过滤异节点。只做字节门控和喂狗，解码与执行仍在任务。 */
+/** @brief 在接收环前过滤异节点。只做字节门控，解码与执行仍在任务。 */
 static bool can_rx_isr_hook(uint32_t id, const uint8_t* data, uint8_t len, uint32_t irq_cycle) {
     if (id == (APP_CAN_PID_REQUEST | s_node_id)) {
         if (s_pid_pending || len > 8U) {
@@ -87,16 +85,6 @@ static bool can_rx_isr_hook(uint32_t id, const uint8_t* data, uint8_t len, uint3
         || type == APP_CAN_DM_TYPE_FEEDBACK) {
         s_stats.foreign++;
         return false;
-    }
-    if (app_can_dm_payload_valid(type, data, len)) {
-        uint32_t now = intf_clock_get_cycle();
-        uint32_t age = now - irq_cycle;
-        /* 旧批次不可倒写更新的 CAN 控制时间。 */
-        if (!can_expired(age) && (!s_wd_armed || age <= now - s_last_control_cycles)) {
-            s_last_control_cycles = irq_cycle;
-            s_wd_armed = true;
-            s_wd_fired = false;
-        }
     }
     return true;
 }
@@ -207,7 +195,7 @@ static void can_send_feedback(void) {
 /**
  * @brief 执行一个已规划动作；拒绝只计数，不置故障
  */
-static void can_exec_action(app_can_dm_action_t action, const app_can_dm_frame_t* frame) {
+static void can_exec_action(app_can_dm_action_t action, const app_can_dm_frame_t* frame, uint32_t cycle) {
     const app_motor_params_t* motor = app_motor_params_current();
     int rc = 0;
 
@@ -290,6 +278,13 @@ static void can_exec_action(app_can_dm_action_t action, const app_can_dm_frame_t
 
     if (rc != 0) {
         s_stats.rejected++;
+    } else if (action == APP_CAN_DM_ACT_DISABLE) {
+        app_control_release();
+    } else if (action == APP_CAN_DM_ACT_ENABLE) {
+        app_control_accept(APP_OWNER_CAN, intf_clock_get_cycle(), true);
+    } else if (action == APP_CAN_DM_ACT_MIT || action == APP_CAN_DM_ACT_POSITION
+               || action == APP_CAN_DM_ACT_FORCE_POS || action == APP_CAN_DM_ACT_VELOCITY) {
+        app_control_accept(APP_OWNER_CAN, cycle, false);
     }
 }
 
@@ -335,6 +330,8 @@ static void can_process_rx(void) {
             action = APP_CAN_DM_ACT_DROP;
         }
 
+        if (action != APP_CAN_DM_ACT_CLEAR && action != APP_CAN_DM_ACT_DISABLE
+            && !app_control_allowed(APP_OWNER_CAN)) action = APP_CAN_DM_ACT_DROP;
         if (action == APP_CAN_DM_ACT_RELEASE_OUTPUT) {
             if (app_motion_prepare_mode_switch() == APP_MOTION_CMD_OK) {
                 s_stats.mode_switch++;
@@ -342,33 +339,12 @@ static void can_process_rx(void) {
                 s_stats.rejected++;
             }
         } else if (action != APP_CAN_DM_ACT_DROP) {
-            can_exec_action(action, &frame);
+            can_exec_action(action, &frame, item.irq_cycle);
         } else {
             s_stats.rejected++; /* 策略丢弃：未使能 / MIT 关闭 / 未知状态 */
         }
 
         can_send_feedback();
-    }
-}
-
-/** @brief 看门狗检查 */
-static void can_watchdog_step(void) {
-    if (s_wd_suspended || !s_wd_armed || (s_timeout_ms == 0U)) {
-        return;
-    }
-    /* 原子判定，避免 RX ISR 在取 now 与读最后时间之间喂狗造成无符号下溢。 */
-    uint32_t state = intf_sys_irq_save();
-    uint32_t elapsed = intf_clock_get_cycle() - s_last_control_cycles;
-    bool expired = can_expired(elapsed) && !s_wd_fired;
-    if (expired)
-        s_wd_fired = true;
-    intf_sys_irq_restore(state);
-    if (!expired)
-        return;
-    app_fault_raise(APP_FAULT_COMM_TIMEOUT);
-    if (app_fault_actions_enabled()
-        && (app_fault_get_policy(APP_FAULT_COMM_TIMEOUT) == APP_FLT_ACT_STOP)) {
-        (void)app_foc_request_fault_stop(APP_FAULT_COMM_TIMEOUT);
     }
 }
 
@@ -385,11 +361,9 @@ void app_can_service_init(uint8_t node_id) {
     s_cycles_per_ms = intf_clock_get_cpu_freq() / 1000U;
     s_rx_head = 0U;
     s_rx_tail = 0U;
-    s_wd_armed = false;
     s_wd_suspended = false;
-    s_wd_fired = false;
+    app_control_lease_init(s_timeout_ms);
     memset(&s_stats, 0, sizeof(s_stats));
-    s_last_control_cycles = intf_clock_get_cycle();
 
     app_can_stats_t platform;
     s_pid_bus_off_count = app_can_get_stats(&platform) == 0 ? platform.bus_off_count : 0;
@@ -444,23 +418,23 @@ void app_can_service_step(void) {
     }
     app_can_poll();
     can_process_rx();
-    can_watchdog_step();
+    app_control_lease_tick(s_wd_suspended);
     can_pid_step();
 }
 
 void app_can_service_suspend_watchdog(bool suspend) { s_wd_suspended = suspend; }
 
-bool app_can_service_watchdog_armed(void) { return s_wd_armed; }
+bool app_can_service_watchdog_armed(void) { return app_control_owner() == APP_OWNER_CAN && s_timeout_ms != 0U; }
 
 void app_can_service_get_watchdog(bool* armed, bool* suspended, bool* fired) {
     if (armed != NULL) {
-        *armed = s_wd_armed;
+        *armed = app_can_service_watchdog_armed();
     }
     if (suspended != NULL) {
         *suspended = s_wd_suspended;
     }
     if (fired != NULL) {
-        *fired = s_wd_fired;
+        *fired = app_can_service_watchdog_armed() && app_control_expired();
     }
 }
 

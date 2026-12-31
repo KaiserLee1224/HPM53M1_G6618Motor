@@ -25,6 +25,7 @@
 #include "app_analog_signal.h"
 #include "app_boot.h"
 #include "app_can_service.h"
+#include "app_control_lease.h"
 #include "app_cogging_identify.h"
 #include "app_cogging_store.h"
 #include "app_current_identify.h"
@@ -578,6 +579,12 @@ static uint16_t proto_param_write(const uint8_t *payload, uint16_t len, uint8_t 
     raw = (uint32_t) payload[pos + 1U] | ((uint32_t) payload[pos + 2U] << 8)
           | ((uint32_t) payload[pos + 3U] << 16) | ((uint32_t) payload[pos + 4U] << 24);
 
+    /* 运行时专用写入口：不进元数据或 Flash，不由状态轮询隐式触发。 */
+    if (strcmp(s_name, "runtime.usb.heartbeat") == 0) {
+        if (wire_type != MP_TYPE_U32 || len != pos + 5U || pos != sizeof("runtime.usb.heartbeat"))
+            return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        return proto_status_only(out, app_control_heartbeat(raw) ? MP_STATUS_OK : MP_STATUS_LOCKED);
+    }
     meta = app_param_meta_find(s_name);
     if (meta == NULL) {
         return proto_status_only(out, MP_STATUS_BAD_PARAM);
@@ -1399,10 +1406,23 @@ static uint16_t proto_dispatch(uint8_t cmd, const uint8_t *payload, uint16_t len
         return proto_param_reset(payload, len, out);
 
     case MP_CMD_CTRL_CMD:
-        return proto_ctrl(payload, len, out);
-
-    case MP_CMD_MOTION_EX:
-        return proto_motion_ex(payload, len, out);
+    case MP_CMD_MOTION_EX: {
+        if (!len) return proto_status_only(out, MP_STATUS_BAD_PARAM);
+        bool extended = cmd == MP_CMD_MOTION_EX;
+        uint8_t op = payload[0];
+        bool start = !extended && op == MP_CTRL_START;
+        bool stop = !extended && op == MP_CTRL_STOP;
+        bool motion = extended || op == MP_CTRL_SET_TORQUE
+                       || op == MP_CTRL_SET_SPEED || op == MP_CTRL_SET_ANGLE;
+        if ((start || motion || op == MP_CTRL_SET_MODE) && !app_control_allowed(APP_OWNER_USB))
+            return proto_status_only(out, MP_STATUS_LOCKED);
+        uint16_t size = extended ? proto_motion_ex(payload, len, out) : proto_ctrl(payload, len, out);
+        if (out[0] == MP_STATUS_OK) {
+            if (stop) app_control_release();
+            else if (start || motion) app_control_accept(APP_OWNER_USB, intf_clock_get_cycle(), start);
+        }
+        return size;
+    }
 
     case MP_CMD_BOOT_CTRL:
         return proto_boot_ctrl(payload, len, out);
