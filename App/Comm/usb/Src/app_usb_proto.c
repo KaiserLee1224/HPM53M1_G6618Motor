@@ -35,6 +35,7 @@
 #include "app_debug_rtt.h"
 #include "app_encoder.h"
 #include "app_fault.h"
+#include "app_thermal.h"
 #include "app_foc.h"
 #include "app_pid.h"
 #include "app_foc_current.h"
@@ -62,7 +63,7 @@
 
 /* 能力位（protocol_spec §6.2）：bit0=PARAM_WRITE，bit1=CONTROL，bit2=STREAM，bit3=DFU，bit4=HWT1，bit5=实际节点 ID */
 #define PROTO_CAPS (MP_CAP_PARAM_WRITE | MP_CAP_CONTROL | MP_CAP_STREAM | MP_CAP_DFU | \
-                    MP_CAP_HARDWARE_TUNING | MP_CAP_CAN_NODE_ID | MP_CAP_PID_VIEW)
+                    MP_CAP_HARDWARE_TUNING | MP_CAP_CAN_NODE_ID | MP_CAP_PID_VIEW | MP_CAP_PROTECTION)
 
 /* bulk 写一律非阻塞：本服务跑在 1kHz io 任务内，任何毫秒级阻塞都会推迟
  * 同任务的故障 tick / 终端处理。忙则丢帧（应答进 pending 重试，流直接丢）。 */
@@ -1077,7 +1078,7 @@ static uint16_t proto_tune_ctrl(const uint8_t *payload, uint16_t len, uint8_t *o
         if (motion.active || motion.calibrating || app_foc_stop_pending())
             return proto_status_only(out, MP_STATUS_BUSY);
         if ((app_foc_get_state() != APP_FOC_STATE_READY && app_foc_get_state() != APP_FOC_STATE_RUN)
-            || app_fault_get_latched() != 0U)
+            || app_fault_get_blocking_latched() != 0U || !app_control_allowed(APP_OWNER_USB))
             return proto_status_only(out, MP_STATUS_LOCKED);
     }
     if (op >= MP_TUNE_OP_APPLY && op <= MP_TUNE_OP_APPLY_SELECTED
@@ -1305,6 +1306,33 @@ static uint16_t proto_dispatch(uint8_t cmd, const uint8_t *payload, uint16_t len
         s_name[name_len] = '\0';
 
         /* 只读运行时查询，不注册为可写/可复位的配置项。 */
+        /* 专用只读字段，不占元数据索引；旧主机 FAULT_GET 长度仍为 9。 */
+        if (strncmp(s_name, "runtime.protection.", 19U) == 0) {
+            const char* key = s_name + 19;
+            uint32_t word;
+            if (strcmp(key, "state") == 0) {
+                word = (app_fault_get_blocking_latched() & 0x3fffU)
+                       | ((uint32_t)app_fault_armed_mask() << 14)
+                       | ((uint32_t)app_control_owner() << 17)
+                       | ((uint32_t)app_fault_get_action() << 19)
+                       | ((uint32_t)app_fault_actions_enabled() << 22)
+                       | ((uint32_t)app_analog_signal_offsets_valid() << 23)
+                       | ((uint32_t)app_control_expired() << 24)
+                       | ((uint32_t)app_fault_clear_reason() << 25);
+            } else if (strcmp(key, "limits") == 0) {
+                float amps = app_foc_current_get_i_limit();
+                uint32_t limit = (amps > 0.0f && amps < 655.35f) ? (uint32_t)(amps * 100.0f + 0.5f) : 0U;
+                word = limit | ((uint32_t)app_thermal_diagnostics() << 16);
+            } else if (strcmp(key, "history") == 0) {
+                word = app_fault_get_first() | (app_fault_last_event() << 16);
+            } else {
+                return proto_status_only(out, MP_STATUS_BAD_PARAM);
+            }
+            out[0] = MP_STATUS_OK;
+            out[1] = MP_TYPE_U32;
+            put_u32(&out[2], word);
+            return 6U;
+        }
         if (strcmp(s_name, "runtime.can.node_id") == 0) {
             out[0] = MP_STATUS_OK;
             out[1] = MP_TYPE_U32;

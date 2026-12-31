@@ -27,6 +27,25 @@ StatusDto makeStatus({
 );
 
 void main() {
+  test('保护诊断仅放行已确认的 WARN，未知故障和旧固件仍阻塞', () async {
+    final state = AppState.test(connected: true, status: makeStatus(faultFlags: 0x800));
+    addTearDown(state.dispose);
+    expect(state.confirmedIdle, isFalse);
+    state.capabilities = 0x80;
+    state.onParamRead = (name) async => ParamValueDto(
+      ty: 1,
+      raw: name.endsWith('.state') ? (7 << 14) | (1 << 23) : 0,
+    );
+    await state.refreshProtection();
+    expect(state.confirmedIdle, isTrue);
+    expect(state.protectionSummary, contains('UVW'));
+    state.latchedFlags = 0x801;
+    expect(state.blockingFaults, 1);
+    state.onParamRead = (_) async => throw StateError('link lost');
+    await state.refreshProtection();
+    expect(state.confirmedIdle, isFalse);
+  });
+
   test('统一 PID：CAN 后台刷新使旧草稿失效，USB 按项提交并核对保存页', () async {
     final state = AppState.test(connected: true, status: makeStatus());
     addTearDown(state.dispose);

@@ -26,6 +26,7 @@ static algo_thermal_state_t s_state;
 static float s_limit_a;
 static bool s_ready;
 static uint16_t s_ntc_flags;
+static float s_reset_temp_c;
 static uint16_t s_last_raw[2];
 static float s_unchanged_s[2];
 static bool s_hot[2];
@@ -56,8 +57,9 @@ static uint16_t thermal_sensor_flags(unsigned index, float dt, const algo_therma
 
 uint16_t app_thermal_diagnostics(void) { return s_ntc_flags; }
 
+APP_ATTR_RAMFUNC
 bool app_thermal_clear_allowed(void) {
-    return s_ready && s_state.temp_c < app_motor_params_current()->protection.thermal_t_upper_c;
+    return s_ready && s_state.temp_c < s_reset_temp_c;
 }
 
 /** @brief 由当前参数构造模型配置 */
@@ -71,6 +73,7 @@ static void thermal_build_cfg(algo_thermal_cfg_t* cfg) {
     cfg->tau_s = motor->protection.thermal_tau_s;
     cfg->t_lower_c = motor->protection.thermal_t_lower_c;
     cfg->t_upper_c = motor->protection.thermal_t_upper_c;
+    s_reset_temp_c = cfg->t_upper_c;
     cfg->i_max_a = software->i_q_continuous_a;
 }
 

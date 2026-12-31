@@ -237,7 +237,7 @@ static void test_info_golden(void) {
     CHECK(resp[2] == 0U);
     CHECK(u32_at(resp, 3)
           == (uint32_t) (MP_CAP_PARAM_WRITE | MP_CAP_CONTROL | MP_CAP_STREAM | MP_CAP_DFU |
-                          MP_CAP_HARDWARE_TUNING | MP_CAP_CAN_NODE_ID | MP_CAP_PID_VIEW));
+                          MP_CAP_HARDWARE_TUNING | MP_CAP_CAN_NODE_ID | MP_CAP_PID_VIEW | MP_CAP_PROTECTION));
     CHECK(resp[7] == 5U);
     CHECK(memcmp(&resp[8], "G6618", 5U) == 0);
 }
@@ -521,6 +521,14 @@ static void test_hardware_tuning(void) {
     uint16_t len = build_param_read(req, node);
     CHECK(transact(MP_CMD_PARAM_READ, 1U, req, len, &resp, &rlen) == MP_STATUS_OK);
     CHECK(rlen == 6U && resp[1] == MP_TYPE_U32 && u32_at(resp, 2) == 13U);
+    len = build_param_read(req, "runtime.protection.state");
+    CHECK(transact(MP_CMD_PARAM_READ, 1U, req, len, &resp, &rlen) == MP_STATUS_OK);
+    CHECK((u32_at(resp, 2) & (7U << 14)) == (7U << 14));
+    len = build_param_read(req, "runtime.protection.limits");
+    CHECK(transact(MP_CMD_PARAM_READ, 1U, req, len, &resp, &rlen) == MP_STATUS_OK);
+    CHECK(u32_at(resp, 2) == ((0x0800U << 16) | 2430U));
+    len = build_param_write(req, "runtime.usb.heartbeat", MP_TYPE_U32, 1U);
+    CHECK(transact(MP_CMD_PARAM_WRITE, 2U, req, len, &resp, &rlen) == MP_STATUS_LOCKED);
     len = build_param_write(req, node, MP_TYPE_U32, 2U);
     CHECK(transact(MP_CMD_PARAM_WRITE, 2U, req, len, &resp, &rlen) == MP_STATUS_BAD_PARAM);
     len = build_reset(req, &node, 1U);

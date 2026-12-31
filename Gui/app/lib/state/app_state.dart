@@ -291,6 +291,105 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  bool get supportsProtection => (capabilities & 0x80) != 0;
+  int? _protection;
+  int _knownFaults = 0;
+  int _limits = 0;
+  int _events = 0;
+  bool _readingProtection = false;
+  Timer? _heartbeatTimer;
+  int _heartbeat = 0;
+  bool _sendingHeartbeat = false;
+
+  // 未被此次诊断覆盖的新故障仍按阻塞处理，老固件保留原有联锁。
+  bool get hasProtection => supportsProtection && _protection != null;
+  int get blockingFaults => hasProtection
+      ? (_protection! & 0x3fff) | (deviceFaults & ~_knownFaults)
+      : deviceFaults;
+  int get clearReason => ((_protection ?? 0) >> 25) & 7;
+  bool get sensorWarning => hasProtection && _limits >> 16 != 0;
+
+  String get protectionSummary {
+    final word = _protection;
+    if (word == null) return '保护诊断未就绪';
+    final action = const ['WARN', 'DERATE', 'HOLD', 'STOP', 'TRIP'];
+    final index = (word >> 19) & 7;
+    final owner = const ['无', 'CAN', 'USB', '本地'][(word >> 17) & 3];
+    final armed = [for (var i = 0; i < 3; i++)
+      if (word & (1 << (14 + i)) != 0) 'UVW'[i]].join();
+    final why = const ['允许', '门驱仍开', '未冷却', '等待连续有效转子角', '检查电流、母线和采样'];
+    String hex(int v) => '0x${v.toRadixString(16).toUpperCase()}';
+    String sensor(int shift) {
+      final flags = (_limits >> shift) & 255;
+      if (flags == 0) return '正常';
+      return [if (flags & 1 != 0) '无效', if (flags & 2 != 0) '低轨',
+        if (flags & 4 != 0) '高轨', if (flags & 8 != 0) '温度高',
+        if (flags & 16 != 0) '码值不变', if (flags & 32 != 0) '过温'].join(' / ');
+    }
+    return '''策略  ${word & (1 << 22) != 0 ? '全策略' : '最低保护'}    动作  ${index < action.length ? action[index] : '未知'}
+控制源  $owner${word & (1 << 24) != 0 ? '（已超时）' : ''}
+WDOG 已布防  ${armed.isEmpty ? '无' : armed}    电流零点  ${word & (1 << 23) != 0 ? '有效' : '未确认'}
+当前  ${hex(status?.faultFlags ?? 0)}    锁存  ${hex(latchedFlags)}
+阻塞  ${hex(blockingFaults)}    清错  ${clearReason < why.length ? why[clearReason] : '未知'}
+首故障  ${hex(_events & 0xffff)}    最近  ${hex(_events >> 16)}
+电流上限  ${((_limits & 65535) / 100).toStringAsFixed(2)} A
+NTC0  ${sensor(16)}    NTC1  ${sensor(24)}
+最低保护下通信超时只告警，不自动停车。''';
+  }
+
+  Future<void> refreshProtection() async {
+    if (!supportsProtection || !connected || _readingProtection) return;
+    final session = sessionStart;
+    final epoch = _faultEpoch;
+    final observed = deviceFaults;
+    bool stale() => _disposed || !connected || session != sessionStart || epoch != _faultEpoch;
+    _readingProtection = true;
+    try {
+      Future<int> field(String key) async {
+        final value = await _readParam('runtime.protection.$key');
+        if (value.ty != 1 || stale()) throw StateError('无效保护快照');
+        return value.raw;
+      }
+      final limits = await field('limits');
+      final events = await field('history');
+      final word = await field('state');
+      if (stale()) return;
+      _limits = limits;
+      _events = events;
+      _knownFaults = observed;
+      _protection = word;
+      if (((word >> 17) & 3) != 2 && !motorRunning) _heartbeatTimer?.cancel();
+    } catch (_) {
+      if (!stale()) _protection = null;
+    } finally {
+      _readingProtection = false;
+    }
+  }
+
+  void _startHeartbeat() {
+    if (!supportsProtection || !connected || (_heartbeatTimer?.isActive ?? false)) return;
+    final session = sessionStart;
+    _heartbeatTimer = Timer.periodic(const Duration(milliseconds: 250), (timer) async {
+      if (_disposed || !connected || session != sessionStart || _disconnecting) {
+        timer.cancel();
+        return;
+      }
+      if (_sendingHeartbeat || firmwareBusy || stopping) return;
+      _sendingHeartbeat = true;
+      try {
+        await _writeParam('runtime.usb.heartbeat', 1, ++_heartbeat);
+      } catch (_) {
+        // 不重发运动目标；只报告心跳失败，等待下一周期。
+        if (!_disposed && connected && session == sessionStart && motorRunning) {
+          lastError = 'USB 控制心跳未确认';
+          notifyListeners();
+        }
+      } finally {
+        _sendingHeartbeat = false;
+      }
+    });
+  }
+
   bool get supportsCanNodeId => (capabilities & 0x20) != 0;
 
   Future<void> _readCanNodeId() async {
@@ -846,6 +945,7 @@ class AppState extends ChangeNotifier {
     protoMinor = 0;
     capabilities = 0;
     _canNodeId = null;
+    _protection = null;
     sessionStart = null;
     sessionUptime = null;
     attempts = 0;
@@ -1406,8 +1506,7 @@ class AppState extends ChangeNotifier {
   bool get confirmedIdle =>
       liveStatus &&
       !motorRunning &&
-      status!.faultFlags == 0 &&
-      latchedFlags == 0;
+      blockingFaults == 0;
   bool get stopping => _stopsSending != 0 || _stopRevision != null;
   bool get canUnlock =>
       motionLocked &&
@@ -1442,8 +1541,7 @@ class AppState extends ChangeNotifier {
       motorRunning &&
       !_blocked &&
       !_sendingMotion &&
-      latchedFlags == 0 &&
-      status!.faultFlags == 0;
+      blockingFaults == 0;
 
   int get deviceFaults => latchedFlags | (status?.faultFlags ?? 0);
   bool clearingFaults = false;
@@ -1452,6 +1550,7 @@ class AppState extends ChangeNotifier {
       liveStatus &&
       !motorRunning &&
       deviceFaults != 0 &&
+      clearReason == 0 &&
       !clearingFaults &&
       !firmwareBusy &&
       !stopping &&
@@ -1473,6 +1572,7 @@ class AppState extends ChangeNotifier {
       if (stale()) return null;
       _faultEpoch++;
       latchedFlags = read.$2;
+      _protection = null;
       notifyListeners();
       return read.$1 | read.$2;
     } catch (e) {
@@ -1521,7 +1621,7 @@ class AppState extends ChangeNotifier {
     if (!liveStatus && (connected || onCtrl == null)) {
       return _reject('无实时设备状态，请检查连接');
     }
-    if (latchedFlags != 0 || (status?.faultFlags ?? 0) != 0) {
+    if (blockingFaults != 0) {
       return _reject('设备故障，禁止启动');
     }
     return true;
@@ -1555,6 +1655,11 @@ class AppState extends ChangeNotifier {
           (wasConnected && (!connected || session != sessionStart)) ||
           (op != 'stop' && epoch != _motionEpoch)) {
         return false;
+      }
+      if (op == 'stop') {
+        _heartbeatTimer?.cancel();
+      } else if (const {'start', 'setSpeed', 'setAngle', 'setTorque', 'motionEx'}.contains(op)) {
+        _startHeartbeat();
       }
       _clearError();
       notifyListeners();
@@ -1868,6 +1973,7 @@ class AppState extends ChangeNotifier {
       protoMinor = 0;
       capabilities = 0;
       _canNodeId = null;
+      _protection = null;
       sessionStart = null;
       sessionUptime = null;
       attempts = 0;
@@ -1913,6 +2019,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _stopPolling() {
+    _heartbeatTimer?.cancel();
     statusTimer?.cancel();
     statusTimer = null;
   }
@@ -1936,6 +2043,8 @@ class AppState extends ChangeNotifier {
       crcErrors = stats.crcErrors.toInt();
       attempts = stats.attempts.toInt();
       if (!clearingFaults && epoch == _faultEpoch) latchedFlags = fault.$2;
+      await refreshProtection();
+      if (stale()) return;
       _markFresh(<String>[keyCrc, keyResync, keyRetry, keyFrames, keyRtt]);
       final start = sessionStart;
       if (start != null) {

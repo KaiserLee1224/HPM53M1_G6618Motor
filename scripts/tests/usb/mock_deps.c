@@ -428,3 +428,13 @@ app_pid_result_t app_pid_update(app_pid_op_t op, app_pid_source_t src,
     ++s_pid_mock.revision;
     return APP_PID_OK;
 }
+uint32_t app_fault_get_blocking_latched(void) { return g_mock.fault_latched & ~APP_FAULT_COMM_TIMEOUT; }
+uint32_t app_fault_get_first(void) { return g_mock.fault_latched; }
+uint32_t app_fault_last_event(void) { return g_mock.fault_latched; }
+uint8_t app_fault_armed_mask(void) { return 7U; }
+bool app_analog_signal_offsets_valid(void) { return true; }
+bool app_fault_actions_enabled(void) { return false; }
+app_fault_action_t app_fault_get_action(void) { return APP_FLT_ACT_WARN; }
+uint8_t app_fault_clear_reason(void) { return 0U; }
+float app_foc_current_get_i_limit(void) { return 24.3f; }
+uint16_t app_thermal_diagnostics(void) { return 0x0800U; }

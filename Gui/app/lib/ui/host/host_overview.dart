@@ -119,8 +119,8 @@ class _DriveOverview extends StatelessWidget {
     final currentIq = s?.iQ;
     final torqueEst = s?.torqueNm;
     final run = valid && state.motorRunning;
-    final fault =
-        state.latchedFlags != 0 || (state.status?.faultFlags ?? 0) != 0;
+    final fault = state.blockingFaults != 0;
+    final warning = !fault && (state.deviceFaults != 0 || state.sensorWarning);
     return HostPanel(
       index: 'A1',
       title: '驱动总览',
@@ -130,6 +130,8 @@ class _DriveOverview extends StatelessWidget {
             ? 'OFFLINE'
             : fault
             ? 'FAULT'
+            : warning
+            ? (run ? 'RUN · WARN' : 'WARN 告警')
             : !valid
             ? 'WAIT'
             : (run ? 'RUN 运行' : 'READY 待机'),
@@ -137,7 +139,7 @@ class _DriveOverview extends StatelessWidget {
             ? p.fgMute
             : fault
             ? p.stFault
-            : (run ? p.stNormal : p.stWarn),
+            : (run && !warning ? p.stNormal : p.stWarn),
         filled: true,
         icon: Icons.circle,
       ),
@@ -515,7 +517,30 @@ class _StatusWord extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              Text('故障位', style: t.body.copyWith(fontSize: 12, color: p.fgDim)),
+              if (state.hasProtection)
+                Tooltip(
+                  message: '查看保护详情',
+                  child: InkWell(
+                    onTap: () => showDialog<void>(
+                      context: context,
+                      builder: (context) => AlertDialog(
+                        title: const Text('保护与故障快照'),
+                        content: SingleChildScrollView(
+                          child: SelectableText(state.protectionSummary),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text('关闭'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    child: Text('故障位 · 详情', style: t.body.copyWith(fontSize: 12, color: p.accent)),
+                  ),
+                )
+              else
+                Text('故障位', style: t.body.copyWith(fontSize: 12, color: p.fgDim)),
               const Spacer(),
               Text(
                 sample == null && flags == 0

@@ -785,6 +785,19 @@ uint16_t app_fault_get_wdog_rearm_count(uint8_t phase) {
     return s_fault_ctx.wdog_rearm_cnt[phase];
 }
 
+/** @brief 诊断与实际执行共用同一恢复判据；执行时仍在临界区重新检查。 */
+APP_ATTR_RAMFUNC
+uint8_t app_fault_clear_reason(void) {
+    if (!s_ready) return 4U;
+    uint32_t blocking = app_fault_get_blocking_latched();
+    if (blocking && (app_3phase_inverter_is_enabled() || app_3phase_inverter_gate_power_is_on()))
+        return 1U;
+    if ((blocking & APP_FAULT_THERMAL) && !app_thermal_clear_allowed()) return 2U;
+    if ((s_hard_latched & APP_FAULT_ENC_READ) && s_recovery_ticks < APP_FAULT_ENC_CLEAN_TICKS)
+        return 3U;
+    return fault_conditions_ok() ? 0U : 4U;
+}
+
 APP_ATTR_RAMFUNC
 int app_fault_clear(void) {
     uint32_t mstatus;
@@ -799,11 +812,7 @@ int app_fault_clear(void) {
      *  不重开 MIE），故 ISR 一旦进入即运行至完成；但"复检 → 复位"之间仍可能被
      *  WDOG 的 ISR 插入（视为独立事件），因此仍需关中断保护。 */
     mstatus = intf_sys_irq_save();
-    uint32_t blocking = app_fault_get_blocking_latched();
-    ok = (!blocking || (!app_3phase_inverter_is_enabled() && !app_3phase_inverter_gate_power_is_on()))
-         && (!(blocking & APP_FAULT_THERMAL) || app_thermal_clear_allowed())
-         && (!(s_hard_latched & APP_FAULT_ENC_READ) || s_recovery_ticks >= APP_FAULT_ENC_CLEAN_TICKS)
-         && fault_conditions_ok();
+    ok = app_fault_clear_reason() == 0U;
     if (ok) {
         fault_reset_all();
     }

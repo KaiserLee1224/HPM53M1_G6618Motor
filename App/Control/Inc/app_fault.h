@@ -148,6 +148,8 @@ void app_fault_on_wdog(adc_channel_t ch, uint16_t value, void* user);
  * @return 0 = 已清除；-1 = 条件未恢复/未初始化
  */
 int app_fault_clear(void);
+/** @brief 只读清错联锁：0=允许，1=功率级，2=热态，3=换相，4=电流/电压/采样。 */
+uint8_t app_fault_clear_reason(void);
 
 /**
  * @brief 当前故障状态机状态
