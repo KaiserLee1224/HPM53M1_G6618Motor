@@ -93,8 +93,7 @@ typedef struct {
 static app_fault_ctx_t s_fault_ctx;
 static bool s_ready;
 
-/* 逐故障动作策略（2026-10-27 v2）。设计表 = 出厂意图；生效表 = 设计表或全 WARN
- * （台架默认 software.fault.actions_enable=0 时全部退为 WARN，行为与 v1 逐字段一致）。 */
+/* 完整设计策略；最低档只保留必要 TRIP，其余默认 WARN。 */
 static const app_fault_action_t s_policy_design[APP_FAULT_CODE_COUNT] = {
     APP_FLT_ACT_TRIP,   /* 0  OC_FAST_U  —— 硬件级瞬态，不由控制链仲裁 */
     APP_FLT_ACT_TRIP,   /* 1  OC_FAST_V */
@@ -122,7 +121,7 @@ static volatile float s_phase_sum[3];
 static volatile uint32_t s_phase_count;
 static float s_phase_energy;
 static uint16_t s_recovery_ticks;
-static bool s_actions_en; /**< 保护动作总开关（源自 software.fault.actions_enable） */
+static bool s_actions_en; /**< 附加保护策略开关（源自 software.fault.actions_enable） */
 
 static void fault_rebuild_action_mask(void); /* 前置声明：定义在后 */
 

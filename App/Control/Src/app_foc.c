@@ -632,10 +632,8 @@ void app_foc_isr_step(void) {
                            theta_e, omega_e, s_i_d_ref, iq_ref, i_u, i_v, i_w, v_bus, NULL, NULL)
                     == 0;
         }
-        /* 过流跳闸（电流环或 vtest 内置）→ M1：只判断不动作 */
+        /* 电流环和 vtest 快跳不允许通过诊断模式降级。 */
         if (app_foc_current_is_tripped()) {
-            /* 快跳登记故障码（可观测 + 首故障快照）；是否关桥仍由动作层决定
-             * （policy=TRIP 时 fault_raise 会置 FAULT，下一拍 ISR 门控即执行）。 */
             app_fault_raise(APP_FAULT_OC_TRIP);
             app_foc_isr_emergency();
         }
