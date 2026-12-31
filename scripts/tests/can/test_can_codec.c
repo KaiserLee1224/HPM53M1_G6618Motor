@@ -229,15 +229,24 @@ void test_can_dm_scaling(void) {
     }
 }
 
-/* MIT t_ff 与反馈 T 的量程分离：t_ff 保持 ±10 Nm，反馈 T 用 ±200 Nm */
+/* MIT t_ff 与反馈 T 的量程分离：默认同为 ±200 Nm，字段独立 */
 void test_can_dm_torque_scale_split(void) {
     const uint8_t t_max[8] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0F, 0xFF};
     app_can_dm_frame_t f;
     uint8_t out[8] = {0};
 
-    /* MIT t_ff 满码仍解出 +10 Nm（DM 兼容） */
+    /* MIT t_ff 满码 +200 Nm，两个中点码均无前馈 */
     CHECK(app_can_dm_decode(0x110U, t_max, 8U, 0U, NULL, &f) == 0);
-    CHECK_NEAR(f.t_ff_nm, 10.0f, 1e-3f);
+    CHECK_NEAR(f.t_ff_nm, 200.0f, 1e-3f);
+    uint8_t mit[8] = {0};
+    const uint16_t codes[] = {0U, 1024U, 2047U, 2048U, 3071U};
+    const float expected[] = {-200.0f, -99.97558f, 0.0f, 0.0f, 99.97558f};
+    for (unsigned i = 0; i < 5U; ++i) {
+        mit[6] = (uint8_t)(codes[i] >> 8);
+        mit[7] = (uint8_t)codes[i];
+        CHECK(app_can_dm_decode(0x110U, mit, 8U, 0U, NULL, &f) == 0);
+        CHECK_NEAR(f.t_ff_nm, expected[i], 1e-3f);
+    }
 
     /* 反馈 T 满量程 ±200 Nm */
     CHECK(app_can_dm_encode_feedback(out, 0U, 1U, 0.0f, 0.0f, 200.0f, 0U, 0U, NULL) == 8U);

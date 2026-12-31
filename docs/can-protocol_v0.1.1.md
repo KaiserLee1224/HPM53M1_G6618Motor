@@ -1,5 +1,7 @@
 # G6618 电机控制协议 v0.1.1 与 CAN PID v1 扩展
 
+> **不兼容变更（fw334 之后的 MIT-200 版本）**：发送端与驱动必须同时切换至 ±200 N·m。旧 ±10 主机发送的非零前馈可能被放大 20 倍；没有在线量程协商，不可混用或回放旧帧。此为协议量程，不是放开实际电流/转矩限制。
+
 > **运动控制**：[ID 分配](#12-id-分配) · [使能与失能](#3-状态帧) · [反馈 ERR](#51-err-码) · [看门狗](#63-通信看门狗) · [节点 0 报文](#9-控制帧速查与-pid-调参)
 >
 > **三环 PID**：[读写示例](#can-pid) · [帧格式与 OP](#92-帧格式与操作码) · [九项增益](#93-参数白名单与掩码) · [重试与取消](#94-事务重试与取消) · [状态与错误码](#95-状态字与错误码) · [节点 4 排障](#96-节点-4-无写入复测) · [保存与恢复](#97-存储与恢复) · [工具与验收](#98-离线工具与台架验收)
@@ -71,7 +73,7 @@ id = 0x100 | (type << 4) | node          // type 取值见下表
   兼容 DM 手册，DM 主机可以直接发。
 - **反馈 T 的量程是本电机扩展的 ±200 Nm**，不是 DM 的 ±10 Nm。DM 主机读取反馈转矩时
   必须把 `T_MAX` 改成 200，否则会把 100 Nm 读成约 5 Nm。
-- **MIT 的 `t_ff` 仍保持 DM 的 ±10 Nm**，因此 DM 主机的控制输入不受影响。
+- **MIT 的 `t_ff` 同样采用 ±200 Nm**，控制端编码必须同步更新。
 - 位置/速度反馈仍用 DM 的 ±12.5 rad / ±30 rad/s。
 
 ---
@@ -128,7 +130,7 @@ id = 0x100 | (type << 4) | node          // type 取值见下表
 
 此处的 `kp` / `kd` 是 MIT 运动给定的刚度与阻尼，**不修改内部三环 PID**。内部调参见 §9.1。
 
-线缆定标：`P_MAX=12.5 rad`、`V_MAX=30 rad/s`、`T_MAX=10 Nm`（MIT t_ff）、`KP_MAX=500`、`KD_MAX=5`。
+线缆定标：`P_MAX=12.5 rad`、`V_MAX=30 rad/s`、`T_MAX=200 Nm`（MIT t_ff）、`KP_MAX=500`、`KD_MAX=5`。
 反馈 T 使用独立量程 `T_FB_MAX=200 Nm`（见 §5）。
 
 | 位 | 字段 |
@@ -146,7 +148,7 @@ p_des = raw/65535 × 25 − 12.5          [rad]    输出轴
 v_des = raw/4095  × 60 − 30            [rad/s]  输出轴
 kp    = raw/4095  × 500                 [Nm/rad]
 kd    = raw/4095  × 5                   [Nm/(rad/s)]
-t_ff  = raw/4095  × 20 − 10             [Nm]
+t_ff  = raw/4095  × 400 − 200           [Nm]（0x7FF 和 0x800 均解作零；0x000/0xFFF 为 −200/+200）
 ```
 
 行为：
@@ -313,7 +315,7 @@ torque_nm = T_raw/4095    × 400 − 200     // kt × 实测 iq × 减速比，�
 | :--- | :--- | :--- |
 | 位置 | ±12.5 rad | 单圈 `[-π, π)` |
 | 速度 | MIT 与反馈 ±30 rad/s；其他模式见 §4 | `motion_speed_limit_rad_s=0`（不限）；FOC 内部限速 0（关闭） |
-| 转矩 | MIT t_ff ±10 Nm；反馈 T ±200 Nm | `motion_iq_max_a=30 A`、连续 24.3 A、boost 30 A/2 s |
+| 转矩 | MIT t_ff ±200 Nm；反馈 T ±200 Nm | `motion_iq_max_a=30 A`、连续 24.3 A、boost 30 A/2 s |
 | MIT Kp | 0..500 | ≤100（输入增益钳位；超出 CAN 静默钳位、终端拒绝） |
 | MIT Kd | 0..5 | ≤5.0（输入增益钳位；线缆满量程） |
 | MIT 位置误差 | — | ≤90°（与电流限幅共同决定输出转矩） |
@@ -736,7 +738,7 @@ namespace dm_can {
 
 constexpr float kPMax   = 12.5f;
 constexpr float kVMax   = 30.0f;
-constexpr float kTFFMax = 10.0f;  // MIT t_ff
+constexpr float kTFFMax = 200.0f;  // MIT t_ff
 constexpr float kTFbMax = 200.0f; // 反馈 T
 constexpr float kKpMax  = 500.0f;
 constexpr float kKdMax  = 5.0f;
@@ -907,7 +909,7 @@ data[0] = 0xFC;
 //        fb.err, fb.pos_rad, fb.vel_rad_s, fb.torque_nm, fb.t_mos_c);
 ```
 
-> MIT `t_ff` 用 `kTFFMax=10`，反馈 T 用 `kTFbMax=200`。
+> MIT `t_ff` 用 `kTFFMax=200`，反馈 T 用 `kTFbMax=200`。
 
 ---
 
@@ -923,4 +925,4 @@ data[0] = 0xFC;
 8. **CAN 参数访问范围**：仅 PID v1 扩展开放三环九项增益，不提供通用参数写入、标定或升级。其他参数和标定走 CDC 终端或 USB bulk；升级通过引导程序的 DFU 接口。
 9. **输出编码器持续故障**：反馈无效时按 §5.1 的优先级报错，并可能拒绝运动命令。
 10. **反馈 T 刻度 ±200 Nm**：与 DM 的 ±10 Nm 不同；DM 主机读取反馈转矩需改常量，
-    控制输入（MIT t_ff 仍 ±10 Nm）不受影响。
+    控制输入 MIT t_ff 也必须采用 ±200 Nm（约 0.09768 Nm/LSB）。

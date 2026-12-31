@@ -11,7 +11,7 @@
  *
  * 载荷格式按 DM 手册（大端位序、float32 小端）；线缆定标为编译期契约：
  * P_MAX=12.5 rad、V_MAX=30 rad/s、KP_MAX=500、KD_MAX=5；
- * MIT t_ff 保持 DM 的 ±10 Nm，反馈 T 使用本电机全量程 ±200 Nm。
+ * MIT t_ff 与反馈 T 均为 ±200 Nm；主机须同步升级。
  * 这些是**线缆契约**，不是本机能力上限；本机限幅仍在 motion/FOC 层。
  *
  * 职责边界：本模块只做字节 ↔ 物理量转换，不读参数单例、不驱动外设、不做策略。
@@ -55,7 +55,7 @@ extern "C" {
 /** @brief 线缆定标：控制帧与 DM 手册一致；反馈转矩为本电机扩展量程 */
 #define APP_CAN_DM_P_MAX_RAD   (12.5f)
 #define APP_CAN_DM_V_MAX_RAD_S (30.0f)
-#define APP_CAN_DM_T_MAX_NM    (10.0f)  /**< MIT t_ff 线缆（DM 兼容） */
+#define APP_CAN_DM_T_MAX_NM    (200.0f) /**< MIT t_ff 线缆（G6618） */
 #define APP_CAN_DM_T_FB_MAX_NM (200.0f) /**< 反馈 T 线缆（覆盖 30 A→175.5 Nm，留裕量） */
 #define APP_CAN_DM_KP_MAX      (500.0f)
 #define APP_CAN_DM_KD_MAX      (5.0f)
@@ -95,9 +95,7 @@ typedef struct {
 /**
  * @brief 线缆定标集合（便于主机测试用不同量程）
  *
- * t_ff_max_nm 与 t_fb_max_nm 刻意分离：MIT 前馈保持 DM 的 ±10 Nm，
- * 反馈 T 用本电机全量程 ±200 Nm。这样 DM 主机的 MIT 控制输入仍兼容，
- * 只有读取反馈转矩的主机需要改常量。
+ * 输入与反馈独立配置，默认均为 ±200 Nm。
  */
 typedef struct {
     float p_max_rad;   /**< 位置半量程 [rad] */
@@ -153,7 +151,7 @@ int app_can_dm_decode(uint32_t id, const uint8_t* data, uint8_t len, uint8_t nod
  *
  * D0=(ERR<<4)|node；POS 16 位；VEL 12 位；T 12 位；D6=T_MOS；D7=T_Rotor。
  * POS/VEL/T 按线缆定标截断（不四舍五入），越界饱和。
- * 反馈 T 使用 `scale->t_fb_max_nm`（默认 ±200 Nm），与 MIT t_ff 的 ±10 Nm 分离。
+ * 反馈 T 使用 `scale->t_fb_max_nm`（默认 ±200 Nm），与 MIT t_ff 分开配置。
  *
  * @return 8（固定长度）；参数非法返回 0
  */

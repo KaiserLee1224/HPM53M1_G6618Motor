@@ -166,7 +166,10 @@ int app_can_dm_decode(uint32_t id, const uint8_t* data, uint8_t len, uint8_t nod
         out->v_des_rad_s = app_can_dm_uint_to_float(v_raw, -sc->v_max_rad_s, sc->v_max_rad_s, 12U);
         out->kp = app_can_dm_uint_to_float(kp_raw, 0.0f, sc->kp_max, 12U);
         out->kd = app_can_dm_uint_to_float(kd_raw, 0.0f, sc->kd_max, 12U);
-        out->t_ff_nm = app_can_dm_uint_to_float(t_raw, -sc->t_ff_max_nm, sc->t_ff_max_nm, 12U);
+        /* 12 位对称编码没有精确零点；截断和四舍五入的零指令均不得引入偏置。 */
+        out->t_ff_nm = (t_raw == 2047U || t_raw == 2048U)
+                           ? 0.0f
+                           : app_can_dm_uint_to_float(t_raw, -sc->t_ff_max_nm, sc->t_ff_max_nm, 12U);
         return 0;
     }
     case APP_CAN_DM_TYPE_POS_VEL: {
