@@ -21,7 +21,8 @@ def digest(path):
 def verify_desktop_metadata(manifest, config):
     release, image = version()
     header = manifest.decode("utf-8-sig").splitlines()
-    if not header[0].endswith(f" v{release}") or f"fw{image}" not in header[1].split():
+    titles = (f"AliceDynamic_G6618 v{release}", f"AliceDynamic_G6618 Host Portable v{release}")
+    if len(header) < 2 or header[0] not in titles or f"fw{image}" not in header[1].split():
         raise ValueError("Desktop VERSION.txt differs from the OTA build")
     if config.replace(b"\r\n", b"\n") != Path("config/G6618_cfg.yaml").read_bytes().replace(b"\r\n", b"\n"):
         raise ValueError("Desktop defaults mismatch")
@@ -29,10 +30,12 @@ def verify_desktop_metadata(manifest, config):
 
 def validate_windows(path, ota):
     with zipfile.ZipFile(path) as bundle:
+        if "g6618_gui.exe" in bundle.namelist():
+            raise ValueError("Stale Windows executable in package")
         bad = bundle.testzip()
         if bad:
             raise ValueError(f"Bad ZIP entry: {bad}")
-        for name in ["g6618_gui.exe", "gui_frb.dll", "flutter_windows.dll", "data/app.so",
+        for name in ["AliceDynamic_G6618.exe", "gui_frb.dll", "flutter_windows.dll", "data/app.so",
                      "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"]:
             if bundle.getinfo(name).file_size == 0:
                 raise ValueError(f"Empty file: {name}")
@@ -44,7 +47,7 @@ def validate_windows(path, ota):
 def validate_linux(path, ota):
     name = path.name.removesuffix(".tar.gz")
     with tarfile.open(path, "r:gz") as bundle:
-        for entry in ["Alice_Dynamic", "g6618_gui", "lib/libgui_frb.so", "lib/libflutter_linux_gtk.so", "lib/libapp.so"]:
+        for entry in ["AliceDynamic_G6618", "AliceDynamic_G6618.native", "lib/libgui_frb.so", "lib/libflutter_linux_gtk.so", "lib/libapp.so"]:
             item = bundle.getmember(f"{name}/{entry}")
             if not item.size or ("/" not in entry and not item.mode & 0o111):
                 raise ValueError(f"Empty or not executable: {entry}")
@@ -61,7 +64,7 @@ def main():
     fw = root / "firmware"
     checked = verify_export(fw, image)
     prefix = f"v{release}_fw{image}"
-    host = f"Alice_Dynamic_{prefix}"
+    host = f"AliceDynamic_G6618_{prefix}"
     device = f"G6618_{prefix}"
     ota = (fw / "g6618_firmware.ota").read_bytes()
     windows = root / "Windows" / f"{host}_Windows_x64.zip"
@@ -77,10 +80,15 @@ def main():
     (output / f"{device}.ota").write_bytes(ota)
     boot = fw / "bootloader.bin"
     debug = fw / "HPM53M1_G6618Motor.elf"
-    elf = debug.read_bytes()
-    if not boot.stat().st_size or not elf.startswith(b"\x7fELF") or not all(
-            section in elf for section in (b".debug_info", b".debug_line", b".symtab")):
-        raise ValueError("Missing bootloader or standalone ELF debug sections")
+    if not boot.stat().st_size:
+        raise ValueError("Empty bootloader BIN")
+    boot_elf = fw / "bootloader.elf"
+    for path in (debug, boot_elf):
+        elf = path.read_bytes()
+        if not elf.startswith(b"\x7fELF") or not all(
+                section in elf for section in (b".debug_info", b".debug_line", b".symtab")):
+            raise ValueError(f"Missing ELF debug sections: {path.name}")
+    shutil.copyfile(boot_elf, output / f"G6618_Bootloader_{prefix}.elf")
     shutil.copyfile(boot, output / f"G6618_Bootloader_{prefix}.bin")
     shutil.copyfile(debug, output / f"G6618_HPM53M1_Standalone_Debug_{prefix}.elf")
 

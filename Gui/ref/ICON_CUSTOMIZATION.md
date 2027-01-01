@@ -29,7 +29,7 @@ flutter build windows --release
 powershell -ExecutionPolicy Bypass -File Gui/scripts/package_windows.ps1
 ```
 
-Windows 可能缓存旧任务栏图标。若仍显示旧图标，可重命名 `g6618_gui.exe` 后再改回，或清理 Windows 图标缓存后重新打开。
+Windows 可能缓存旧任务栏图标。若仍显示旧图标，可重命名 `AliceDynamic_G6618.exe` 后再改回，或清理 Windows 图标缓存后重新打开。
 
 ## 2. 应用内左上角品牌图形
 
@@ -70,7 +70,7 @@ Gui/app/lib/ui/host/host_shell.dart
 搜索：
 
 ```text
-Alice Dynamic
+AliceDynamic_G6618
 ```
 
 ## 4. Windows 文件属性文字

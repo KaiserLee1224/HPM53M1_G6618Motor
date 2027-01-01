@@ -18,7 +18,7 @@ import 'host_widgets.dart';
 import 'host_secondary_views.dart';
 
 class HostShell extends StatefulWidget {
-  static const String productName = 'Alice Dynamic';
+  static const String productName = 'AliceDynamic_G6618';
 
   const HostShell({
     super.key,
@@ -1186,9 +1186,15 @@ class _HostShellState extends State<HostShell> with WindowListener {
             padding: const EdgeInsets.fromLTRB(8, 5, 8, 8),
             child: Row(
               children: <Widget>[
-                Text(
-                  'ALICE DYNAMIC',
-                  style: t.caption.copyWith(fontSize: 10, color: p.fgMute),
+                Flexible(
+                  flex: 3,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      HostShell.productName,
+                      style: t.caption.copyWith(fontSize: 10, color: p.fgMute),
+                    ),
+                  ),
                 ),
                 Expanded(
                   child: FittedBox(

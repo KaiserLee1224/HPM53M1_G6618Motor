@@ -25,8 +25,8 @@ void main() {
     expect(find.text('实时波形'), findsOneWidget);
 
     final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
-    expect(app.title, 'Alice Dynamic');
-    expect(find.text('Alice Dynamic'), findsNWidgets(2));
+    expect(app.title, 'AliceDynamic_G6618');
+    expect(find.text(HostShell.productName), findsNWidgets(3));
     expect(app.theme?.useMaterial3, isTrue);
     expect(app.theme?.colorScheme.brightness, Brightness.dark);
   });

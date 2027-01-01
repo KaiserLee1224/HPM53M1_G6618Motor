@@ -44,10 +44,11 @@ class TestVersion(unittest.TestCase):
     @patch.object(collect, "version", return_value=("0.3.50", 350))
     def test_bundle_versions(self, _version):
         config = Path("config/G6618_cfg.yaml").read_bytes()
-        for record in [b"Alice Dynamic v0.3.50\nFirmware OTA: fw350",
-                       b"Alice Dynamic Host Portable v0.3.50\r\nFirmware OTA: fw350 g6618_firmware.ota"]:
+        for record in [b"AliceDynamic_G6618 v0.3.50\nFirmware OTA: fw350",
+                       b"AliceDynamic_G6618 Host Portable v0.3.50\r\nFirmware OTA: fw350 g6618_firmware.ota"]:
             collect.verify_desktop_metadata(record, config)
-            for wrong in [record.replace(b"0.3.50", b"0.3.49"), record.replace(b"fw350", b"fw349")]:
+            for wrong in [record.replace(b"0.3.50", b"0.3.49"), record.replace(b"fw350", b"fw349"),
+                          record.replace(b"AliceDynamic_G6618", b"old_name")]:
                 with self.assertRaises(ValueError):
                     collect.verify_desktop_metadata(wrong, config)
 

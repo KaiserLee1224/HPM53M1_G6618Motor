@@ -31,6 +31,11 @@ find_package(hpm-sdk REQUIRED HINTS $ENV{HPM_SDK_BASE})
 
 project(g6618_bootloader)
 
+# Preserve source and line information for debugger use; not part of the flash BIN.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    sdk_compile_options("$<$<CONFIG:Release>:-g2>")
+endif()
+
 # HPM SDK 在 CMAKE_C_FLAGS_RELEASE 后追加 -O3；让工程指定的优化档最后生效。
 if(G6618_RELEASE_OPT)
     sdk_compile_options("$<$<CONFIG:Release>:${G6618_RELEASE_OPT}>")

@@ -1,4 +1,4 @@
-# Alice Dynamic · Windows 桌面端
+# AliceDynamic_G6618 · Windows / Linux 桌面端
 
 应用从 `lib/main.dart` 启动。构建步骤与依赖见 [Gui 开发指南](../README.md)，图标说明见 [ref/ICON_CUSTOMIZATION.md](../ref/ICON_CUSTOMIZATION.md)。
 

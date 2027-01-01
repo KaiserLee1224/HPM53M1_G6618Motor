@@ -53,7 +53,7 @@ if (-not $SkipBuild) {
     }
 }
 
-if (-not (Test-Path (Join-Path $release 'g6618_gui.exe'))) {
+if (-not (Test-Path (Join-Path $release 'AliceDynamic_G6618.exe'))) {
     throw "Release build not found: $release"
 }
 foreach ($required in 'gui_frb.dll','flutter_windows.dll','data\app.so') {
@@ -63,7 +63,7 @@ foreach ($required in 'gui_frb.dll','flutter_windows.dll','data\app.so') {
 }
 
 if ($Publish) {
-    $exeVersion = (Get-Item -LiteralPath (Join-Path $release 'g6618_gui.exe')).VersionInfo.ProductVersion
+    $exeVersion = (Get-Item -LiteralPath (Join-Path $release 'AliceDynamic_G6618.exe')).VersionInfo.ProductVersion
     if (($exeVersion -split '\+')[0] -ne $version) { throw "Host version mismatch: $exeVersion" }
 
     # Stage on the same volume. Never expose an incomplete version directory.
@@ -71,7 +71,7 @@ if ($Publish) {
     $dist = Join-Path $stage 'windows'
     $firmware = Join-Path $stage 'firmware'
     New-Item -ItemType Directory -Path $stage,$dist,$firmware | Out-Null
-    $files = @('HPM53M1_G6618Motor.elf','bootloader.bin','g6618_firmware.ota')
+    $files = @('HPM53M1_G6618Motor.elf','bootloader.bin','bootloader.elf','g6618_firmware.ota')
     foreach ($file in $files) {
         Copy-Item -LiteralPath (Join-Path $export $file) -Destination (Join-Path $firmware $file)
     }
@@ -82,7 +82,7 @@ if ($Publish) {
     }
     $ota = Join-Path $firmware 'g6618_firmware.ota'
 }
-$packageName = "Alice_Dynamic_v${version}_fw$($verified.version)"
+$packageName = "AliceDynamic_G6618_v${version}_fw$($verified.version)"
 $zip = Join-Path $dist "$packageName.zip"
 $out = Join-Path $dist $packageName
 if ((Test-Path $out) -or (Test-Path $zip)) {
@@ -91,7 +91,9 @@ if ((Test-Path $out) -or (Test-Path $zip)) {
 New-Item -ItemType Directory -Path $out | Out-Null
 
 # Flutter Windows release bundle: exe, DLLs and data/.
-Copy-Item (Join-Path $release '*') $out -Recurse -Force
+Get-ChildItem -LiteralPath $release |
+    Where-Object { $_.Name -ne 'g6618_gui.exe' } |
+    Copy-Item -Destination $out -Recurse -Force
 
 # Bundle the MSVC runtime DLLs required by the Flutter/CMake executable.
 $runtimeNames = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
@@ -117,12 +119,12 @@ if ((Get-FileHash -LiteralPath $bundled -Algorithm SHA256).Hash -ne $verified.sh
 }
 
 $readme = @'
-Alice Dynamic Host Portable
+AliceDynamic_G6618 Host Portable
 ===================
 
 Start
 -----
-Extract this folder anywhere writable and run g6618_gui.exe.
+Extract this folder anywhere writable and run AliceDynamic_G6618.exe.
 No installer, no administrator rights, no registry writes.
 
 Connection
@@ -146,10 +148,10 @@ Stop FOC before flashing.
 
 Portable layout
 ---------------
-Keep g6618_gui.exe, the DLLs, data/, and config/ in their relative positions.
+Keep AliceDynamic_G6618.exe, the DLLs, data/, and config/ in their relative positions.
 '@
 Set-Content -Path (Join-Path $out 'README.txt') -Value $readme -Encoding UTF8
-Set-Content -Path (Join-Path $out 'VERSION.txt') -Value "Alice Dynamic Host Portable v$version`r`nFirmware OTA: fw$($verified.version) $([IO.Path]::GetFileName($ota))`r`nSHA256: $($verified.sha256)" -Encoding UTF8
+Set-Content -Path (Join-Path $out 'VERSION.txt') -Value "AliceDynamic_G6618 Host Portable v$version`r`nFirmware OTA: fw$($verified.version) $([IO.Path]::GetFileName($ota))`r`nSHA256: $($verified.sha256)" -Encoding UTF8
 
 Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -CompressionLevel Optimal
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash

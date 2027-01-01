@@ -7,8 +7,8 @@
 - 在线升级：使用同次构建的单文件 `.ota`，Windows/Linux 包内也附带一份。无需手选 A/B 槽。升级完成后重新连接，核对运行版本和确认状态。
 - 空板：调试器将 `G6618_Bootloader_*.bin` 写入 `0x80000400`，复位后通过 USB DFU 写入 OTA。已有兼容引导的设备不用重装。先备份参数和标定。
 - 调试：`G6618_HPM53M1_Standalone_Debug_*.elf` 为独立直烧应用（-O3 + DWARF），与引导占用相同起始区，不可混刷或用作 OTA 槽符号。调试器可将 CI 的 `/src/HPM53M1_G6618Motor` 映射到本地工程。
-- GitHub 草稿直接附上述三个固件文件、CAN 协议 Markdown、两端上位机和校验清单。版本号对应源码提交，协议修订号见文档内部。
-- 本地 `make ota-package` 导出 `build/output/bootloader.bin` 和 `g6618_firmware.ota`；`make artifacts` 另生成调试 ELF。原单槽目标和整片擦除的 `flash-ota` 已移除。两次定址链接仅在 build 内部进行，不再导出裸槽文件或 manifest。
+- fw353 起另附 `G6618_Bootloader_*.elf`，含引导源码行号，可代替同名 BIN 用于调试器烧录和调试。上位机统一为 `AliceDynamic_G6618`（Windows 加 `.exe`）。GitHub 草稿直接附四个固件文件、CAN 协议 Markdown、两端上位机和校验清单。版本号对应源码提交，协议修订号见文档内部。
+- 本地 `make ota-package` 导出 `build/output/bootloader.bin`、`bootloader.elf` 和 `g6618_firmware.ota`；`make artifacts` 另生成调试 ELF。原单槽目标和整片擦除的 `flash-ota` 已移除。两次定址链接仅在 build 内部进行，不再导出裸槽文件或 manifest。
 - 验证下载：`python scripts/verify_host_firmware.py <文件.ota> --version <固件序号>`。
 
 ## 历史归档（保留原布局）

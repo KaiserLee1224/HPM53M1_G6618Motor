@@ -294,7 +294,7 @@ help:
 	@echo "  help          Show this help"
 	@echo ""
 	@echo "OTA Targets:"
-	@echo "  bootloader    Build DFU bootloader (build/output/bootloader.bin)"
+	@echo "  bootloader    Build DFU bootloader (build/output/bootloader.bin + bootloader.elf)"
 	@echo "  ota-package   Build bootloader + build/output/g6618_firmware.ota (USB DFU)"
 	@echo ""
 	@echo "Options:"

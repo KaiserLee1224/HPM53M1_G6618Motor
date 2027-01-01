@@ -12,7 +12,11 @@ test -s "$out/bootloader.elf"
 test -s "$out/bootloader.bin"
 test ! -d "$out/ota"
 if compgen -G "$out/slot_*" >/dev/null; then exit 1; fi
-for section in .debug_info .debug_line; do
-  grep -aFq "$section" "$out/HPM53M1_G6618Motor.elf"
+for elf in "$out/HPM53M1_G6618Motor.elf" "$out/bootloader.elf"; do
+  for section in .debug_info .debug_line .symtab; do
+    grep -aFq "$section" "$elf"
+  done
 done
+riscv32-unknown-elf-objcopy -O binary "$out/bootloader.elf" build/bootloader/from-elf.bin
+cmp "$out/bootloader.bin" build/bootloader/from-elf.bin
 python3 scripts/verify_host_firmware.py "$out" --version "$1"

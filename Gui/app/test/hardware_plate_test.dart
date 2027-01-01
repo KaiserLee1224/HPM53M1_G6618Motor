@@ -55,7 +55,7 @@ class _Svg extends HardwarePlot {
       ..writeln(
         '<svg xmlns="http://www.w3.org/2000/svg" width="$pixels" height="$pixels" viewBox="${r.left} ${r.top} ${r.width} ${r.height}" fill="none" stroke-linecap="round" stroke-linejoin="round">',
       )
-      ..writeln('<title>G6618 ${part.name} / Alice Dynamic</title>')
+      ..writeln('<title>G6618 ${part.name} / AliceDynamic_G6618</title>')
       ..writeln(
         '<rect id="background" x="${r.left}" y="${r.top}" width="${r.width}" height="${r.height}" fill="${_hex(palette.bgPanel)}"/>',
       );

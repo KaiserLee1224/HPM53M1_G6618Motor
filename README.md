@@ -4,7 +4,7 @@
 
 [GitHub Actions 云端构建、下载和 Release 草稿](docs/github-actions.md)
 
-G6618 电机控制固件（C17 / FreeRTOS）及 Alice Dynamic 上位机（Flutter / Rust）。支持 FOC、速度 / 位置 / MIT 控制、CAN、USB 终端、Bulk 遥测及 A/B OTA。
+G6618 电机控制固件（C17 / FreeRTOS）及 AliceDynamic_G6618 上位机（Flutter / Rust）。支持 FOC、速度 / 位置 / MIT 控制、CAN、USB 终端、Bulk 遥测及 A/B OTA。
 
 - [正式发布归档](releases/README.md) · [上位机开发指南](Gui/README.md)
 - [历史 v1.0.0 发布记录](docs/release-v1.0.0.md) · [台架验收清单](docs/g6618-v1.0.0-test.md)

@@ -175,12 +175,10 @@ flutter build windows --release              # 生成 release 产物
 ### 产物
 
 ```text
-Gui/app/build/windows/x64/runner/Release/g6618_gui.exe
+Gui/app/build/windows/x64/runner/Release/AliceDynamic_G6618.exe
 ```
 
-实测 Release / x64：`g6618_gui.exe` **90,624 字节（约 88.5 KiB）**；同目录下还需
-`flutter_windows.dll`（21,274,112 B）、`gui_frb.dll`（3,886,341 B）与 `data/`
-（含 `app.so` 5,620,616 B）。**分发时须整目录拷贝，不可只拷 exe。**
+Windows x64 入口为 `AliceDynamic_G6618.exe`，依赖同目录下的 `flutter_windows.dll`、`gui_frb.dll` 和 `data/`。**分发时须整目录拷贝，不可只拷 exe。**
 
 ### 运行
 
@@ -190,7 +188,7 @@ Gui/app/build/windows/x64/runner/Release/g6618_gui.exe
    cargo run -p gui-sim -- --port 9000 --config ../config
    ```
 
-2. 运行 `Release\g6618_gui.exe`，在「连接管理」页填入地址 `127.0.0.1:9000` 后连接。
+2. 运行 `Release\AliceDynamic_G6618.exe`，在「连接管理」页填入地址 `127.0.0.1:9000` 后连接。
 
 ### 界面功能
 

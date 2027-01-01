@@ -66,6 +66,7 @@ jobs:
           name: firmware
           path: |
             build/output/bootloader.bin
+            build/output/bootloader.elf
             build/output/g6618_firmware.ota
             build/output/HPM53M1_G6618Motor.elf
           if-no-files-found: error
@@ -176,10 +177,10 @@ jobs:
             exit 1
           fi
           gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" \
-            --title "G6618 / Alice Dynamic $tag · fw$FW" \
+            --title "G6618 / AliceDynamic_G6618 $tag · fw$FW" \
             --notes-file build/notes.md build/assets/*
           gh api "repos/$GITHUB_REPOSITORY/releases" \
-            --jq ".[] | select(.tag_name == \"$tag\" and .draft == true and (.assets | length) == 7) | .html_url" \
+            --jq ".[] | select(.tag_name == \"$tag\" and .draft == true and (.assets | length) == 8) | .html_url" \
             | tee "$RUNNER_TEMP/draft-url"
           test -s "$RUNNER_TEMP/draft-url"
           echo "Draft: $(cat "$RUNNER_TEMP/draft-url")" >> "$GITHUB_STEP_SUMMARY"

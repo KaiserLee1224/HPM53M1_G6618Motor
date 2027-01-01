@@ -15,10 +15,10 @@
 - 由 .github/hpm/Dockerfile 固定 Linux 工具链（riscv-collab 2026.02.13，GCC 15.2.0）与 HPM SDK v1.12.1 的上游提交。包含本机 FreeRTOS PLIC 边界检查、trap 诊断、向量表末端三处补丁，逐文件核对 SHA-256。与 Windows 本机 GCC 13.2.0 不同，不能认定固件字节相同。
 - 镜像只在 .github/hpm/ 或 toolchain.yml 改动或手动启动 HPM toolchain 时重新构建。审阅其 Summary 的两列内容，确认 SDK 变更及日志后复制到 .github/hpm.lock 提交；第一列为目录内容哈希，第二列为 GHCR 镜像 digest。常规工作流仅读取该摘要，不用 latest；不要删除正在使用的镜像。
 - 两端使用 Flutter 3.47.9、Rust 1.99.1 和各自的锁文件。Linux 采用 Ubuntu 22.04 x64；本地已有相同工具链时可在根目录执行 `bash Gui/scripts/package_linux.sh "$(git rev-list --count HEAD)"`，此前应在 Gui/app 执行 flutter pub get --enforce-lockfile 并已生成 build/output。Windows 使用 Gui/scripts/package_windows.ps1。
-- Windows 和 Linux 只下载同次运行的 firmware，不使用提交前的 build/ 或历史 releases/。草稿校验 ZIP、tar.gz、YAML、内置 OTA、A/B 槽和版本，直接附版本化 CAN 协议、Bootloader BIN、单文件 OTA、独立调试 ELF、两端上位机和 SHA256SUMS.txt，共 7 项，不再附固件 ZIP。说明模板见 scripts/ci/notes.md。工作流不接触硬件、不烧录。
+- Windows 和 Linux 只下载同次运行的 firmware，不使用提交前的 build/ 或历史 releases/。草稿校验 ZIP、tar.gz、YAML、内置 OTA、A/B 槽和版本，直接附版本化 CAN 协议、Bootloader BIN 和带符号的 ELF、单文件 OTA、独立调试 ELF、两端上位机和 SHA256SUMS.txt，共 8 项，不再附固件 ZIP。说明模板见 scripts/ci/notes.md。工作流不接触硬件、不烧录。
 
 ## GitHub 权限及验收
 
 - 使用仓库自带 GITHUB_TOKEN。普通固件任务 contents: read、packages: read；仅镜像构建 packages: write，草稿任务 contents: write。无需自建 PAT。
 - 如 Actions 被禁用：Settings → Actions → General，允许本仓库运行 Actions 和官方 actions/*。若 GHCR 报 403：进入账户 Packages → g6618-hpm → Package settings → Manage Actions access，检查此仓库读取及写入权限。不要把 Token 写进工作流。
-- Linux 可解压后运行 ./Alice_Dynamic --check。发布前分别启动两个平台的应用，检查 USB 识别、参数读取、固件升级与回退；确认板卡启动布局及兼容的 MIT 量程，再按 [验收清单](protection-minimal.md) 测试。构建通过不是上机验收结论。
+- Linux 可解压后运行 ./AliceDynamic_G6618 --check。发布前分别启动两个平台的应用，检查 USB 识别、参数读取、固件升级与回退；确认板卡启动布局及兼容的 MIT 量程，再按 [验收清单](protection-minimal.md) 测试。构建通过不是上机验收结论。

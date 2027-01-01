@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "Alliance HardwareGroup" "\0"
-            VALUE "FileDescription", "Alice Dynamic" "\0"
+            VALUE "FileDescription", "AliceDynamic_G6618" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "g6618_gui" "\0"
+            VALUE "InternalName", "AliceDynamic_G6618" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 Alliance HardwareGroup. All rights reserved." "\0"
-            VALUE "OriginalFilename", "g6618_gui.exe" "\0"
-            VALUE "ProductName", "Alice Dynamic" "\0"
+            VALUE "OriginalFilename", "AliceDynamic_G6618.exe" "\0"
+            VALUE "ProductName", "AliceDynamic_G6618" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
