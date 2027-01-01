@@ -2,17 +2,16 @@
 
 ## 日常使用
 
-- 本分支推送运行固件和两端上位机。合并到 main 后，普通 main 推送只做固件，文档更新跳过。没有 PR 写入令牌。
-- 合并前：GitHub → Actions → G6618，选对应提交。可在 Artifacts 下载 firmware、Windows、Linux（保留 7 天）。已成功构建的历史运行可查看日志。
-- 合并后：Actions → G6618 → Run workflow，选择含本工作流的分支。默认只构建，勾选 draft 会创建草稿。手动任务额外执行宿主测试。默认分支必须先包含本工作流，才有手动按钮。
-- 版本发布：同步下述版本，推送同名 vX.Y.Z 标签也会构建草稿；推标签本身会使标签可见。只想要草稿用手动入口，不必先打标签。
-- 在 codex/cicd-0.3.24 上首次部署不用修改 main：仅此分支允许提交标题以 `release(draft):` 开头触发草稿。普通推送不创建草稿。触发后等待所有检查，进入 Releases 查看带 Draft 标识的条目；不会自动发布。
+- 普通 main 代码推送只构建固件，文档更新跳过。试包：Actions → G6618 → Run workflow，选择 main；默认只构建，勾选 draft 才创建未发布的预发布草稿。手动任务额外执行宿主测试。
+- 在对应运行的 Artifacts 下载 firmware、Windows、Linux（保留 7 天）。Actions 附件独立于草稿，公开仓库的附件并非私密。
+- 也可以推送与提交计数匹配的 v0.X.Y 测试标签触发草稿；标签本身会公开。只想要草稿时请用手动入口，不需要先打标签。
 - 同名草稿、已发布记录和指往其他提交的同名标签都不覆盖。失败先查 Actions 首个红色步骤；如已生成不完整草稿，先人工检查，不要直接发布。新版本改版本号；不要移动已有发布标签。
 
 ## 版本与构建源
 
-- 软件版本是 Gui/Cargo.toml 的 workspace.package.version，同步 Gui/Cargo.lock 内的本地包、Gui/app/pubspec.yaml、Gui/app/windows/runner/Runner.rc 与 App/Comm/terminal/Inc/app_terminal.h。构建前执行 python3 scripts/ci/version.py（Python 3.11+）。历史 v1.0.0 在本地已指向旧提交，未来正式版本先决定如何保留历史，不要强推旧标签。
-- OTA 的 IMAGE_VERSION 仍为完整 Git 历史计数，不是 0.3.24；跨分支计数可能相同，复现时还要核对提交 SHA 和清单。
+- 测试版只有一个版本来源：完整历史的 `git rev-list --count HEAD`。整数 N 用于 OTA，软件版本为 `0.(N // 100).(N % 100)`；fw349 → v0.3.49，fw350 → v0.3.50，fw400 → v0.4.0。不使用浅克隆，跨分支复现还要核对提交 SHA。
+- 运行 `python scripts/ci/version.py` 只读查看。CI 在临时检出中加 `--stamp` 同步终端、Rust 工作区和锁文件、Flutter（+N）、Windows 版本资源。源文件中的数值仅为离线回退。手工在本地发布时请在全历史的临时副本先执行 `python scripts/ci/version.py --stamp`，不要把临时版本变更提交回来。
+- 从此版本开始使用新规则，旧归档不改写。v1.0.0 保留给正式版；正式发布前需显式切换版本策略，当前工作流不会发布正式版。
 - 由 .github/hpm/Dockerfile 固定 Linux 工具链（riscv-collab 2026.02.13，GCC 15.2.0）与 HPM SDK v1.12.1 的上游提交。包含本机 FreeRTOS PLIC 边界检查、trap 诊断、向量表末端三处补丁，逐文件核对 SHA-256。与 Windows 本机 GCC 13.2.0 不同，不能认定固件字节相同。
 - 镜像只在 .github/hpm/ 或 toolchain.yml 改动或手动启动 HPM toolchain 时重新构建。审阅其 Summary 的两列内容，确认 SDK 变更及日志后复制到 .github/hpm.lock 提交；第一列为目录内容哈希，第二列为 GHCR 镜像 digest。常规工作流仅读取该摘要，不用 latest；不要删除正在使用的镜像。
 - 两端使用 Flutter 3.47.9、Rust 1.99.1 和各自的锁文件。Linux 采用 Ubuntu 22.04 x64；本地已有相同工具链时可在根目录执行 `bash Gui/scripts/package_linux.sh "$(git rev-list --count HEAD)"`，此前应在 Gui/app 执行 flutter pub get --enforce-lockfile 并已生成 build/output。Windows 使用 Gui/scripts/package_windows.ps1。

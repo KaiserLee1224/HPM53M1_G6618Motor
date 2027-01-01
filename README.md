@@ -1,4 +1,6 @@
-# HPM53M1 · G6618 Motor v0.3.24
+# HPM53M1 · G6618 Motor · 测试版
+
+测试版本按完整提交计数生成，例：fw349 → v0.3.49，fw350 → v0.3.50。
 
 [GitHub Actions 云端构建、下载和 Release 草稿](docs/github-actions.md)
 

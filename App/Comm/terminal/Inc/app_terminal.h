@@ -22,7 +22,7 @@
 #define APP_TERMINAL_H
 
 /** @brief 固件版本，启动横幅和 ver 命令共用。 */
-#define APP_TERMINAL_FW_VERSION "0.3.24"
+#define APP_TERMINAL_FW_VERSION "0.3.50"
 
 #include <stdbool.h>
 #include <stddef.h>

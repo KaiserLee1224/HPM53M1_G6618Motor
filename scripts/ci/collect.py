@@ -17,6 +17,15 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def verify_desktop_metadata(manifest, config):
+    release, image = version()
+    header = manifest.decode("utf-8-sig").splitlines()
+    if not header[0].endswith(f" v{release}") or f"fw{image}" not in header[1].split():
+        raise ValueError("Desktop VERSION.txt differs from the OTA build")
+    if config.replace(b"\r\n", b"\n") != Path("config/G6618_cfg.yaml").read_bytes().replace(b"\r\n", b"\n"):
+        raise ValueError("Desktop defaults mismatch")
+
+
 def validate_windows(path, ota):
     with zipfile.ZipFile(path) as bundle:
         bad = bundle.testzip()
@@ -28,8 +37,7 @@ def validate_windows(path, ota):
                 raise ValueError(f"Empty file: {name}")
         if bundle.read("firmware/g6618_firmware.ota") != ota:
             raise ValueError("Windows OTA mismatch")
-        if bundle.read("config/G6618_cfg.yaml").replace(b"\r\n", b"\n") != Path("config/G6618_cfg.yaml").read_bytes():
-            raise ValueError("Windows defaults mismatch")
+        verify_desktop_metadata(bundle.read("VERSION.txt"), bundle.read("config/G6618_cfg.yaml"))
 
 
 def validate_linux(path, ota):
@@ -41,8 +49,8 @@ def validate_linux(path, ota):
                 raise ValueError(f"Empty or not executable: {entry}")
         if bundle.extractfile(f"{name}/firmware/g6618_firmware.ota").read() != ota:
             raise ValueError("Linux OTA mismatch")
-        if bundle.extractfile(f"{name}/config/G6618_cfg.yaml").read() != Path("config/G6618_cfg.yaml").read_bytes():
-            raise ValueError("Linux defaults mismatch")
+        verify_desktop_metadata(bundle.extractfile(f"{name}/VERSION.txt").read(),
+                                bundle.extractfile(f"{name}/config/G6618_cfg.yaml").read())
 
 
 def main():

@@ -158,7 +158,7 @@ Portable layout
 Keep g6618_gui.exe, the DLLs, data/, and config/ in their relative positions.
 '@
 Set-Content -Path (Join-Path $out 'README.txt') -Value $readme -Encoding UTF8
-Set-Content -Path (Join-Path $out 'VERSION.txt') -Value "Alice Dynamic Host Portable v$version`r`nFirmware OTA: v$($verified.version) $([IO.Path]::GetFileName($ota))`r`nSHA256: $($verified.sha256)" -Encoding UTF8
+Set-Content -Path (Join-Path $out 'VERSION.txt') -Value "Alice Dynamic Host Portable v$version`r`nFirmware OTA: fw$($verified.version) $([IO.Path]::GetFileName($ota))`r`nSHA256: $($verified.sha256)" -Encoding UTF8
 
 Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -CompressionLevel Optimal
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash

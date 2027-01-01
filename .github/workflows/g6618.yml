@@ -1,8 +1,8 @@
 name: G6618
 on:
   push:
-    branches: [main, codex/cicd-0.3.24]
-    tags: ['v[0-9]*']
+    branches: [main]
+    tags: ['v0.*']
     paths-ignore: ['docs/**', 'README.md', '.github/hpm/**']
   workflow_dispatch:
     inputs:
@@ -46,7 +46,9 @@ jobs:
           echo "IMAGE=$image" >> "$GITHUB_ENV"
       - name: Version from this checkout
         id: meta
-        run: python3 scripts/ci/version.py >> "$GITHUB_OUTPUT"
+        run: |
+          python3 scripts/ci/test_version.py
+          python3 scripts/ci/version.py --stamp >> "$GITHUB_OUTPUT"
       - name: Host smoke tests
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -85,7 +87,10 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Apply the same Git count as the OTA build
+        run: python scripts/ci/version.py --stamp
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: firmware
@@ -128,9 +133,7 @@ jobs:
     needs: [firmware, desktop]
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.draft) ||
-      startsWith(github.ref, 'refs/tags/v') ||
-      (github.ref == 'refs/heads/codex/cicd-0.3.24' &&
-       startsWith(github.event.head_commit.message, 'release(draft):'))
+      startsWith(github.ref, 'refs/tags/v0.')
     concurrency: draft-${{ needs.firmware.outputs.version }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

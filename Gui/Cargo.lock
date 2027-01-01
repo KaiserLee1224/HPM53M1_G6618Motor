@@ -407,7 +407,7 @@ checksum = "e629b9b98ef3dd8afe6ca2bd0f89306cec16d43d907889945bc5d6687f2f13c7"
 
 [[package]]
 name = "gui-core"
-version = "0.3.24"
+version = "0.3.50"
 dependencies = [
  "serde_json",
  "tokio",
@@ -415,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "gui-frb"
-version = "0.3.24"
+version = "0.3.50"
 dependencies = [
  "flutter_rust_bridge",
  "gui-core",
@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "gui-sim"
-version = "0.3.24"
+version = "0.3.50"
 dependencies = [
  "gui-core",
  "serde",
@@ -438,7 +438,7 @@ dependencies = [
 
 [[package]]
 name = "gui-tests"
-version = "0.3.24"
+version = "0.3.50"
 dependencies = [
  "gui-core",
  "gui-sim",
@@ -1047,7 +1047,7 @@ checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "usb-probe"
-version = "0.3.24"
+version = "0.3.50"
 dependencies = [
  "nusb",
 ]
