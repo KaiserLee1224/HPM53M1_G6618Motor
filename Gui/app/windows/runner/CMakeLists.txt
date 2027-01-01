@@ -58,7 +58,7 @@ set(GUI_FRB_DLL "${GUI_FRB_CARGO_TARGET_DIR}/${GUI_FRB_OUTPUT_DIR}/gui_frb.dll")
 
 add_custom_target(gui_frb_cargo ALL
   COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${GUI_FRB_CARGO_TARGET_DIR}"
-          "${CARGO_EXECUTABLE}" build --manifest-path "${GUI_FRB_MANIFEST}"
+          "${CARGO_EXECUTABLE}" build --locked --manifest-path "${GUI_FRB_MANIFEST}"
           --package gui-frb "--profile=${GUI_FRB_CARGO_PROFILE}"
   WORKING_DIRECTORY "${GUI_FRB_WORKSPACE_DIR}"
   COMMENT "Building gui-frb Rust bridge (cargo, $<CONFIG>)"

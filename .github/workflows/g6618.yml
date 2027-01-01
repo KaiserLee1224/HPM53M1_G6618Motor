@@ -59,3 +59,59 @@ jobs:
           path: build/output/
           if-no-files-found: error
           retention-days: 7
+
+  desktop:
+    needs: firmware
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, name: Linux}
+          - {os: windows-2022, name: Windows}
+    name: ${{ matrix.name }} x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      FW: ${{ needs.firmware.outputs.image_version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: firmware
+          path: build/output
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libudev-dev libstdc++-12-dev
+      - name: Desktop tools
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          python scripts/ci/flutter.py
+      - name: Resolve locked dependencies
+        working-directory: Gui/app
+        run: |
+          flutter --version
+          flutter pub get --enforce-lockfile
+      - name: Bundle Linux application
+        if: runner.os == 'Linux'
+        run: bash Gui/scripts/package_linux.sh "$FW"
+      - name: Bundle Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $out = Join-Path $pwd 'build/desktop'
+          ./Gui/scripts/package_windows.ps1 -FirmwareVersion $env:FW -OutputDirectory $out
+          $zip = Get-Item "$out/*.zip"
+          Rename-Item -LiteralPath $zip.FullName -NewName ($zip.BaseName + '_Windows_x64.zip')
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            build/desktop/*.tar.gz
+            build/desktop/*.zip
+          if-no-files-found: error
+          retention-days: 7
