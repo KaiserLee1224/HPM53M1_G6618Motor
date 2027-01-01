@@ -4,7 +4,7 @@ members = ["crates/core", "crates/sim", "crates/tests", "crates/frb", "tools/usb
 
 [workspace.package]
 edition = "2021"
-version = "1.0.0"
+version = "0.3.24"
 license = "BSD-3-Clause"
 
 [workspace.dependencies]

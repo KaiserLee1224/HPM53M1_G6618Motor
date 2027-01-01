@@ -1,0 +1,96 @@
+diff --git a/middleware/FreeRTOS/Source/portable/GCC/RISC-V/port.c b/middleware/FreeRTOS/Source/portable/GCC/RISC-V/port.c
+index de59dca791e2ebbadf65743134d2bd65e9e3592c..bc6284f7ac6ef03b9f61ed51c319171c902cdd95 100644
+--- a/middleware/FreeRTOS/Source/portable/GCC/RISC-V/port.c
++++ b/middleware/FreeRTOS/Source/portable/GCC/RISC-V/port.c
+@@ -327,0 +328,7 @@ void portExitCriticalFromIsr(uint32_t uxSavedStatusValue)
++/* 调试面包屑（定义见 soc/<soc>/toolchains/trap.c，.noncacheable）：
++ * 冻结后可由 J-Link/Ozone 直读，用于判定异常发生在哪个 IRQ 上下文。 */
++extern volatile uint32_t g_plic_claim_raw;
++extern volatile uint32_t g_plic_last_irq;
++extern volatile uint32_t g_plic_dispatch_count;
++extern int __vector_table_end[];
++
+@@ -332,2 +339,16 @@ __attribute__ ((section(".isr_vector"))) void freertos_handle_interrupt(void)
+-    /* Machine-level interrupt from PLIC */
+-    uint32_t irq_index = __plic_claim_irq(HPM_PLIC_BASE, HPM_PLIC_TARGET_M_MODE);
++    /* Machine-level interrupt from PLIC.
++     *
++     * PLIC CLAIM 只有 bit[9:0] 是中断号，bit[31:10] 是 RSVD 且"读作 x"。
++     * 直接把原始 claim 当 __vector_table 下标会越界取指（实测 claim 读到
++     * 0x1BC8 → 下标 0x6F20 → 取到 0xB0000000/0x03B00000 后取指异常，
++     * mcause=1）。必须先屏蔽，再按真实表长（__vector_table_end，见
++     * vectors.h）判界；.vectors 输出段含 .isr_vector 代码，不能用段范围。 */
++    uint32_t claim_raw = __plic_claim_irq(HPM_PLIC_BASE, HPM_PLIC_TARGET_M_MODE);
++    uint32_t irq_index = claim_raw & PLIC_TARGETCONFIG_CLAIM_INTERRUPT_ID_MASK;
++    uint32_t vector_count =
++        (uint32_t)((uintptr_t)__vector_table_end - (uintptr_t)__vector_table) / sizeof(uint32_t);
++
++    g_plic_claim_raw = claim_raw;
++    g_plic_last_irq = irq_index;
++    g_plic_dispatch_count++;
++
+@@ -339 +360,4 @@ __attribute__ ((section(".isr_vector"))) void freertos_handle_interrupt(void)
+-        ((isr_func_t)__vector_table[irq_index])();
++        if (irq_index < vector_count) {
++            ((isr_func_t)__vector_table[irq_index])();
++        }
++        /* 越界也必须 complete，否则该源保持 pending 反复重入 */
+diff --git a/soc/HPM5300/HPM5361/toolchains/trap.c b/soc/HPM5300/HPM5361/toolchains/trap.c
+index 7bca9646824594b2345406f891d0d6e64affe68f..f48e2ba243da8ad1e80b0fdd39a41b7976cd123d 100644
+--- a/soc/HPM5300/HPM5361/toolchains/trap.c
++++ b/soc/HPM5300/HPM5361/toolchains/trap.c
+@@ -97,0 +98,7 @@ __attribute__((weak)) long exception_handler(long cause, long epc)
++/* 诊断面包屑：最近一次 PLIC 派发的 IRQ 号 / claim 原值 / 累计派发次数。
++ * 放在 .noncacheable：异常冻结后可由 J-Link/Ozone 直接读取，用于判定
++ * "异常发生在哪个 ISR"。 */
++volatile uint32_t g_plic_claim_raw __attribute__((section(".noncacheable")));
++volatile uint32_t g_plic_last_irq __attribute__((section(".noncacheable")));
++volatile uint32_t g_plic_dispatch_count __attribute__((section(".noncacheable")));
++
+@@ -143,2 +150,21 @@ void irq_handler_trap(void)
+-        /* Machine-level interrupt from PLIC */
+-        uint32_t irq_index = __plic_claim_irq(HPM_PLIC_BASE, HPM_PLIC_TARGET_M_MODE);
++        /* Machine-level interrupt from PLIC.
++         * CLAIM[31:10] are RSVD and read as x on HPM5300; only [9:0] is the
++         * interrupt ID. Mask before using it as a vector-table index and
++         * reject out-of-range IDs: an unmasked claim (observed 0x1BC8)
++         * indexes out of __vector_table and jumps to garbage (0xB0000000).
++         *
++         * 表长必须取 __vector_table_end（见 vectors.h）：.vectors 输出段是
++         * .vector_table + .isr_vector(代码)，用 __vector_ram_* 段范围会得到
++         * 0x9b8/4 = 622 项，而真实表只有 73 项（ID 0..72）。ID 落在 73..621
++         * 时 lw 读到的是代码字节，jalr 过去即取指异常。 */
++        extern int __vector_table_end[];
++        uint32_t claim_raw = __plic_claim_irq(HPM_PLIC_BASE, HPM_PLIC_TARGET_M_MODE);
++        uint32_t irq_index = claim_raw & PLIC_TARGETCONFIG_CLAIM_INTERRUPT_ID_MASK;
++        uint32_t vector_count =
++            (uint32_t)((uintptr_t)__vector_table_end - (uintptr_t)__vector_table) / sizeof(uint32_t);
++
++        /* 诊断面包屑（代价：3 次 store/中断；冻结后 Ozone 直读） */
++        g_plic_claim_raw = claim_raw;
++        g_plic_last_irq = irq_index;
++        g_plic_dispatch_count++;
++
+@@ -146 +172 @@ void irq_handler_trap(void)
+-        /* Workaround: irq number returned by __plic_claim_irq might be 0, which is caused by plic. So skip invalid irq_index as a workaround */
++            if (irq_index < vector_count) {
+@@ -148 +174 @@ void irq_handler_trap(void)
+-            enable_global_irq(CSR_MSTATUS_MIE_MASK);
++                enable_global_irq(CSR_MSTATUS_MIE_MASK);
+@@ -150 +176,4 @@ void irq_handler_trap(void)
+-            ((isr_func_t)__vector_table[irq_index])();
++                ((isr_func_t)__vector_table[irq_index])();
++            }
++            /* Complete even when out of range: otherwise the spurious source
++             * stays pending and re-enters the handler forever. */
+diff --git a/soc/HPM5300/HPM5361/toolchains/vectors.h b/soc/HPM5300/HPM5361/toolchains/vectors.h
+index 0ab45ef6e3a2537f65b8690071c234505c3d449d..f3a6b22e68cd8d6a11b0eac7ccfaaad746c06876 100644
+--- a/soc/HPM5300/HPM5361/toolchains/vectors.h
++++ b/soc/HPM5300/HPM5361/toolchains/vectors.h
+@@ -278,0 +279,6 @@ __vector_table:
++/* 向量表结束标记：.vectors 输出段 = .vector_table + .isr_vector(代码)，
++ * 用段范围当表长会把代码字节当成处理函数地址（越界 jalr → 取指异常）。
++ * 派发处必须以本符号为表边界。 */
++    .global __vector_table_end
++__vector_table_end:
++

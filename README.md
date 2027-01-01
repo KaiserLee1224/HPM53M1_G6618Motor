@@ -1,9 +1,9 @@
-# HPM53M1 · G6618 Motor v1.0.0
+# HPM53M1 · G6618 Motor v0.3.24
 
 G6618 电机控制固件（C17 / FreeRTOS）及 Alice Dynamic 上位机（Flutter / Rust）。支持 FOC、速度 / 位置 / MIT 控制、CAN、USB 终端、Bulk 遥测及 A/B OTA。
 
 - [正式发布归档](releases/README.md) · [上位机开发指南](Gui/README.md)
-- [发布说明、构建与升级](docs/release-v1.0.0.md) · [台架验收清单](docs/g6618-v1.0.0-test.md)
+- [历史 v1.0.0 发布记录](docs/release-v1.0.0.md) · [台架验收清单](docs/g6618-v1.0.0-test.md)
 - [CAN 协议](docs/can-protocol_v0.1.1.md) · [三环 PID 调参](docs/can-protocol_v0.1.1.md#can-pid) · [USB 终端](docs/usb-terminal_v0.1.1.md) · [上位机协议](Gui/protocol/protocol_spec.md)
 - 固件工程在仓库根目录，上位机在 [Gui/](Gui/)，统一出厂参数在 [config/G6618_cfg.yaml](config/G6618_cfg.yaml)。
 

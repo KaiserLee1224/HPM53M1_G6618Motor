@@ -1,0 +1,41 @@
+name: G6618
+on:
+  push:
+    branches: [main, codex/cicd-0.3.24]
+    paths-ignore: ['docs/**', '**/*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Get or build the pinned toolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_KEY: ${{ hashFiles('.github/hpm/**') }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/g6618-hpm:$SDK_KEY"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if ! docker pull "$image"; then
+            docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              -t "$image" .github/hpm
+            docker push "$image"
+          fi
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          docker image inspect "$image" --format '{{json .RepoDigests}}'
+      - name: Host smoke tests
+        run: |
+          docker run --rm --network none -v "$PWD:/src:ro" -w /src "$IMAGE" \
+            env PYTHONDONTWRITEBYTECODE=1 SKIP_LAYOUT=1 bash scripts/tests/all.sh
