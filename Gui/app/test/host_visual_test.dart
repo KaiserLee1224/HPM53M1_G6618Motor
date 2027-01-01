@@ -530,7 +530,144 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final width in [1600, 1280]) {
+  test('USB enumeration does not silently switch to another motor', () {
+    expect(selectUsbSerial(['A', 'B'], null), isNull);
+    expect(selectUsbSerial(['A', 'B'], 'B'), 'B');
+    expect(selectUsbSerial(['B'], 'A'), isNull);
+    expect(selectUsbSerial(['A', 'A'], 'A'), isNull);
+    expect(selectUsbSerial(['A'], null), 'A');
+    expect(selectUsbSerial(['', 'A'], ''), isNull);
+  });
+
+  test('primary work area bounds startup and minimum logical dimensions', () {
+    expect(hostWindowSize(const Size(1920, 1080)), const Size(1600, 1000));
+    expect(hostWindowSize(const Size(1024, 600)), const Size(1024, 600));
+    expect(
+      hostWindowSize(const Size(1280, 800), minimum: true),
+      const Size(1024, 640),
+    );
+  });
+
+  testWidgets('encoder follows the short arc and stops on stale samples', (
+    tester,
+  ) async {
+    Future<void> sample(double angle, {bool valid = true}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildGuiTheme(),
+          home: Scaffold(
+            body: HostEncoderGauge(
+              title: '转子',
+              latin: 'ROTOR',
+              angleDeg: angle,
+              hasAngle: valid,
+              hasSpeed: valid,
+              rpm: 3,
+              maxRpm: 3300,
+              color: Colors.cyan,
+              rangeLabel: '0–3300',
+              direction: 'FWD',
+            ),
+          ),
+        ),
+      );
+    }
+
+    EncoderGaugePainter painter() =>
+        tester
+                .widget<CustomPaint>(
+                  find.byWidgetPredicate(
+                    (w) => w is CustomPaint && w.painter is EncoderGaugePainter,
+                  ),
+                )
+                .painter!
+            as EncoderGaugePainter;
+    await sample(359);
+    await sample(1);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 30));
+    expect(painter().visualAngle.value, inInclusiveRange(359, 361));
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(painter().visualAngle.value % 360, closeTo(1, 0.001));
+    await sample(double.nan, valid: false);
+    expect(painter().hasAngle, isFalse);
+    await sample(359.99);
+    expect(find.text('0.0'), findsOneWidget);
+    expect(painter().visualAngle.value, closeTo(359.99, 0.001));
+  });
+
+  testWidgets(
+    'resize keeps target; position mode changes clear target and feedforward',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1600, 1000);
+      addTearDown(tester.view.reset);
+      final state = _StreamingState()..ctrlMode = 3;
+      addTearDown(state.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildGuiTheme(),
+          home: HostShell(
+            state: state,
+            lightTheme: false,
+            onToggleTheme: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+      final fields = find.descendant(
+        of: find.byType(HostQuickControl),
+        matching: find.byType(TextField),
+      );
+      String text(Finder f) => tester.widget<TextField>(f).controller!.text;
+      await tester.enterText(fields.last, '125.0');
+      for (final size in const [
+        Size(1280, 800),
+        Size(1270, 720),
+        Size(1230, 720),
+        Size(1152, 720),
+        Size(1024, 640),
+        Size(1024, 592),
+      ]) {
+        tester.view.physicalSize = size;
+        await tester.pump();
+        expect(text(fields.last), '125.0');
+        expect(
+          find.byIcon(Icons.stop_circle_outlined).hitTestable(),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('overview-clear-faults')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull, reason: '$size');
+      }
+      // Focus scroll and resize can briefly absorb the first pointer event.
+      Future<void> choose(String label) async {
+        await tester.pump(const Duration(milliseconds: 450));
+        await tester.ensureVisible(find.text(label));
+        await tester.pump();
+        expect(find.text(label).hitTestable(), findsOneWidget);
+        await tester.tap(find.text(label));
+      }
+
+      await choose('多圈相对');
+      await tester.pump();
+      expect(text(fields.last), '0.0');
+      await choose('力位混控');
+      await tester.pump();
+      expect(fields, findsNWidgets(3));
+      await tester.enterText(fields.first, '2.0');
+      await choose('单圈');
+      await tester.pump();
+      await choose('力位混控');
+      await tester.pump();
+      expect(text(fields.first), '0.0');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final width in [1600, 1280, 1024]) {
     testWidgets('host day/night retains controls at $width', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = Size(width.toDouble(), width * 0.625);
@@ -556,7 +693,7 @@ void main() {
       final pcb = find.byKey(const ValueKey('hardware-pcb'));
       expect(pcb, findsNothing);
       final motorBox = tester.getRect(motor);
-      expect(motorBox.width, greaterThan(150));
+      expect(motorBox.width, greaterThan(width < 1280 ? 32 : 150));
       expect(
         motorBox.center.dx,
         closeTo(
@@ -605,87 +742,86 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets(
-      'encoder dials retain telemetry while the needle moves at $width',
-      (tester) async {
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = Size(width.toDouble(), width * 0.625);
-        addTearDown(tester.view.reset);
-        for (final light in [false, true]) {
-          final state =
-              AppState.test(
-                  connected: true,
-                  deviceName: 'G6618 / SIM',
-                  status: const StatusDto(
-                    faultFlags: 0,
-                    motorRunning: true,
-                    motorState: 1,
-                    freqHz: 0,
-                    modPct: 0,
-                    iU: 0,
-                    iV: 0,
-                    iW: 0,
-                    vbus: 24,
-                    ntcTemp: 25,
-                    encRotorDeg: 298.4,
-                    encOutputDeg: 58.6,
-                  ),
-                )
-                ..overviewRpmRotor = 1425
-                ..overviewRpmOutput = 28.5;
-          addTearDown(state.dispose);
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildGuiTheme(
-                palette: light
-                    ? const GuiPalette.light()
-                    : const GuiPalette.silicon(),
-              ),
-              home: RepaintBoundary(
-                key: const Key('capture'),
-                child: HostShell(
-                  state: state,
-                  lightTheme: light,
-                  onToggleTheme: () {},
+    testWidgets('encoder dials hold the last actual sample at $width', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width.toDouble(), width * 0.625);
+      addTearDown(tester.view.reset);
+      for (final light in [false, true]) {
+        final state =
+            AppState.test(
+                connected: true,
+                deviceName: 'G6618 / SIM',
+                status: const StatusDto(
+                  faultFlags: 0,
+                  motorRunning: true,
+                  motorState: 1,
+                  freqHz: 0,
+                  modPct: 0,
+                  iU: 0,
+                  iV: 0,
+                  iW: 0,
+                  vbus: 24,
+                  ntcTemp: 25,
+                  encRotorDeg: 298.4,
+                  encOutputDeg: 58.6,
                 ),
+              )
+              ..overviewRpmRotor = 1425
+              ..overviewRpmOutput = 28.5;
+        addTearDown(state.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildGuiTheme(
+              palette: light
+                  ? const GuiPalette.light()
+                  : const GuiPalette.silicon(),
+            ),
+            home: RepaintBoundary(
+              key: const Key('capture'),
+              child: HostShell(
+                state: state,
+                lightTheme: light,
+                onToggleTheme: () {},
               ),
             ),
-          );
-          await tester.pump();
-          final gauges = find.byType(HostEncoderGauge);
-          final faces = find.byWidgetPredicate(
-            (w) => w is CustomPaint && w.painter is EncoderGaugePainter,
-          );
-          expect(faces, findsNWidgets(2));
-          final rotor =
-              tester.widget<CustomPaint>(faces.first).painter!
-                  as EncoderGaugePainter;
-          expect(rotor.hasAngle, isTrue);
-          expect(rotor.visualAngle.value, closeTo(298.4, 0.01));
-          expect(
-            find.descendant(of: gauges.first, matching: find.text('1425')),
-            findsOneWidget,
-          );
-          expect(
-            find.descendant(of: gauges.last, matching: find.text('28.5')),
-            findsOneWidget,
-          );
-          await snapshot(tester, 'encoder-${light ? "day" : "night"}-$width');
-          await tester.pump(const Duration(milliseconds: 32));
-          expect(rotor.visualAngle.value, greaterThan(298.4));
-          expect(
-            find.descendant(of: gauges.first, matching: find.text('298.4')),
-            findsOneWidget,
-          );
-          expect(
-            find.descendant(of: gauges.last, matching: find.text('58.6')),
-            findsOneWidget,
-          );
-          expect(tester.takeException(), isNull);
-          await tester.pumpWidget(const SizedBox.shrink());
-        }
-      },
-    );
+          ),
+        );
+        await tester.pump();
+        final gauges = find.byType(HostEncoderGauge);
+        final faces = find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.painter is EncoderGaugePainter,
+        );
+        expect(faces, findsNWidgets(2));
+        final rotor =
+            tester.widget<CustomPaint>(faces.first).painter!
+                as EncoderGaugePainter;
+        expect(rotor.hasAngle, isTrue);
+        expect(rotor.visualAngle.value, closeTo(298.4, 0.01));
+        expect(
+          find.descendant(of: gauges.first, matching: find.text('1425')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: gauges.last, matching: find.text('28.5')),
+          findsOneWidget,
+        );
+        await snapshot(tester, 'encoder-${light ? "day" : "night"}-$width');
+        await tester.pump(const Duration(milliseconds: 32));
+        expect(rotor.visualAngle.value, closeTo(298.4, 0.01));
+        expect(
+          find.descendant(of: gauges.first, matching: find.text('298.4')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: gauges.last, matching: find.text('58.6')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
 
     testWidgets('six offline views switch themes at $width', (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -728,7 +864,10 @@ void main() {
           );
           expect(find.textContaining('相位示意'), findsNothing);
           expect(tester.widget<CustomPaint>(pcb).child, isNull);
-          expect(tester.getSize(pcb).width, greaterThanOrEqualTo(340));
+          expect(
+            tester.getSize(pcb).width,
+            greaterThanOrEqualTo(width < 1280 ? 235 : 340),
+          );
           expect(
             tester.getRect(pcb).top,
             greaterThan(tester.getRect(find.text('DFU LOG')).bottom),

@@ -18,7 +18,7 @@ import 'host_widgets.dart';
 import 'host_secondary_views.dart';
 
 class HostShell extends StatefulWidget {
-  static const String productName = 'AliceDynamic_G6618';
+  static const String productName = 'AliceDynamic';
 
   const HostShell({
     super.key,
@@ -214,17 +214,18 @@ class _HostShellState extends State<HostShell> with WindowListener {
   }
 
   Future<void> _refreshUsb() async {
+    if (_connecting ||
+        widget.state.loadingUsbDevices ||
+        widget.state.firmwareBusy) {
+      return;
+    }
     await widget.state.refreshUsbDevices();
     if (!mounted) return;
     setState(() {
-      final hasCurrent = widget.state.usbDevices.any(
-        (d) => d.serial == _usbSerial,
+      _usbSerial ??= selectUsbSerial(
+        widget.state.usbDevices.map((d) => d.serial),
+        _usbSerial,
       );
-      if (!hasCurrent) {
-        _usbSerial = widget.state.usbDevices.isEmpty
-            ? null
-            : widget.state.usbDevices.first.serial;
-      }
     });
   }
 
@@ -232,16 +233,18 @@ class _HostShellState extends State<HostShell> with WindowListener {
     if (_connecting || widget.state.connected || widget.state.firmwareBusy) {
       return;
     }
-    if (_usb &&
-        (widget.state.usbDevices.length > 1 &&
-            (_usbSerial == null ||
-                _usbSerial!.isEmpty ||
-                widget.state.usbDevices
-                        .where((d) => d.serial == _usbSerial)
-                        .length !=
-                    1))) {
-      showGuiToast(context, '请选择具有唯一序列号的设备', tone: ToastTone.warn);
-      return;
+    if (_usb) {
+      if (widget.state.loadingUsbDevices) return;
+      final devices = widget.state.usbDevices;
+      if (devices.isEmpty) {
+        showGuiToast(context, '未发现 USB 设备，请刷新列表', tone: ToastTone.warn);
+        return;
+      }
+      if (_usbSerial == null ||
+          selectUsbSerial(devices.map((d) => d.serial), _usbSerial) == null) {
+        showGuiToast(context, '请选择具有唯一序列号的设备', tone: ToastTone.warn);
+        return;
+      }
     }
     final target = _usb
         ? (_usbSerial == null || _usbSerial!.isEmpty
@@ -278,10 +281,7 @@ class _HostShellState extends State<HostShell> with WindowListener {
   }
 
   Future<void> _disconnect() async {
-    if (!widget.state.connected) {
-      await _connectFromRail();
-      return;
-    }
+    if (!widget.state.connected) return;
     if (_connecting) return;
     setState(() => _connecting = true);
     await widget.state.disconnect();
@@ -299,6 +299,27 @@ class _HostShellState extends State<HostShell> with WindowListener {
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final width = box.maxWidth;
+        final height = box.maxHeight;
+        if (width <= 0 || height <= 0) return const SizedBox.shrink();
+        // Inside the 1.5 px frame, 1024×640 still lays out at native size.
+        // Only an OS-enforced narrower client area uses a fitted fallback.
+        final scale = (width / (1024 - 2 * 1.5)).clamp(0.0, 1.0);
+        return FittedBox(
+          fit: BoxFit.contain,
+          child: SizedBox(
+            width: width / scale,
+            height: height / scale,
+            child: _content(context),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _content(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.state,
       builder: (context, _) {
@@ -315,7 +336,25 @@ class _HostShellState extends State<HostShell> with WindowListener {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      _systemRail(context),
+                      SizedBox(
+                        width: 176,
+                        child: LayoutBuilder(
+                          builder: (context, box) {
+                            final minimum = _connectError.isEmpty
+                                ? 435.0
+                                : 475.0;
+                            return SingleChildScrollView(
+                              primary: false,
+                              child: SizedBox(
+                                height: box.maxHeight < minimum
+                                    ? minimum
+                                    : box.maxHeight,
+                                child: _systemRail(context),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
                       Expanded(
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(6, 5, 6, 5),
@@ -378,21 +417,23 @@ class _HostShellState extends State<HostShell> with WindowListener {
   Widget _topbar(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
+    final compact = MediaQuery.sizeOf(context).width < 1230;
     final right = Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        SizedBox(
-          width: 78,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerRight,
-            child: Text(
-              _clock,
-              maxLines: 1,
-              style: t.data.copyWith(fontSize: 18, color: p.fgStrong),
+        if (!compact)
+          SizedBox(
+            width: 78,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                _clock,
+                maxLines: 1,
+                style: t.data.copyWith(fontSize: 18, color: p.fgStrong),
+              ),
             ),
           ),
-        ),
         const SizedBox(width: 8),
         _iconSquare(
           tooltip: '受控停止并锁定本机运动控制（非硬件急停）',
@@ -453,11 +494,11 @@ class _HostShellState extends State<HostShell> with WindowListener {
             children: <Widget>[
               IgnorePointer(
                 child: SizedBox(
-                  width: 238,
+                  width: compact ? 163 : 238,
                   child: Row(
                     children: <Widget>[
                       const SizedBox(width: 10),
-                      const BrandEmblem(size: 48),
+                      BrandEmblem(size: compact ? 38 : 48),
                       const SizedBox(width: 9),
                       Expanded(
                         child: Column(
@@ -478,33 +519,38 @@ class _HostShellState extends State<HostShell> with WindowListener {
                                       color: p.fgStrong,
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 5,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      border: Border.all(
-                                        color: p.accent.withValues(alpha: 0.65),
+                                  if (!compact) const SizedBox(width: 8),
+                                  if (!compact)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 2,
                                       ),
-                                      color: p.accent.withValues(alpha: 0.08),
-                                    ),
-                                    child: Text(
-                                      'MOTION CONTROL',
-                                      style: t.label.copyWith(
-                                        fontSize: 10,
-                                        color: p.accent,
-                                        letterSpacing: 0.8,
+                                      decoration: BoxDecoration(
+                                        border: Border.all(
+                                          color: p.accent.withValues(
+                                            alpha: 0.65,
+                                          ),
+                                        ),
+                                        color: p.accent.withValues(alpha: 0.08),
+                                      ),
+                                      child: Text(
+                                        'MOTION CONTROL',
+                                        style: t.label.copyWith(
+                                          fontSize: 10,
+                                          color: p.accent,
+                                          letterSpacing: 0.8,
+                                        ),
                                       ),
                                     ),
-                                  ),
                                 ],
                               ),
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              '运动控制上位机 / MOTION CONTROL HOST',
+                              compact
+                                  ? '运动控制上位机'
+                                  : '运动控制上位机 / MOTION CONTROL HOST',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: t.label.copyWith(
@@ -522,20 +568,23 @@ class _HostShellState extends State<HostShell> with WindowListener {
               ),
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.only(right: 282, left: 8),
+                  padding: EdgeInsets.only(right: compact ? 230 : 282, left: 8),
                   child: Center(
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         for (var i = 0; i < _nav.length; i++)
-                          SizedBox(
-                            width: 104,
-                            child: _navTab(
-                              context,
-                              i,
-                              _nav[i].$1,
-                              _nav[i].$2,
-                              _nav[i].$3,
+                          Flexible(
+                            fit: FlexFit.loose,
+                            child: SizedBox(
+                              width: 104,
+                              child: _navTab(
+                                context,
+                                i,
+                                _nav[i].$1,
+                                _nav[i].$2,
+                                _nav[i].$3,
+                              ),
                             ),
                           ),
                       ],
@@ -609,12 +658,15 @@ class _HostShellState extends State<HostShell> with WindowListener {
                 ],
               ),
               const SizedBox(height: 2),
-              Text(
-                '$number  $en',
-                style: t.instrument.copyWith(
-                  fontSize: 11,
-                  height: 1,
-                  color: active ? ink : p.fgMute,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '$number  $en',
+                  style: t.instrument.copyWith(
+                    fontSize: 11,
+                    height: 1,
+                    color: active ? ink : p.fgMute,
+                  ),
                 ),
               ),
             ],
@@ -759,7 +811,9 @@ class _HostShellState extends State<HostShell> with WindowListener {
           children: <Widget>[
             for (final item in items)
               SizedBox(
-                width: 168,
+                width: MediaQuery.sizeOf(context).width < 1200
+                    ? (MediaQuery.sizeOf(context).width - 4) / items.length
+                    : 168,
                 child: _resItem(t, item.$1, item.$2, item.$3, item.$4, item.$5),
               ),
           ],
@@ -819,6 +873,9 @@ class _HostShellState extends State<HostShell> with WindowListener {
   }
 
   Widget _systemRail(BuildContext context) {
+    // Link / RTT is already present in the resource bar. On short desktops
+    // keep that space for USB errors and the connection controls.
+    final short = MediaQuery.sizeOf(context).height < 740;
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
     final s = widget.state;
@@ -859,9 +916,12 @@ class _HostShellState extends State<HostShell> with WindowListener {
               children: <Widget>[
                 Expanded(
                   child: GestureDetector(
-                    onTap: s.connected
+                    onTap: s.connected || _connecting || s.firmwareBusy
                         ? null
-                        : () => setState(() => _usb = true),
+                        : () => setState(() {
+                            _usb = true;
+                            _connectError = '';
+                          }),
                     child: HostChip(
                       label: 'USB',
                       color: p.valueGreen,
@@ -872,9 +932,12 @@ class _HostShellState extends State<HostShell> with WindowListener {
                 const SizedBox(width: 4),
                 Expanded(
                   child: GestureDetector(
-                    onTap: s.connected
+                    onTap: s.connected || _connecting || s.firmwareBusy
                         ? null
-                        : () => setState(() => _usb = false),
+                        : () => setState(() {
+                            _usb = false;
+                            _connectError = '';
+                          }),
                     child: HostChip(
                       label: 'TCP',
                       color: p.accent,
@@ -943,7 +1006,10 @@ class _HostShellState extends State<HostShell> with WindowListener {
                                     ),
                                   ),
                               ],
-                              onChanged: s.connected
+                              onChanged:
+                                  s.connected ||
+                                      _connecting ||
+                                      s.loadingUsbDevices
                                   ? null
                                   : (v) => setState(() => _usbSerial = v),
                             ),
@@ -952,7 +1018,13 @@ class _HostShellState extends State<HostShell> with WindowListener {
                       ),
                       const SizedBox(width: 3),
                       GestureDetector(
-                        onTap: s.connected || _connecting ? null : _refreshUsb,
+                        onTap:
+                            s.connected ||
+                                _connecting ||
+                                s.loadingUsbDevices ||
+                                s.firmwareBusy
+                            ? null
+                            : _refreshUsb,
                         child: Container(
                           width: 24,
                           height: 24,
@@ -994,7 +1066,10 @@ class _HostShellState extends State<HostShell> with WindowListener {
               variant: s.connected
                   ? GuiButtonVariant.danger
                   : GuiButtonVariant.primary,
-              onPressed: _connecting || s.firmwareBusy
+              onPressed:
+                  _connecting ||
+                      s.firmwareBusy ||
+                      (!s.connected && _usb && s.loadingUsbDevices)
                   ? null
                   : (s.connected ? _disconnect : _connectFromRail),
             ),
@@ -1059,64 +1134,65 @@ class _HostShellState extends State<HostShell> with WindowListener {
             ),
           ),
           Container(height: 1, color: p.lineDim),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 7, 8, 5),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Text(
-                      'LINK / 链路',
-                      style: t.caption.copyWith(fontSize: 10, color: p.fgDim),
-                    ),
-                    const Spacer(),
-                    Text(
-                      s.connected ? s.transport : 'OFF',
-                      style: t.label.copyWith(
-                        fontSize: 11,
-                        color: s.connected ? p.stNormal : p.stWarn,
+          if (!short)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 7, 8, 5),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Text(
+                        'LINK / 链路',
+                        style: t.caption.copyWith(fontSize: 10, color: p.fgDim),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 5),
-                Row(
-                  children: List<Widget>.generate(
-                    8,
-                    (i) => Expanded(
-                      child: Container(
-                        height: 18,
-                        margin: const EdgeInsets.only(right: 2),
-                        color: s.connected
-                            ? p.accent.withValues(alpha: 0.25 + i * 0.07)
-                            : p.lineDim.withValues(alpha: 0.45),
+                      const Spacer(),
+                      Text(
+                        s.connected ? s.transport : 'OFF',
+                        style: t.label.copyWith(
+                          fontSize: 11,
+                          color: s.connected ? p.stNormal : p.stWarn,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Row(
+                    children: List<Widget>.generate(
+                      8,
+                      (i) => Expanded(
+                        child: Container(
+                          height: 18,
+                          margin: const EdgeInsets.only(right: 2),
+                          color: s.connected
+                              ? p.accent.withValues(alpha: 0.25 + i * 0.07)
+                              : p.lineDim.withValues(alpha: 0.45),
+                        ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: <Widget>[
-                    Text(
-                      'RTT',
-                      style: t.label.copyWith(fontSize: 11, color: p.fgMute),
-                    ),
-                    const Spacer(),
-                    Text(
-                      s.rttMs == null
-                          ? '—'
-                          : '${s.rttMs!.toStringAsFixed(1)} ms',
-                      style: t.label.copyWith(
-                        fontSize: 11,
-                        color: s.connected ? p.stNormal : p.fgMute,
+                  const SizedBox(height: 4),
+                  Row(
+                    children: <Widget>[
+                      Text(
+                        'RTT',
+                        style: t.label.copyWith(fontSize: 11, color: p.fgMute),
                       ),
-                    ),
-                  ],
-                ),
-              ],
+                      const Spacer(),
+                      Text(
+                        s.rttMs == null
+                            ? '—'
+                            : '${s.rttMs!.toStringAsFixed(1)} ms',
+                        style: t.label.copyWith(
+                          fontSize: 11,
+                          color: s.connected ? p.stNormal : p.fgMute,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
           Container(height: 1, color: p.lineDim),
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 7, 8, 5),
@@ -1259,12 +1335,15 @@ class _HostShellState extends State<HostShell> with WindowListener {
             'MOTION CONTROL / HOST TOOL',
             style: t.label.copyWith(fontSize: 11, color: p.fgMute),
           ),
-          const Spacer(),
-          Text(
-            'USB CDC · DFU 1.1 · ENCODER KTH7823 ×2 · FOC SVPWM',
-            style: t.label.copyWith(fontSize: 11, color: p.fgMute),
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                'USB CDC · DFU 1.1 · ENCODER KTH7823 ×2 · FOC SVPWM',
+                style: t.label.copyWith(fontSize: 11, color: p.fgMute),
+              ),
+            ),
           ),
-          const Spacer(),
           Text('G6618', style: t.label.copyWith(fontSize: 11, color: p.fgDim)),
           const SizedBox(width: 8),
           Text(

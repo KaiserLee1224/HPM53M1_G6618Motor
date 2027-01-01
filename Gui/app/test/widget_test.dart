@@ -11,8 +11,8 @@ void main() {
   testWidgets('single page renders top bar, zones and persistent bottom bar', (
     WidgetTester tester,
   ) async {
-    // The shell targets a desktop window (minimumSize 1024x640); render at the
-    // default 1280x800 so the smoke test exercises a supported size.
+    // The shell targets a desktop window (minimumSize 1024x640); render at
+    // 1280x800 so the smoke test exercises a supported size.
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -25,7 +25,7 @@ void main() {
     expect(find.text('实时波形'), findsOneWidget);
 
     final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
-    expect(app.title, 'AliceDynamic_G6618');
+    expect(app.title, 'AliceDynamic');
     expect(find.text(HostShell.productName), findsNWidgets(3));
     expect(app.theme?.useMaterial3, isTrue);
     expect(app.theme?.colorScheme.brightness, Brightness.dark);

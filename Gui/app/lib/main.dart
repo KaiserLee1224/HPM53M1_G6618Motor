@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'bridge/frb/api.dart' as frb;
@@ -29,6 +30,12 @@ Future<void> main() async {
   }
 }
 
+/// Respect the usable desktop (logical pixels, excluding system panels).
+Size hostWindowSize(Size area, {bool minimum = false}) => Size(
+  math.min(area.width, minimum ? 1024.0 : 1600.0),
+  math.min(area.height, minimum ? 640.0 : 1000.0),
+);
+
 /// Hides the native title bar and shows the window once Flutter is ready.
 ///
 /// `TitleBarStyle.hidden` only custom-draws the title area away — it does not
@@ -39,9 +46,17 @@ Future<void> main() async {
 Future<void> _configureWindow() async {
   try {
     await windowManager.ensureInitialized();
-    const windowOptions = WindowOptions(
-      size: Size(1600, 1000),
-      minimumSize: Size(1280, 800),
+    var area = const Size(1600, 1000);
+    try {
+      final display = await screenRetriever.getPrimaryDisplay();
+      final bounds = display.visibleSize ?? display.size;
+      if (bounds.isFinite && !bounds.isEmpty) area = bounds;
+    } catch (error) {
+      debugPrint('Display work area unavailable: $error');
+    }
+    final windowOptions = WindowOptions(
+      size: hostWindowSize(area),
+      minimumSize: hostWindowSize(area, minimum: true),
       center: true,
       title: HostShell.productName,
       titleBarStyle: TitleBarStyle.hidden,
@@ -112,7 +127,11 @@ class BridgeStartupErrorApp extends StatelessWidget {
                 const SizedBox(height: 8),
                 const Text('请检查 gui_frb.dll 是否与可执行文件位于同一目录。'),
                 const SizedBox(height: 16),
-                SelectableText(error, textAlign: TextAlign.center),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: SelectableText(error, textAlign: TextAlign.center),
+                  ),
+                ),
               ],
             ),
           ),
@@ -185,19 +204,15 @@ class _GuiAppState extends State<GuiApp> with SingleTickerProviderStateMixin {
     if (image != null) _reveal.forward(from: 0);
   }
 
-  /// Append the device name once the PROTO_INFO handshake identifies it.
-  String _windowTitle = HostShell.productName;
-
   @override
   void initState() {
     super.initState();
-    _state.addListener(_syncWindowTitle);
     // Optional launch-time connection for bench tests / CI:
     //   G6618_AUTOCONNECT=127.0.0.1:9000  or  G6618_AUTOCONNECT=usb
     final auto = Platform.environment['G6618_AUTOCONNECT'];
     if (auto != null && auto.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _state.connect(auto);
+        if (mounted) _state.connect(auto);
       });
     }
   }
@@ -206,21 +221,8 @@ class _GuiAppState extends State<GuiApp> with SingleTickerProviderStateMixin {
   void dispose() {
     _reveal.dispose();
     _previous?.dispose();
-    _state.removeListener(_syncWindowTitle);
     _state.dispose();
     super.dispose();
-  }
-
-  /// Pushes the state-derived title to the native window. The platform channel
-  /// only exists in a real desktop window; widget tests have none, so a failed
-  /// call is expected and ignored.
-  void _syncWindowTitle() {
-    final title = _state.connected && _state.deviceName.isNotEmpty
-        ? '${HostShell.productName} · ${_state.deviceName}'
-        : HostShell.productName;
-    if (title == _windowTitle) return;
-    _windowTitle = title;
-    windowManager.setTitle(title).catchError((Object _) {});
   }
 
   @override
@@ -228,47 +230,45 @@ class _GuiAppState extends State<GuiApp> with SingleTickerProviderStateMixin {
     final palette = _light
         ? const GuiPalette.light()
         : const GuiPalette.silicon();
-    return ListenableBuilder(
-      listenable: _state,
-      builder: (context, _) => MaterialApp(
-        title: _windowTitle,
-        debugShowCheckedModeBanner: false,
-        theme: buildGuiTheme(palette: palette),
-        themeAnimationDuration: Duration.zero,
-        home: RepaintBoundary(
-          key: _frameKey,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Container(
-                key: const Key('window_frame'),
-                decoration: BoxDecoration(
-                  color: palette.bgVoid,
-                  border: Border.all(color: palette.accent, width: 1.5),
-                ),
-                child: HostShell(
-                  state: _state,
-                  lightTheme: _light,
-                  themeButtonKey: _themeButtonKey,
-                  onToggleTheme: _toggleTheme,
-                ),
+    // Only HostShell listens to telemetry. Do not recreate MaterialApp per sample.
+    return MaterialApp(
+      title: HostShell.productName,
+      debugShowCheckedModeBanner: false,
+      theme: buildGuiTheme(palette: palette),
+      themeAnimationDuration: Duration.zero,
+      home: RepaintBoundary(
+        key: _frameKey,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(
+              key: const Key('window_frame'),
+              decoration: BoxDecoration(
+                color: palette.bgVoid,
+                border: Border.all(color: palette.accent, width: 1.5),
               ),
-              if (_previous case final image?)
-                IgnorePointer(
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      key: const Key('theme-reveal'),
-                      painter: _RevealPainter(
-                        image,
-                        _origin,
-                        _frameSize,
-                        _reveal,
-                      ),
+              child: HostShell(
+                state: _state,
+                lightTheme: _light,
+                themeButtonKey: _themeButtonKey,
+                onToggleTheme: _toggleTheme,
+              ),
+            ),
+            if (_previous case final image?)
+              IgnorePointer(
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    key: const Key('theme-reveal'),
+                    painter: _RevealPainter(
+                      image,
+                      _origin,
+                      _frameSize,
+                      _reveal,
                     ),
                   ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ),
     );

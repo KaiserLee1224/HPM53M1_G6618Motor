@@ -1,4 +1,9 @@
-# AliceDynamic_G6618 · Windows / Linux 桌面端
+# AliceDynamic · Windows / Linux 桌面端
+
+窗口标题固定为 `AliceDynamic`。文件名保留机型：Windows `AliceDynamic_G6618.exe`，Linux `./AliceDynamic_G6618`。启动时按可用工作区缩小窗口，最大初始尺寸 1600×1000，最小布局 1024×640（逻辑像素）。
+紧凑总览把六个指标移到双表盘与快速控制下方。角度按实际遥测显示，跨零走短弧，高速直接显示采样值；指针不按转速外推，不能据此判断高速转向。多板连接时手选唯一序列号。
+
+回归：在本目录运行 `flutter test test/host_visual_test.dart test/widget_test.dart test/host_workflow_test.dart`。生成日夜对照可用 `flutter test --dart-define=VISUAL_OUTPUT=build/screens test/host_visual_test.dart`。
 
 应用从 `lib/main.dart` 启动。构建步骤与依赖见 [Gui 开发指南](../README.md)，图标说明见 [ref/ICON_CUSTOMIZATION.md](../ref/ICON_CUSTOMIZATION.md)。
 

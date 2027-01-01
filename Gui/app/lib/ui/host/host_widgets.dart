@@ -1,12 +1,22 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 
 import '../../state/app_state.dart';
 import '../../theme/gui_palette.dart';
 import '../toast_overlay.dart';
 import '../../theme/gui_type.dart';
+
+/// Never infer which board the operator intended on a multi-device bus.
+String? selectUsbSerial(Iterable<String> devices, String? selected) {
+  final serials = devices.toList();
+  if (selected != null &&
+      (selected.isNotEmpty || serials.length == 1) &&
+      serials.where((sn) => sn == selected).length == 1) {
+    return selected;
+  }
+  return serials.length == 1 && selected == null ? serials.single : null;
+}
 
 /// 总览与整定共用同一条 USB 设备清错路径，独立于标定记录的擦除。
 class HostFaultClearButton extends StatelessWidget {
@@ -580,7 +590,6 @@ class HostEncoderGauge extends StatefulWidget {
     required this.color,
     required this.rangeLabel,
     required this.direction,
-    this.scaleLabel,
   });
 
   final String title;
@@ -593,7 +602,6 @@ class HostEncoderGauge extends StatefulWidget {
   final Color color;
   final String rangeLabel;
   final String direction;
-  final String? scaleLabel;
 
   @override
   State<HostEncoderGauge> createState() => _HostEncoderGaugeState();
@@ -601,204 +609,124 @@ class HostEncoderGauge extends StatefulWidget {
 
 class _HostEncoderGaugeState extends State<HostEncoderGauge>
     with SingleTickerProviderStateMixin {
-  late final Ticker _ticker;
-  // Repaint only the dial on a ticker frame, not the telemetry text or layout.
-  late final ValueNotifier<double> _visual;
-  Duration? _lastTick;
+  // Only animate between actual samples. A stale RPM must never keep moving
+  // the pointer after telemetry has stopped.
+  late final AnimationController _visual = AnimationController.unbounded(
+    vsync: this,
+    value: _angle,
+  );
+
+  bool get _valid => widget.hasAngle && widget.angleDeg.isFinite;
+  double get _angle => _valid ? widget.angleDeg % 360 : 0;
 
   @override
-  void initState() {
-    super.initState();
-    _visual = ValueNotifier(widget.angleDeg);
-    _ticker = createTicker(_onTick)..start();
+  void didUpdateWidget(HostEncoderGauge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_valid ||
+        !oldWidget.hasAngle ||
+        !oldWidget.angleDeg.isFinite ||
+        MediaQuery.disableAnimationsOf(context)) {
+      _visual.value = _angle;
+      return;
+    }
+    if (widget.angleDeg == oldWidget.angleDeg) return;
+    final from = _visual.value % 360;
+    final delta = (_angle - from + 180) % 360 - 180;
+    // At high speed there may be whole turns between samples; do not invent
+    // a direction of travel by interpolating across an ambiguous half turn.
+    if (delta.abs() >= 150 || (widget.hasSpeed && widget.rpm.abs() > 120)) {
+      _visual.value = _angle;
+    } else {
+      _visual.value = from;
+      _visual.animateTo(
+        from + delta,
+        duration: const Duration(milliseconds: 70),
+        curve: Curves.easeOut,
+      );
+    }
   }
 
   @override
   void dispose() {
-    _ticker.dispose();
     _visual.dispose();
     super.dispose();
-  }
-
-  double _shortestDelta(double deg) {
-    var d = (deg + 540.0) % 360.0;
-    if (d < 0) d += 360.0;
-    return d - 180.0;
-  }
-
-  void _onTick(Duration elapsed) {
-    final previous = _lastTick;
-    _lastTick = elapsed;
-    if (previous == null) return;
-    final dt = (elapsed - previous).inMicroseconds / 1000000.0;
-    if (dt <= 0) return;
-    final speed = widget.rpm;
-    var visual = _visual.value;
-    if (speed.abs() > 0.02) {
-      // The needle is intentionally capped visually for very high rotor RPM;
-      // the numeric readout still shows the true encoder/axis value.
-      final visualRpm = speed.sign * math.min(speed.abs(), 120.0);
-      visual += visualRpm * 6.0 * dt.clamp(0.001, 0.05);
-      // Correct accumulated phase error without snapping at 10 Hz telemetry.
-      if (speed.abs() <= 120.0) {
-        visual +=
-            _shortestDelta(widget.angleDeg - visual) *
-            (1.0 - math.exp(-dt / 0.18));
-      }
-    } else {
-      visual +=
-          _shortestDelta(widget.angleDeg - visual) *
-          (1.0 - math.exp(-dt / 0.075));
-    }
-    visual = ((visual % 360.0) + 360.0) % 360.0;
-    if (_shortestDelta(visual - _visual.value).abs() < 0.004) return;
-    _visual.value = visual;
   }
 
   @override
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
-    final angle = ((widget.angleDeg % 360.0) + 360.0) % 360.0;
+    final speedValid = widget.hasSpeed && widget.rpm.isFinite;
+    final degrees = (_angle * 10).round() % 3600 / 10;
+    final ink = widget.color;
     return Column(
-      children: <Widget>[
+      children: [
         Row(
-          children: <Widget>[
-            Text(
-              widget.latin.toUpperCase(),
-              style: t.label.copyWith(fontSize: 10, color: p.fgMute),
-            ),
+          children: [
+            Container(width: 3, height: 10, color: ink),
             const SizedBox(width: 5),
-            Text(
-              widget.title,
-              style: t.body.copyWith(fontSize: 12, color: p.fgDim),
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '${widget.latin}  ${widget.title}',
+                  style: t.label.copyWith(fontSize: 12, color: p.fgStrong),
+                ),
+              ),
             ),
-            const Spacer(),
             Text(
               widget.rangeLabel,
               style: t.label.copyWith(fontSize: 10, color: p.fgMute),
             ),
           ],
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 3),
         Expanded(
           child: LayoutBuilder(
-            builder: (context, c) {
-              final side = math.min(c.maxWidth, c.maxHeight);
+            builder: (context, box) {
+              final side = math.min(box.maxWidth, box.maxHeight);
               return Center(
-                child: SizedBox(
-                  width: side,
-                  height: side,
+                child: SizedBox.square(
+                  dimension: side,
                   child: Stack(
                     alignment: Alignment.center,
-                    children: <Widget>[
+                    children: [
                       Positioned.fill(
                         child: RepaintBoundary(
-                          child: CustomPaint(
-                            painter: EncoderGaugePainter(
-                              hasAngle: widget.hasAngle,
-                              visualAngle: _visual,
-                              color: widget.color,
-                              palette: p,
-                            ),
-                          ),
-                        ),
-                      ),
-                      SizedBox(
-                        // Keep both lines inside the inner arc on the shorter output dial.
-                        width: EncoderGaugePainter.radiusFor(side) * 0.85,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    widget.hasAngle
-                                        ? angle.toStringAsFixed(1)
-                                        : '—',
-                                    style: t.data.copyWith(
-                                      fontSize: side * 0.15,
-                                      height: 0.95,
-                                      letterSpacing: 0,
-                                      color: widget.hasAngle
-                                          ? p.fgStrong
-                                          : p.fgMute,
-                                    ),
-                                  ),
-                                  Text(
-                                    '°',
-                                    style: t.label.copyWith(
-                                      fontSize: side * 0.09,
-                                      height: 1,
-                                      color: widget.color,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Container(
-                              height: 1,
-                              width: side * 0.27,
-                              margin: const EdgeInsets.symmetric(vertical: 2),
-                              color: widget.color.withValues(alpha: 0.48),
-                            ),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.baseline,
-                                textBaseline: TextBaseline.alphabetic,
-                                children: [
-                                  Text(
-                                    !widget.hasSpeed
-                                        ? '—'
-                                        : widget.rpm.abs().toStringAsFixed(
-                                            widget.maxRpm > 1000 ? 0 : 1,
-                                          ),
-                                    style: t.data.copyWith(
-                                      fontSize: side * 0.096,
-                                      height: 1,
-                                      letterSpacing: 0,
-                                      color: widget.hasSpeed
-                                          ? widget.color
-                                          : p.fgMute,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    'RPM',
-                                    style: t.label.copyWith(
-                                      fontSize: (side * 0.06).clamp(10.0, 13.0),
-                                      height: 1,
-                                      color: p.fgDim,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                          child: CustomPaint(painter: _DialFace(ink, p)),
                         ),
                       ),
                       for (final (alignment, label) in const [
                         (Alignment.topCenter, '0°'),
-                        (Alignment.centerRight, '90°'),
-                        (Alignment.bottomCenter, '180°'),
-                        (Alignment.centerLeft, '270°'),
+                        (Alignment.centerRight, '90'),
+                        (Alignment.bottomCenter, '180'),
+                        (Alignment.centerLeft, '270'),
                       ])
                         Align(
                           alignment: alignment,
                           child: Text(
                             label,
                             style: t.label.copyWith(
-                              fontSize: (side * 0.06).clamp(10.0, 13.0),
-                              letterSpacing: 0,
+                              fontSize: (side * .072).clamp(10.0, 13.0),
                               height: 1,
+                              letterSpacing: 0,
                               color: p.fgDim,
                             ),
                           ),
                         ),
+                      Positioned.fill(
+                        child: RepaintBoundary(
+                          child: CustomPaint(
+                            painter: EncoderGaugePainter(
+                              hasAngle: _valid,
+                              visualAngle: _visual,
+                              color: ink,
+                              palette: p,
+                            ),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -806,27 +734,159 @@ class _HostEncoderGaugeState extends State<HostEncoderGauge>
             },
           ),
         ),
-        const SizedBox(height: 3),
+        const SizedBox(height: 2),
         Row(
-          children: <Widget>[
+          children: [
             Expanded(
-              child: Text(
-                widget.direction,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: t.label.copyWith(fontSize: 11, color: p.fgDim),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _valid ? degrees.toStringAsFixed(1) : '—',
+                      style: t.data.copyWith(
+                        fontSize: 25,
+                        height: .95,
+                        color: _valid ? ink : p.fgMute,
+                      ),
+                    ),
+                    Text(
+                      '°',
+                      style: t.label.copyWith(
+                        fontSize: 15,
+                        height: 1,
+                        color: ink,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-            if (widget.scaleLabel != null)
-              Text(
-                widget.scaleLabel!,
-                style: t.label.copyWith(fontSize: 10, color: widget.color),
+            Container(
+              width: 1,
+              height: 16,
+              margin: const EdgeInsets.symmetric(horizontal: 10),
+              color: p.line,
+            ),
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Text(
+                      speedValid
+                          ? widget.rpm.abs().toStringAsFixed(
+                              widget.maxRpm > 1000 ? 0 : 1,
+                            )
+                          : '—',
+                      style: t.data.copyWith(
+                        fontSize: 22,
+                        height: 1,
+                        color: speedValid ? p.fgStrong : p.fgMute,
+                      ),
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      'RPM',
+                      style: t.label.copyWith(fontSize: 11, color: p.fgDim),
+                    ),
+                  ],
+                ),
               ),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: Container(height: 1, color: ink.withValues(alpha: 0.38)),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              speedValid ? widget.direction : 'WAIT LINK',
+              style: t.label.copyWith(fontSize: 10, color: p.fgDim),
+            ),
           ],
         ),
       ],
     );
   }
+}
+
+// Etched azimuth plate. The scale is static; only the hairline needle repaints.
+class _DialFace extends CustomPainter {
+  const _DialFace(this.ink, this.palette);
+  final Color ink;
+  final GuiPalette palette;
+  static double radius(Size size) => math.max(
+    0,
+    size.shortestSide / 2 - (size.shortestSide * .12).clamp(17.0, 24.0),
+  );
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = radius(size);
+    if (r < 16) return;
+    final center = size.center(Offset.zero);
+    final pen = Paint()..style = PaintingStyle.stroke;
+    canvas.drawCircle(center, r, Paint()..color = palette.bgBase);
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    // Fine registration lines and four gaps at the principal bearings.
+    pen
+      ..strokeWidth = .8
+      ..color = ink.withValues(alpha: .20);
+    canvas.drawLine(Offset(-r * .69, 0), Offset(r * .69, 0), pen);
+    canvas.drawLine(Offset(0, -r * .69), Offset(0, r * .69), pen);
+    final rim = Rect.fromCircle(center: Offset.zero, radius: r);
+    pen
+      ..strokeWidth = 1
+      ..color = ink.withValues(alpha: .68);
+    for (var i = 0; i < 4; i++) {
+      canvas.drawArc(
+        rim,
+        i * math.pi / 2 + .055,
+        math.pi / 2 - .11,
+        false,
+        pen,
+      );
+    }
+    for (var i = 0; i < 36; i++) {
+      final cardinal = i % 9 == 0;
+      final major = i % 3 == 0;
+      pen
+        ..strokeWidth = cardinal
+            ? 2
+            : major
+            ? 1.35
+            : .9
+        ..color = cardinal
+            ? palette.fgStrong
+            : ink.withValues(alpha: major ? 0.95 : .55);
+      canvas.drawLine(
+        Offset(
+          0,
+          -r *
+              (cardinal
+                  ? 0.74
+                  : major
+                  ? 0.81
+                  : .89),
+        ),
+        Offset(0, -r * (cardinal ? 1.03 : .95)),
+        pen,
+      );
+      canvas.rotate(math.pi / 18);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_DialFace old) => old.ink != ink || old.palette != palette;
 }
 
 class EncoderGaugePainter extends CustomPainter {
@@ -836,147 +896,60 @@ class EncoderGaugePainter extends CustomPainter {
     required this.color,
     required this.palette,
   }) : super(repaint: visualAngle);
-
   final bool hasAngle;
-  final ValueNotifier<double> visualAngle;
+  final Animation<double> visualAngle;
   final Color color;
   final GuiPalette palette;
-
-  // Each cell spans 5 degrees, clockwise from 12 o'clock. The pointer itself
-  // is continuous: never quantize it to the VFD cell index.
-  static const _cells = 72;
-  static const _step = 2 * math.pi / _cells;
-  static final _axes = List.generate(
-    _cells,
-    (i) => Offset(math.sin(i * _step), -math.cos(i * _step)),
-  );
-
-  // Leave space for the longest bearing (270°) even under the needle tip.
-  static double radiusFor(double side) =>
-      math.max(0.0, side / 2 - (side * 0.10).clamp(18.0, 23.0));
-
   @override
   void paint(Canvas canvas, Size size) {
-    final r = radiusFor(size.shortestSide);
-    if (r < 20) return;
-    final night = !palette.isLight;
-    final ink = night ? color : palette.fgStrong;
+    final r = _DialFace.radius(size);
+    if (r < 16) return;
     final center = size.center(Offset.zero);
-    final sweep = hasAngle ? (visualAngle.value % 360) * math.pi / 180 : 0.0;
-    final stroke = Paint()..style = PaintingStyle.stroke;
-    void ring(double radius, double width, Color tint) {
-      stroke
-        ..color = tint
-        ..strokeWidth = width;
-      canvas.drawCircle(center, radius, stroke);
+    final pen = Paint();
+    if (hasAngle) {
+      final tip = Offset(0, -r * .94);
+      final tail = Offset(0, r * .20);
+      final ink = palette.valueOrange;
+      canvas.save();
+      canvas.translate(center.dx, center.dy);
+      canvas.rotate(visualAngle.value * math.pi / 180);
+      pen
+        ..color = ink.withValues(alpha: .23)
+        ..strokeWidth = 3.5;
+      canvas.drawLine(tail, tip, pen);
+      pen
+        ..color = ink
+        ..strokeWidth = 1.5;
+      canvas.drawLine(tail, tip, pen);
+      canvas.drawLine(Offset(-2.5, tail.dy), Offset(2.5, tail.dy), pen);
+      pen
+        ..strokeWidth = 1
+        ..color = palette.fgStrong;
+      canvas.drawLine(Offset(0, -r * .79), tip, pen);
+      canvas.restore();
     }
-
-    // Recessed face and a narrow, broken index around the digital window.
-    canvas.drawCircle(
-      center,
-      r,
-      Paint()..color = night ? palette.bgBase : palette.bgPanel,
-    );
-    ring(r, 1, ink.withValues(alpha: 0.72));
-    ring(r * 0.81, 0.8, ink.withValues(alpha: 0.48));
-    final hub = Rect.fromCircle(center: center, radius: r * 0.56);
-    stroke
-      ..color = ink.withValues(alpha: 0.54)
-      ..strokeWidth = 1;
-    for (var i = 0; i < 4; i++) {
-      canvas.drawArc(
-        hub,
-        i * math.pi / 2 + 0.1,
-        math.pi / 2 - 0.2,
-        false,
-        stroke,
-      );
-    }
-
-    // A single phosphor halo for the whole lit arc, never a blur per cell.
-    final band = Rect.fromCircle(center: center, radius: r * 0.895);
-    if (night && sweep > 0) {
-      stroke
-        ..color = color.withValues(alpha: 0.36)
-        ..strokeWidth = r * 0.14
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, r * 0.065);
-      canvas.drawArc(band, -math.pi / 2, sweep, false, stroke);
-      stroke.maskFilter = null;
-    }
-    final off = ink.withValues(alpha: night ? 0.22 : 0.13);
-    final minor = ink.withValues(alpha: 0.62);
-    final major = night ? palette.fgStrong : ink;
-    for (var i = 0; i < _cells; i++) {
-      final lit = (i + 0.5) * _step <= sweep;
-      stroke
-        ..color = lit ? color : off
-        ..strokeWidth = r * 0.107;
-      canvas.drawArc(
-        band,
-        i * _step - math.pi / 2 + _step * 0.12,
-        _step * 0.76,
-        false,
-        stroke,
-      );
-      final axis = _axes[i];
-      final cardinal = i % 18 == 0;
-      final index = i % 6 == 0;
-      stroke
-        ..color = cardinal
-            ? major
-            : index
-            ? ink
-            : minor
-        ..strokeWidth = cardinal
-            ? 2.6
-            : index
-            ? 1.8
-            : 0.85;
-      canvas.drawLine(
-        center +
-            axis *
-                (r *
-                    (cardinal
-                        ? 0.61
-                        : index
-                        ? 0.66
-                        : 0.735)),
-        center + axis * (r * 0.79),
-        stroke,
-      );
-    }
-    if (!hasAngle) return;
-
-    // A bright lance floats between the readout and the outer index.
-    canvas.save();
-    canvas.translate(center.dx, center.dy);
-    canvas.rotate(sweep);
-    final blade = Path()
-      ..moveTo(0, -r * 1.015)
-      ..lineTo(r * 0.048, -r * 0.62)
-      ..lineTo(0, -r * 0.54)
-      ..lineTo(-r * 0.048, -r * 0.62)
-      ..close();
-    stroke
-      ..strokeJoin = StrokeJoin.round
-      ..strokeWidth = 2.2
+    pen
+      ..style = PaintingStyle.fill
       ..color = palette.bgBase;
-    canvas.drawPath(blade, stroke);
-    canvas.drawPath(
-      blade,
-      Paint()..color = night ? palette.valueOrange : palette.accent,
-    );
-    if (night) {
-      stroke
-        ..color = const Color(0xFFFFF3BF)
-        ..strokeWidth = 1.35;
-      canvas.drawLine(Offset(0, -r * 0.62), Offset(0, -r), stroke);
+    canvas.drawCircle(center, 4.2, pen);
+    pen
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = color;
+    canvas.drawCircle(center, 3.9, pen);
+    if (hasAngle) {
+      canvas.drawCircle(
+        center,
+        1.4,
+        pen
+          ..style = PaintingStyle.fill
+          ..color = palette.fgStrong,
+      );
     }
-    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant EncoderGaugePainter old) =>
+  bool shouldRepaint(EncoderGaugePainter old) =>
       old.hasAngle != hasAngle ||
       old.visualAngle != visualAngle ||
       old.color != color ||

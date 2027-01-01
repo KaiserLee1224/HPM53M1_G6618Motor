@@ -31,23 +31,30 @@ class HostOverviewPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final h = constraints.maxHeight;
+        // A1 needs two legible dials plus 270 px of metrics; A2 needs 390 px.
+        // Move the six readings below both cards instead of shrinking the controls.
+        final compact = constraints.maxWidth < 1080;
+        final h = constraints.maxHeight - (compact ? 84 : 0);
         final top = math.max(300.0, h * 0.40);
         final middle = math.max(245.0, h * 0.36);
         final bottom = math.max(170.0, h - top - middle - 12);
         return SingleChildScrollView(
           child: SizedBox(
-            height: top + middle + bottom + 12,
+            height: top + middle + bottom + 12 + (compact ? 84 : 0),
             child: Column(
               children: <Widget>[
                 SizedBox(
                   height: top,
                   child: Row(
                     children: <Widget>[
-                      Expanded(flex: 7, child: _DriveOverview(state: state)),
-                      const SizedBox(width: 6),
                       Expanded(
-                        flex: 4,
+                        child: _DriveOverview(state: state, compact: compact),
+                      ),
+                      const SizedBox(width: 6),
+                      SizedBox(
+                        width: compact
+                            ? 390
+                            : (constraints.maxWidth - 6) * 4 / 11,
                         child: HostQuickControl(
                           key: ValueKey((state.connected, state.sessionStart)),
                           state: state,
@@ -58,6 +65,13 @@ class HostOverviewPage extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 6),
+                if (compact) ...[
+                  SizedBox(
+                    height: 78,
+                    child: _DriveMetrics(state: state, compact: true),
+                  ),
+                  const SizedBox(height: 6),
+                ],
                 SizedBox(
                   height: middle,
                   child: Row(
@@ -101,7 +115,8 @@ class HostOverviewPage extends StatelessWidget {
 }
 
 class _DriveOverview extends StatelessWidget {
-  const _DriveOverview({required this.state});
+  const _DriveOverview({required this.state, required this.compact});
+  final bool compact;
 
   final AppState state;
 
@@ -110,14 +125,38 @@ class _DriveOverview extends StatelessWidget {
     final p = GuiPalette.of(context);
     final s = state.liveStatus ? (state.overviewStatus ?? state.status) : null;
     final valid = s != null;
-    final rotorRpm = state.overviewRpmRotor ?? state.rpmRotor ?? 0.0;
-    final outputRpm = state.overviewRpmOutput ?? state.rpmOutput ?? 0.0;
-    final outputAngleRaw = s?.posRad == null
-        ? (s?.encOutputDeg ?? 0.0)
-        : (s!.posRad! * 180.0 / math.pi);
-    final outputAngle = ((outputAngleRaw % 360.0) + 360.0) % 360.0;
-    final currentIq = s?.iQ;
-    final torqueEst = s?.torqueNm;
+    final rotorRpm = state.overviewRpmRotor ?? state.rpmRotor;
+    final outputRpm = state.overviewRpmOutput ?? state.rpmOutput;
+    final outputAngle = s?.posRad == null
+        ? s?.encOutputDeg
+        : s!.posRad! * 180.0 / math.pi;
+    Widget dial(bool rotor) {
+      final angle = rotor ? s?.encRotorDeg : outputAngle;
+      final speed = rotor ? rotorRpm : outputRpm;
+      final hasSpeed = valid && speed != null && speed.isFinite;
+      return Expanded(
+        child: HostEncoderGauge(
+          key: ValueKey((state.sessionStart, rotor)),
+          title: rotor ? '转子' : '出轴',
+          latin: rotor ? 'ROTOR' : 'OUTPUT',
+          hasAngle: angle != null && angle.isFinite,
+          hasSpeed: hasSpeed,
+          angleDeg: angle ?? 0,
+          rpm: speed ?? 0,
+          maxRpm: rotor ? 3300 : 66,
+          color: rotor ? p.valueCyan : p.valueGreen,
+          rangeLabel: rotor ? '0–3300' : '0–66',
+          direction: !hasSpeed
+              ? 'WAIT LINK'
+              : speed.abs() <= 0.05
+              ? 'HOLD'
+              : speed > 0
+              ? 'FWD / 正转'
+              : 'REV / 反转',
+        ),
+      );
+    }
+
     final run = valid && state.motorRunning;
     final fault = state.blockingFaults != 0;
     final warning = !fault && (state.deviceFaults != 0 || state.sensorWarning);
@@ -153,164 +192,34 @@ class _DriveOverview extends StatelessWidget {
         child: Row(
           children: <Widget>[
             Expanded(
-              flex: 7,
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: HostEncoderGauge(
-                      title: '转子',
-                      latin: 'ROTOR',
-                      hasAngle: valid,
-                      hasSpeed:
-                          valid &&
-                          (state.overviewRpmRotor ?? state.rpmRotor) != null,
-                      angleDeg: s?.encRotorDeg ?? 0,
-                      rpm: rotorRpm,
-                      maxRpm: 3300,
-                      color: p.valueCyan,
-                      rangeLabel: '0–3300',
-                      direction:
-                          valid &&
-                              (state.overviewRpmRotor ?? state.rpmRotor) != null
-                          ? (rotorRpm > 0.05
-                                ? 'FWD / 正转'
-                                : (rotorRpm < -0.05 ? 'REV / 反转' : 'ENC HOLD'))
-                          : 'WAIT LINK',
-                      scaleLabel: rotorRpm.abs() > 120 ? 'VIS CAP' : 'ENC',
-                    ),
-                  ),
-                  _RatioBridge(
-                    ratio: state.connected ? state.reducerRatio : null,
-                  ),
-                  Expanded(
-                    child: Column(
-                      children: <Widget>[
-                        Expanded(
-                          child: HostEncoderGauge(
-                            title: '出轴',
-                            latin: 'OUTPUT',
-                            hasAngle: valid,
-                            hasSpeed:
-                                valid &&
-                                (state.overviewRpmOutput ?? state.rpmOutput) !=
-                                    null,
-                            angleDeg: outputAngle,
-                            rpm: outputRpm,
-                            maxRpm: 66,
-                            color: p.valueGreen,
-                            rangeLabel: '0–66',
-                            direction:
-                                valid &&
-                                    (state.overviewRpmOutput ??
-                                            state.rpmOutput) !=
-                                        null
-                                ? (outputRpm > 0.05
-                                      ? 'FWD / 正转'
-                                      : (outputRpm < -0.05
-                                            ? 'REV / 反转'
-                                            : 'ENC HOLD'))
-                                : 'WAIT LINK',
-                            scaleLabel: 'ENC',
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        _OutputZeroControl(state: state),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 6),
-            SizedBox(
-              width: 270,
               child: Column(
-                children: <Widget>[
+                children: [
                   Expanded(
-                    child: Column(
-                      children: <Widget>[
-                        Expanded(
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: HostMetricCard(
-                                  label: '转矩',
-                                  latin: 'TORQUE',
-                                  value: torqueEst?.toStringAsFixed(2) ?? '—',
-                                  unit: 'N·m',
-                                  color: p.valueMagenta,
-                                  meter: (torqueEst?.abs() ?? 0) / 200,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: HostMetricCard(
-                                  label: 'Iq 电流',
-                                  latin: 'IQ',
-                                  value: currentIq?.toStringAsFixed(2) ?? '—',
-                                  unit: 'A',
-                                  color: p.valueGreen,
-                                  meter: (currentIq?.abs() ?? 0) / 10,
-                                ),
-                              ),
-                            ],
-                          ),
+                    child: Row(
+                      children: [
+                        dial(true),
+                        _RatioBridge(
+                          ratio: state.connected ? state.reducerRatio : null,
                         ),
-                        const SizedBox(height: 4),
-                        Expanded(
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: HostMetricCard(
-                                  label: '母线电压',
-                                  latin: 'DC BUS',
-                                  value: valid
-                                      ? s.vbus.toStringAsFixed(1)
-                                      : '—',
-                                  unit: 'V',
-                                  color: p.valueCyan,
-                                  meter: valid ? s.vbus / 60 : 0,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: HostDualTempCard(
-                                  motor: valid
-                                      ? '${s.ntcTemp.toStringAsFixed(1)}°C'
-                                      : '—',
-                                  drive: s?.ntc1Temp == null
-                                      ? '—'
-                                      : '${s!.ntc1Temp!.toStringAsFixed(1)}°C',
-                                  motorMeter: valid
-                                      ? (s.ntcTemp.clamp(0, 100) / 100)
-                                      : 0,
-                                  driveMeter: s?.ntc1Temp == null
-                                      ? 0
-                                      : (s!.ntc1Temp!.clamp(0, 100) / 100),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                        dial(false),
                       ],
                     ),
                   ),
                   const SizedBox(height: 5),
-                  SizedBox(
-                    height: 73,
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(child: _StatusWord(state: state)),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: _SessionData(state: state, torque: torqueEst),
-                        ),
-                      ],
-                    ),
+                  _OutputZeroControl(
+                    key: ValueKey(state.sessionStart),
+                    state: state,
                   ),
                 ],
               ),
             ),
+            if (!compact) ...[
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 270,
+                child: _DriveMetrics(state: state, compact: false),
+              ),
+            ],
           ],
         ),
       ),
@@ -318,8 +227,79 @@ class _DriveOverview extends StatelessWidget {
   }
 }
 
+class _DriveMetrics extends StatelessWidget {
+  const _DriveMetrics({required this.state, required this.compact});
+  final AppState state;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = GuiPalette.of(context);
+    final s = state.liveStatus ? (state.overviewStatus ?? state.status) : null;
+    final valid = s != null;
+    final currentIq = s?.iQ;
+    final torqueEst = s?.torqueNm;
+    final cards = <Widget>[
+      HostMetricCard(
+        label: '转矩',
+        latin: 'TORQUE',
+        value: torqueEst?.toStringAsFixed(2) ?? '—',
+        unit: 'N·m',
+        color: p.valueMagenta,
+        meter: (torqueEst?.abs() ?? 0) / 200,
+      ),
+      HostMetricCard(
+        label: 'Iq 电流',
+        latin: 'IQ',
+        value: currentIq?.toStringAsFixed(2) ?? '—',
+        unit: 'A',
+        color: p.valueGreen,
+        meter: (currentIq?.abs() ?? 0) / 10,
+      ),
+      HostMetricCard(
+        label: '母线电压',
+        latin: 'DC BUS',
+        value: valid ? s.vbus.toStringAsFixed(1) : '—',
+        unit: 'V',
+        color: p.valueCyan,
+        meter: valid ? s.vbus / 60 : 0,
+      ),
+      HostDualTempCard(
+        motor: valid ? '${s.ntcTemp.toStringAsFixed(1)}°C' : '—',
+        drive: s?.ntc1Temp == null
+            ? '—'
+            : '${s!.ntc1Temp!.toStringAsFixed(1)}°C',
+        motorMeter: valid ? (s.ntcTemp.clamp(0, 100) / 100) : 0,
+        driveMeter: s?.ntc1Temp == null
+            ? 0
+            : (s!.ntc1Temp!.clamp(0, 100) / 100),
+      ),
+      _StatusWord(state: state),
+      _SessionData(state: state, torque: torqueEst),
+    ];
+    Widget row(Iterable<Widget> items) => Row(
+      children: [
+        for (final (i, card) in items.indexed) ...[
+          if (i > 0) const SizedBox(width: 4),
+          Expanded(child: card),
+        ],
+      ],
+    );
+    if (compact) return row(cards);
+    return Column(
+      children: [
+        Expanded(child: row(cards.take(2))),
+        const SizedBox(height: 4),
+        Expanded(child: row(cards.skip(2).take(2))),
+        const SizedBox(height: 5),
+        SizedBox(height: 73, child: row(cards.skip(4))),
+      ],
+    );
+  }
+}
+
 class _OutputZeroControl extends StatefulWidget {
-  const _OutputZeroControl({required this.state});
+  const _OutputZeroControl({super.key, required this.state});
 
   final AppState state;
 
@@ -342,8 +322,11 @@ class _OutputZeroControlState extends State<_OutputZeroControl> {
       showGuiToast(context, '请先连接设备', tone: ToastTone.warn);
       return;
     }
-    if (widget.state.motorRunning) {
-      showGuiToast(context, '请先停止电机', tone: ToastTone.warn);
+    if (!widget.state.confirmedIdle ||
+        widget.state.stopping ||
+        widget.state.sendingMotion ||
+        widget.state.firmwareBusy) {
+      showGuiToast(context, '请确认已停机、实时状态正常且无进行中的操作', tone: ToastTone.warn);
       return;
     }
     final deg = current ? 0.0 : double.tryParse(_angle.text.trim());
@@ -372,59 +355,43 @@ class _OutputZeroControlState extends State<_OutputZeroControl> {
   Widget build(BuildContext context) {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    return Row(
       children: <Widget>[
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            Text(
-              '出轴零点',
-              style: t.caption.copyWith(fontSize: 10, color: p.fgMute),
+        Text('出轴零点', style: t.caption.copyWith(fontSize: 10, color: p.fgMute)),
+        const SizedBox(width: 5),
+        SizedBox(
+          width: 72,
+          height: 24,
+          child: TextField(
+            controller: _angle,
+            textAlign: TextAlign.center,
+            textAlignVertical: TextAlignVertical.center,
+            keyboardType: const TextInputType.numberWithOptions(
+              signed: true,
+              decimal: true,
             ),
-            const SizedBox(width: 5),
-            SizedBox(
-              width: 72,
-              height: 24,
-              child: TextField(
-                controller: _angle,
-                textAlign: TextAlign.center,
-                textAlignVertical: TextAlignVertical.center,
-                keyboardType: const TextInputType.numberWithOptions(
-                  signed: true,
-                  decimal: true,
-                ),
-                style: t.dense.copyWith(fontSize: 11, color: p.fgStrong),
-                decoration: const InputDecoration(
-                  isDense: true,
-                  contentPadding: EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 5,
-                  ),
-                ),
-              ),
+            style: t.dense.copyWith(fontSize: 11, color: p.fgStrong),
+            decoration: const InputDecoration(
+              isDense: true,
+              contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 5),
             ),
-            const SizedBox(width: 2),
-            Text('°', style: t.caption.copyWith(fontSize: 10, color: p.fgDim)),
-          ],
+          ),
         ),
-        const SizedBox(height: 4),
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: _ZeroAction(
-                label: '当前归零',
-                onTap: _busy ? null : () => _run(current: true),
-              ),
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: _ZeroAction(
-                label: '设为该角',
-                onTap: _busy ? null : () => _run(current: false),
-              ),
-            ),
-          ],
+        const SizedBox(width: 2),
+        Text('°', style: t.caption.copyWith(fontSize: 10, color: p.fgDim)),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _ZeroAction(
+            label: '当前归零',
+            onTap: _busy ? null : () => _run(current: true),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Expanded(
+          child: _ZeroAction(
+            label: '设为该角',
+            onTap: _busy ? null : () => _run(current: false),
+          ),
         ),
       ],
     );
@@ -536,11 +503,17 @@ class _StatusWord extends StatelessWidget {
                         ],
                       ),
                     ),
-                    child: Text('故障位 · 详情', style: t.body.copyWith(fontSize: 12, color: p.accent)),
+                    child: Text(
+                      '故障位 · 详情',
+                      style: t.body.copyWith(fontSize: 12, color: p.accent),
+                    ),
                   ),
                 )
               else
-                Text('故障位', style: t.body.copyWith(fontSize: 12, color: p.fgDim)),
+                Text(
+                  '故障位',
+                  style: t.body.copyWith(fontSize: 12, color: p.fgDim),
+                ),
               const Spacer(),
               Text(
                 sample == null && flags == 0
@@ -821,8 +794,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
     setState(() {
       _mode = mode;
       _posMode = 0;
-      _target = 0;
-      _targetCtrl.text = '0.0';
+      _clearSetpoints();
     });
     widget.onLog(
       'MODE',
@@ -841,11 +813,22 @@ class _HostQuickControlState extends State<HostQuickControl> {
   double _scale(double v) =>
       (v * (_mode == 1 ? 100 : 10)).roundToDouble() / (_mode == 1 ? 100 : 10);
 
+  void _clearSetpoints() {
+    _target = 0;
+    _targetCtrl.text = '0.0';
+    _velFfCtrl.text = '0.0';
+    _torqueFfCtrl.text = '0.0';
+  }
+
   void _setPosMode(int posMode) {
+    if (posMode == _posMode || _settingMode || widget.state.sendingMotion) {
+      return;
+    }
     setState(() {
+      // An absolute target is not a relative distance. Do not reuse either
+      // the previous target or hidden feedforward fields in the new mode.
       _posMode = posMode;
-      _target = _target.clamp(_min, _max).toDouble();
-      _targetCtrl.text = _target.toStringAsFixed(_mode == 1 ? 2 : 1);
+      _clearSetpoints();
     });
   }
 
@@ -928,9 +911,7 @@ class _HostQuickControlState extends State<HostQuickControl> {
       showGuiToast(context, '需连接设备并收到无故障的停止状态后才能解锁', tone: ToastTone.warn);
       return;
     }
-    _setTarget(0);
-    _velFfCtrl.text = '0.0';
-    _torqueFfCtrl.text = '0.0';
+    setState(_clearSetpoints);
     widget.onLog('HOST', '已解除本机运动锁，未下发命令');
   }
 
@@ -1573,64 +1554,78 @@ class _MiniWaveformPanelState extends State<_MiniWaveformPanel> {
         child: Column(
           children: <Widget>[
             Row(
-              children: <Widget>[
-                for (var i = 0; i < labels.length; i++) ...<Widget>[
-                  GestureDetector(
-                    onTap: () => setState(() {
-                      if (_selected.contains(i)) {
-                        if (_selected.length > 1) _selected.remove(i);
-                      } else {
-                        _selected.add(i);
-                      }
-                    }),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _selected.contains(i)
-                            ? colors[i].withValues(alpha: 0.14)
-                            : Colors.transparent,
-                        border: Border.all(
-                          color: _selected.contains(i)
-                              ? colors[i].withValues(alpha: 0.75)
-                              : p.lineDim,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Container(
-                            width: 6,
-                            height: 2,
-                            color: _selected.contains(i) ? colors[i] : p.fgMute,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            'CH${i + 1} ${labels[i]}',
-                            style: t.caption.copyWith(
-                              fontSize: 10,
-                              color: _selected.contains(i)
-                                  ? colors[i]
-                                  : p.fgMute,
+              children: [
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      children: <Widget>[
+                        for (var i = 0; i < labels.length; i++) ...<Widget>[
+                          GestureDetector(
+                            onTap: () => setState(() {
+                              if (_selected.contains(i)) {
+                                if (_selected.length > 1) _selected.remove(i);
+                              } else {
+                                _selected.add(i);
+                              }
+                            }),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _selected.contains(i)
+                                    ? colors[i].withValues(alpha: 0.14)
+                                    : Colors.transparent,
+                                border: Border.all(
+                                  color: _selected.contains(i)
+                                      ? colors[i].withValues(alpha: 0.75)
+                                      : p.lineDim,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Container(
+                                    width: 6,
+                                    height: 2,
+                                    color: _selected.contains(i)
+                                        ? colors[i]
+                                        : p.fgMute,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'CH${i + 1} ${labels[i]}',
+                                    style: t.caption.copyWith(
+                                      fontSize: 10,
+                                      color: _selected.contains(i)
+                                          ? colors[i]
+                                          : p.fgMute,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '${values[i]} ${units[i]}',
+                                    style: t.dense.copyWith(
+                                      fontSize: 11,
+                                      color: _selected.contains(i)
+                                          ? p.fg
+                                          : p.fgMute,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '${values[i]} ${units[i]}',
-                            style: t.dense.copyWith(
-                              fontSize: 11,
-                              color: _selected.contains(i) ? p.fg : p.fgMute,
-                            ),
-                          ),
+                          if (i != labels.length - 1) const SizedBox(width: 4),
                         ],
-                      ),
+                      ],
                     ),
                   ),
-                  if (i != labels.length - 1) const SizedBox(width: 4),
-                ],
-                const Spacer(),
+                ),
+                const SizedBox(width: 8),
                 Text(
                   'UI · $_periodMs ms',
                   style: t.label.copyWith(fontSize: 11, color: p.fgMute),

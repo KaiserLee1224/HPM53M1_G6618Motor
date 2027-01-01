@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -44,7 +45,7 @@ class _Dfu extends AppState {
         error: '',
         isPackage: true,
         packageVersion: 42,
-        slotAVersion: 41,
+        slotAVersion: path.endsWith('mixed.ota') ? 41 : 42,
         slotBVersion: 42,
       );
   @override
@@ -158,6 +159,18 @@ void main() {
     }
   });
 
+  test(
+    'OTA preview rejects wrong extension and mismatched payload versions',
+    () async {
+      final state = _Dfu();
+      addTearDown(state.dispose);
+      for (final file in ['old.bin', 'mixed.ota', 'valid.OTA']) {
+        final info = (await state.inspectFirmware(file))!;
+        expect(isCompleteOta(info), file == 'valid.OTA');
+      }
+    },
+  );
+
   for (final outcome in ['DONE', 'ERROR', 'closed']) {
     testWidgets(
       'DFU $outcome preserves chosen path, duplicate click is ignored, no premature verification',
@@ -177,7 +190,11 @@ void main() {
           ),
         );
         await tester.pump();
-        await tester.enterText(find.byType(TextField), 'pubspec.yaml');
+        final dir = Directory('build').createTempSync('dfu-test-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final path = '${dir.path}/fixture.ota';
+        File(path).writeAsBytesSync([1, 2, 3]);
+        await tester.enterText(find.byType(TextField), path);
         await tester.pump(const Duration(seconds: 2));
         await tester.pump();
         final write = find.text('写入固件');
@@ -185,7 +202,7 @@ void main() {
         await tester.pump();
         await tester.tap(write);
         await tester.pump();
-        expect(state.sent, ['fixture:pubspec.yaml']);
+        expect(state.sent, ['fixture:$path']);
         expect(state.firmwareBusy, isTrue);
         if (outcome != 'closed') {
           state.progress.add(

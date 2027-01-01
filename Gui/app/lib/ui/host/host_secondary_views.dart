@@ -2077,6 +2077,14 @@ class _TermButton extends StatelessWidget {
   }
 }
 
+/// Verification in the preview and at write time must mean the same thing.
+bool isCompleteOta(FirmwareInfoDto fw) =>
+    fw.valid &&
+    fw.path.toLowerCase().endsWith('.ota') &&
+    fw.isPackage &&
+    fw.slotAVersion == fw.packageVersion &&
+    fw.slotBVersion == fw.packageVersion;
+
 class _FirmwareDiff extends StatelessWidget {
   const _FirmwareDiff({
     required this.selected,
@@ -2099,6 +2107,7 @@ class _FirmwareDiff extends StatelessWidget {
     final p = GuiPalette.of(context);
     final t = GuiTypeScale.of(context);
     final fw = selected;
+    final usable = fw != null && isCompleteOta(fw);
     final cur = current;
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
@@ -2122,8 +2131,8 @@ class _FirmwareDiff extends StatelessWidget {
                     ),
                     const Spacer(),
                     HostChip(
-                      label: fw.valid ? 'VERIFIED' : 'INVALID',
-                      color: fw.valid ? p.stNormal : p.stFault,
+                      label: usable ? 'VERIFIED' : 'INVALID',
+                      color: usable ? p.stNormal : p.stFault,
                     ),
                   ],
                 ),
@@ -2199,7 +2208,14 @@ class _FirmwareDiff extends StatelessWidget {
                       ),
                     ],
                   ),
-                if (cur != null) ...<Widget>[
+                if (!usable)
+                  Text(
+                    fw.valid ? '需完整 .ota 包，A/B 版本必须与包版本一致' : fw.error,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.label.copyWith(color: p.stFault),
+                  ),
+                if (cur != null && usable) ...<Widget>[
                   const SizedBox(height: 5),
                   Divider(color: p.lineDim, height: 1),
                   const SizedBox(height: 5),
@@ -2233,11 +2249,8 @@ class _FirmwareDiff extends StatelessWidget {
                   ),
                   const SizedBox(height: 5),
                   Text(
-                    _diffLine(fw, cur),
-                    style: t.label.copyWith(
-                      fontSize: 12,
-                      color: fw.valid ? p.stNormal : p.stFault,
-                    ),
+                    _diffLine(cur),
+                    style: t.label.copyWith(fontSize: 12, color: p.stNormal),
                   ),
                 ],
               ],
@@ -2268,17 +2281,9 @@ class _FirmwareDiff extends StatelessWidget {
     );
   }
 
-  String _diffLine(FirmwareInfoDto fw, BootInfoDto cur) {
+  String _diffLine(BootInfoDto cur) {
     final target = _slot(targetSlot ?? cur.targetSlot);
-    if (fw.isPackage) {
-      return 'A/B 双镜像自动选择 · DFU 目标 $target · 当前运行 ${_slot(cur.runningSlot)}';
-    }
-    final delta = fw.version.toInt() - cur.version.toInt();
-    final version = delta == 0
-        ? '版本相同'
-        : (delta > 0 ? '版本 +$delta' : '版本 $delta');
-    final match = fw.slot == (targetSlot ?? cur.targetSlot);
-    return '$version · ${match ? '槽位匹配目标' : '槽位与目标不匹配'} $target';
+    return 'A/B 双镜像自动选择 · DFU 目标 $target · 当前运行 ${_slot(cur.runningSlot)}';
   }
 }
 
@@ -2452,8 +2457,12 @@ class _HostDfuPageState extends State<HostDfuPage> {
     final info = await widget.state.inspectFirmware(path);
     if (!mounted || id != _inspection || path != _path.text.trim()) return;
     setState(() => _firmwareInfo = info);
-    if (info != null && !info.valid) {
-      _append('[ERR] image rejected: ${info.error}');
+    if (info != null && !isCompleteOta(info)) {
+      _append(
+        info.valid
+            ? '[ERR] 请选择 A/B 版本一致的 .ota'
+            : '[ERR] image rejected: ${info.error}',
+      );
     }
   }
 
@@ -2466,8 +2475,12 @@ class _HostDfuPageState extends State<HostDfuPage> {
       await widget.state.refreshBootInfo();
       if (!mounted) return;
       setState(() {
-        _serial =
-            _selected ?? (_devices.length == 1 ? _devices.single.serial : null);
+        // The filtered list may contain only one unique serial on a multi-board
+        // bus. Never silently retarget the previous selection after a refresh.
+        _serial ??= selectUsbSerial(
+          widget.state.dfuDevices.map((d) => d.serial),
+          null,
+        );
         _status =
             widget.state.bootCheck ??
             (_devices.isEmpty
@@ -2599,12 +2612,8 @@ class _HostDfuPageState extends State<HostDfuPage> {
         widget.state.connected) {
       return;
     }
-    final version = target == 0 ? info.slotAVersion : info.slotBVersion;
-    if (!path.toLowerCase().endsWith('.ota') ||
-        !info.isPackage ||
-        version == null ||
-        info.slotAVersion != info.slotBVersion ||
-        version != info.packageVersion) {
+    final version = info.packageVersion;
+    if (path != info.path || !isCompleteOta(info)) {
       showGuiToast(
         context,
         '请选择与设备匹配的完整 .ota 升级包，不要选择 Bootloader 或单槽镜像。',

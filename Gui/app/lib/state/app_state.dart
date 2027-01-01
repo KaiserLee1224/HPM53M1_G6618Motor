@@ -644,6 +644,7 @@ $estimate
     try {
       usbDevices = await frb.usbDevices();
     } catch (e) {
+      usbDevices = [];
       _recordFailure(e);
     }
     loadingUsbDevices = false;
