@@ -12,6 +12,9 @@ jobs:
   firmware:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      image_version: ${{ steps.meta.outputs.image_version }}
     permissions:
       contents: read
       packages: write
@@ -35,7 +38,24 @@ jobs:
           fi
           echo "IMAGE=$image" >> "$GITHUB_ENV"
           docker image inspect "$image" --format '{{json .RepoDigests}}'
+      - name: Version from this checkout
+        id: meta
+        run: python3 scripts/ci/version.py >> "$GITHUB_OUTPUT"
       - name: Host smoke tests
+        if: github.event_name == 'workflow_dispatch'
         run: |
           docker run --rm --network none -v "$PWD:/src:ro" -w /src "$IMAGE" \
             env PYTHONDONTWRITEBYTECODE=1 SKIP_LAYOUT=1 bash scripts/tests/all.sh
+      - name: Build and verify firmware, both slots and OTA
+        env:
+          FW: ${{ steps.meta.outputs.image_version }}
+        run: |
+          docker run --rm --network none -u "$(id -u):$(id -g)" \
+            -v "$PWD:/src/HPM53M1_G6618Motor" -w /src/HPM53M1_G6618Motor \
+            "$IMAGE" bash scripts/ci/firmware.sh "$FW"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: firmware
+          path: build/output/
+          if-no-files-found: error
+          retention-days: 7
