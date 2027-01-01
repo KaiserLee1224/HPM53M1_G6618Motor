@@ -1,0 +1,18 @@
+## G6618 / Alice Dynamic v{release} · fw{image}
+
+本版为台架测试候选，未完成带功率实机、USB/CAN 联调和 OTA 断电验收。
+
+> **控制端必须同步升级。** MIT 前馈量程已由 ±10 调整为 ±200 N·m，旧给定可能被放大 20 倍。默认通信失联只告警，电机可能保持原目标。请使用独立急停。
+
+### 选择下载
+- Windows x64：完整解压 Windows ZIP，运行 `g6618_gui.exe`。
+- Linux x64：完整解压 Linux tar.gz，运行 `./Alice_Dynamic --check` 后启动 `./Alice_Dynamic`。构建基线 Ubuntu 22.04，需要 GTK 3、libudev 和桌面图形环境。
+- 已有兼容 A/B 引导：使用单独的 .ota；两个主机包内置同一份 OTA。
+- 开发维护：Firmware ZIP 含 Bootloader、独立镜像、双槽镜像、FLASHING.txt 和协议文档。不同地址的镜像不可互换。
+- 校验清单：SHA256SUMS.txt。升级前先停机，备份参数、标定和旧固件。
+
+### 主要内容
+- 三环 PID 统一管理，支持 CAN 与 USB 参数读写。
+- 启动自检、最低保护策略、双 NTC 诊断、运动控制权与上位机保护统计。
+
+[对应源码](https://github.com/KaiserLee1224/HPM53M1_G6618Motor/tree/{source}) · [CAN 协议](https://github.com/KaiserLee1224/HPM53M1_G6618Motor/blob/{source}/docs/can-protocol_v0.1.1.md) · [台架清单](https://github.com/KaiserLee1224/HPM53M1_G6618Motor/blob/{source}/docs/protection-minimal.md)

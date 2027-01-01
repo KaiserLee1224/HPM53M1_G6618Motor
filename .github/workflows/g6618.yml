@@ -2,8 +2,14 @@ name: G6618
 on:
   push:
     branches: [main, codex/cicd-0.3.24]
-    paths-ignore: ['docs/**', '**/*.md']
+    tags: ['v[0-9]*']
+    paths-ignore: ['docs/**', 'README.md', '.github/hpm/**']
   workflow_dispatch:
+    inputs:
+      draft:
+        description: 'Create an unpublished Release draft after verification'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,27 +23,27 @@ jobs:
       image_version: ${{ steps.meta.outputs.image_version }}
     permissions:
       contents: read
-      packages: write
+      packages: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Get or build the pinned toolchain
+      - name: Pull the reviewed SDK image by digest
         env:
           GH_TOKEN: ${{ github.token }}
           SDK_KEY: ${{ hashFiles('.github/hpm/**') }}
         run: |
           set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/g6618-hpm:$SDK_KEY"
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if ! docker pull "$image"; then
-            docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-              -t "$image" .github/hpm
-            docker push "$image"
+          read -r key digest < .github/hpm.lock
+          if [[ "$SDK_KEY" != "$key" || ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Review the HPM toolchain job and update .github/hpm.lock"
+            exit 1
           fi
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/g6618-hpm@$digest"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$image"
           echo "IMAGE=$image" >> "$GITHUB_ENV"
-          docker image inspect "$image" --format '{{json .RepoDigests}}'
       - name: Version from this checkout
         id: meta
         run: python3 scripts/ci/version.py >> "$GITHUB_OUTPUT"
@@ -62,6 +68,7 @@ jobs:
 
   desktop:
     needs: firmware
+    if: github.event_name == 'workflow_dispatch' || github.ref != 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -115,3 +122,58 @@ jobs:
             build/desktop/*.zip
           if-no-files-found: error
           retention-days: 7
+
+  draft:
+    name: Verify all assets and save a draft
+    needs: [firmware, desktop]
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.draft) ||
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.ref == 'refs/heads/codex/cicd-0.3.24' &&
+       startsWith(github.event.head_commit.message, 'release(draft):'))
+    concurrency: draft-${{ needs.firmware.outputs.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.firmware.outputs.version }}
+      FW: ${{ needs.firmware.outputs.image_version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: build/incoming
+      - name: Check version, desktop packages and all OTA copies
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+            echo "::error::Tag and checked-out version disagree"
+            exit 1
+          fi
+          python3 scripts/ci/collect.py
+          (cd build/assets && sha256sum -c SHA256SUMS.txt)
+      - name: Create a new draft only; never edit, delete or publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null; then
+            test "$(git rev-list -1 "$tag")" = "$GITHUB_SHA"
+          fi
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -Fxq "$tag" <<< "$existing"; then
+            echo "::error::Draft or release already exists: $tag. No overwrite."
+            exit 1
+          fi
+          gh release create "$tag" --draft --prerelease --target "$GITHUB_SHA" \
+            --title "G6618 / Alice Dynamic $tag · fw$FW" \
+            --notes-file build/notes.md build/assets/*
+          gh api "repos/$GITHUB_REPOSITORY/releases" \
+            --jq ".[] | select(.tag_name == \"$tag\" and .draft == true and (.assets | length) == 5) | .html_url" \
+            | tee "$RUNNER_TEMP/draft-url"
+          test -s "$RUNNER_TEMP/draft-url"
+          echo "Draft: $(cat "$RUNNER_TEMP/draft-url")" >> "$GITHUB_STEP_SUMMARY"
