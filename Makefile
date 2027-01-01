@@ -14,7 +14,6 @@ BOOTLOADER_BUILD_DIR := $(BUILD_ROOT)/bootloader
 SLOT_ACTIVE_BUILD_DIR := $(BUILD_ROOT)/slot-active
 SLOT_BACKUP_BUILD_DIR := $(BUILD_ROOT)/slot-backup
 OUTPUT_DIR := $(BUILD_ROOT)/output
-OTA_OUTPUT_DIR := $(OUTPUT_DIR)/ota
 # 主程序（旧整体镜像）CMake 构建树；保留 BUILD_DIR 名称供既有目标复用
 BUILD_DIR := $(APP_BUILD_DIR)
 PROJECT_NAME ?= $(notdir $(ROOT_DIR))
@@ -124,7 +123,7 @@ CMAKE_ARGS := \
 # ============================================================================
 # Phony Targets
 # ============================================================================
-.PHONY: all configure build build-core artifacts artifacts-core flash flash-openocd flash-jlink clean distclean rebuild help list-boards banner bootloader slot-active slot-backup slot-a slot-b ota-package flash-ota flash-info
+.PHONY: all configure build build-core artifacts artifacts-core flash flash-openocd flash-jlink clean distclean rebuild help list-boards banner bootloader ota-package flash-info
 
 all: artifacts
 
@@ -215,28 +214,24 @@ $(OUTPUT_DIR):
 flash-info: | $(OUTPUT_DIR)
 	$(file >$(OUTPUT_DIR)/FLASHING.txt,G6618 flash artifacts (build/output))
 	$(file >>$(OUTPUT_DIR)/FLASHING.txt,)
-	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  legacy full image : HPM53M1_G6618Motor.elf/.bin  @ $(JLINK_FLASH_ADDR))
+	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  standalone debug  : HPM53M1_G6618Motor.elf/.bin  @ $(JLINK_FLASH_ADDR))
 	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  bootloader        : bootloader.elf/.bin          @ $(JLINK_FLASH_ADDR))
-	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  slot ACTIVE       : slot_active.elf/.bin         @ 0x80020000)
-	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  slot BACKUP       : slot_backup.elf/.bin         @ 0x8008F000)
-	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  OTA package       : ota/{bootloader,slot_active,slot_backup,manifest.json})
-	$(file >>$(OUTPUT_DIR)/FLASHING.txt,)
-	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  slot_x.elf has 64B image header; Ozone/J-Link can load it directly.)
-	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  For raw .bin use the addresses above.)
+	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  OTA update        : g6618_firmware.ota via USB DFU only)
+	$(file >>$(OUTPUT_DIR)/FLASHING.txt,  Standalone ELF replaces the bootloader. Do not flash both.)
 
 # 槽构建：$(1)=slot id，$(2)=build dir，$(3)=槽名（active/backup）
 define build_slot
 	@echo "[SLOT $(3)] configure + build (APP_SLOT_ID=$(1))"
 	cmake --fresh -S $(APP_DIR) -B $(2) $(CMAKE_ARGS) -DAPP_SLOT_ID=$(1)
 	cmake --build $(2) -j
-	cp $(2)/output/demo.elf $(OUTPUT_DIR)/slot_$(3).elf
+	cp $(2)/output/demo.elf $(2)/image.elf
 	$(PYTHON) $(GEN_IMAGE_HEADER) --input $(2)/output/demo.bin \
-		--output $(OUTPUT_DIR)/slot_$(3).bin --slot $(1) --version $(IMAGE_VERSION) \
-		--elf $(OUTPUT_DIR)/slot_$(3).elf
+		--output $(2)/image.bin --slot $(1) --version $(IMAGE_VERSION) \
+		--elf $(2)/image.elf
 endef
 
 bootloader:
-	@mkdir -p $(OUTPUT_DIR) $(OTA_OUTPUT_DIR)
+	@mkdir -p $(OUTPUT_DIR)
 	@echo "[BOOTLOADER] configure + build"
 	cmake --fresh -S $(ROOT_DIR)/bootloader -B $(BOOTLOADER_BUILD_DIR) $(CMAKE_ARGS)
 	cmake --build $(BOOTLOADER_BUILD_DIR) -j
@@ -244,50 +239,15 @@ bootloader:
 	cp $(BOOTLOADER_BUILD_DIR)/output/demo.elf $(OUTPUT_DIR)/bootloader.elf
 	@ls -l $(OUTPUT_DIR)/bootloader.elf $(OUTPUT_DIR)/bootloader.bin
 
-slot-active:
-	@mkdir -p $(OUTPUT_DIR) $(OTA_OUTPUT_DIR)
+# 链接地址不同，两个载荷仅在各自的构建目录中生成，不单独导出。
+ota-package: bootloader flash-info
 	$(call build_slot,0,$(SLOT_ACTIVE_BUILD_DIR),active)
-
-slot-backup:
-	@mkdir -p $(OUTPUT_DIR) $(OTA_OUTPUT_DIR)
 	$(call build_slot,1,$(SLOT_BACKUP_BUILD_DIR),backup)
-
-# 旧目标名兼容（deprecated）：等价于 slot-active / slot-backup
-slot-a: slot-active
-slot-b: slot-backup
-
-# 单一用户升级产物：包含 A/B 两个槽 payload，主机按 DFU 目标槽自动选择
-firmware-package: slot-active slot-backup
-	$(PYTHON) $(ROOT_DIR)/scripts/gen_firmware_package.py 		--active $(OUTPUT_DIR)/slot_active.bin 		--backup $(OUTPUT_DIR)/slot_backup.bin 		--output $(OUTPUT_DIR)/g6618_firmware.ota
-
-# 发布包：bootloader + 两个槽镜像 + manifest（清空后按顺序重建 manifest）
-ota-package: bootloader slot-active slot-backup flash-info firmware-package
-	@rm -f $(OTA_OUTPUT_DIR)/manifest.json
-	@rm -f $(OUTPUT_DIR)/slot_a.bin $(OUTPUT_DIR)/slot_b.bin \
-		$(OUTPUT_DIR)/slot_a.elf $(OUTPUT_DIR)/slot_b.elf \
-		$(OTA_OUTPUT_DIR)/slot_a.bin $(OTA_OUTPUT_DIR)/slot_b.bin
-	$(PYTHON) $(GEN_IMAGE_HEADER) --verify-existing --input $(OUTPUT_DIR)/slot_active.bin \
-		--slot 0 --manifest $(OTA_OUTPUT_DIR)/manifest.json
-	$(PYTHON) $(GEN_IMAGE_HEADER) --verify-existing --input $(OUTPUT_DIR)/slot_backup.bin \
-		--slot 1 --manifest $(OTA_OUTPUT_DIR)/manifest.json
-	@cp $(OUTPUT_DIR)/bootloader.bin $(OUTPUT_DIR)/slot_active.bin $(OUTPUT_DIR)/slot_backup.bin $(OTA_OUTPUT_DIR)/
-	@echo ""
-	@echo "[OTA] package ready: $(OTA_OUTPUT_DIR)"
-	@ls -l $(OTA_OUTPUT_DIR)
-
-# 首次落地：J-Link 整片擦除后烧 bootloader + slot ACTIVE（参数/齿槽表一并清空）
-flash-ota: ota-package
-	@echo "[FLASH-OTA] J-Link: erase + bootloader@$(JLINK_FLASH_ADDR) + slot ACTIVE@0x80020000"
-	@echo "WARN: 整片擦除会清空参数区与齿槽表（需重新 cal / param 配置）"
-	@echo "device $(JLINK_DEVICE)" > /tmp/jlink_flash_ota.jlink
-	@echo "if $(JLINK_IF)" >> /tmp/jlink_flash_ota.jlink
-	@echo "speed $(JLINK_SPEED)" >> /tmp/jlink_flash_ota.jlink
-	@echo "erase" >> /tmp/jlink_flash_ota.jlink
-	@echo "loadfile $(OUTPUT_DIR)/bootloader.bin $(JLINK_FLASH_ADDR)" >> /tmp/jlink_flash_ota.jlink
-	@echo "loadfile $(OUTPUT_DIR)/slot_active.bin 0x80020000" >> /tmp/jlink_flash_ota.jlink
-	@echo "r" >> /tmp/jlink_flash_ota.jlink
-	@echo "q" >> /tmp/jlink_flash_ota.jlink
-	JLinkExe /tmp/jlink_flash_ota.jlink
+	$(PYTHON) $(ROOT_DIR)/scripts/gen_firmware_package.py \
+		--active $(SLOT_ACTIVE_BUILD_DIR)/image.bin \
+		--backup $(SLOT_BACKUP_BUILD_DIR)/image.bin \
+		--output $(OUTPUT_DIR)/g6618_firmware.ota
+	$(PYTHON) $(ROOT_DIR)/scripts/verify_host_firmware.py $(OUTPUT_DIR) --version $(IMAGE_VERSION)
 
 # ============================================================================
 # Clean Targets
@@ -335,10 +295,7 @@ help:
 	@echo ""
 	@echo "OTA Targets:"
 	@echo "  bootloader    Build DFU bootloader (build/output/bootloader.bin)"
-	@echo "  slot-active   Build ACTIVE slot image (build/output/slot_active.bin)"
-	@echo "  slot-backup   Build BACKUP slot image (build/output/slot_backup.bin)"
-	@echo "  ota-package   Build all + build/output/ota/manifest.json"
-	@echo "  flash-ota     J-Link erase + bootloader + ACTIVE slot (wipes params)"
+	@echo "  ota-package   Build bootloader + build/output/g6618_firmware.ota (USB DFU)"
 	@echo ""
 	@echo "Options:"
 	@echo "  BOARD=<name>             Board name (default: hpm5301evklite_board)"

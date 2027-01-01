@@ -1,34 +1,41 @@
-"""Check the host updater package against one complete make artifacts export."""
+"""Check the host updater package directly, without a sidecar manifest or loose images."""
 import argparse
 import hashlib
 import json
+import struct
 from pathlib import Path
 
-from gen_firmware_package import build_package
+from gen_firmware_package import ENTRY_SIZE, HEADER_SIZE, build_package
 from gen_image_header import verify_image
 
 
-def verify_export(root: Path, expected: int | None = None) -> dict:
-    manifest = json.loads((root / "ota/manifest.json").read_text(encoding="utf-8"))
-    version = manifest["version"]
-    if manifest["format"] != 1 or (expected is not None and version != expected):
-        raise ValueError(f"unexpected firmware manifest: v{version}, expected {expected}")
+def verify_package(ota: bytes, expected: int | None = None) -> dict:
+    """Reconstruct the canonical GOTA after checking each embedded image."""
+    if len(ota) < HEADER_SIZE:
+        raise ValueError("truncated OTA header")
+    version = struct.unpack_from("<I", ota, 8)[0]
+    if expected is not None and version != expected:
+        raise ValueError(f"unexpected firmware: fw{version}, expected fw{expected}")
     images = []
-    for slot, name in enumerate(("active", "backup")):
-        path = root / f"slot_{name}.bin"
-        data = path.read_bytes()
+    for slot in range(2):
+        entry = 0x20 + slot * ENTRY_SIZE
+        size, _, offset = struct.unpack_from("<III", ota, entry + 8)
+        if offset < HEADER_SIZE or offset + size > len(ota):
+            raise ValueError(f"invalid OTA bounds for slot {slot}")
+        data = ota[offset:offset + size]
         info = verify_image(data, expected_slot=slot)
-        entry = manifest["slots"][name]
-        if (entry["version"] != version or info["version"] != version
-                or entry["image_size"] != info["image_size"]
-                or any(int(entry[k], 0) != info[k] for k in ("image_crc32", "load_addr", "entry"))
-                or (root / "ota" / path.name).read_bytes() != data):
-            raise ValueError(f"manifest or slot copy differs: {path.name}")
+        if info["version"] != version:
+            raise ValueError(f"unexpected version in slot {slot}")
         images.append(data)
-    ota = (root / "g6618_firmware.ota").read_bytes()
+    # Checks magic, format, count, offsets, full-image CRCs, padding and total size.
     if build_package(*images) != ota:
-        raise ValueError("OTA differs from verified slot images; run make artifacts ota-package")
+        raise ValueError("OTA differs from canonical package")
     return {"version": version, "sha256": hashlib.sha256(ota).hexdigest(), "bytes": len(ota)}
+
+
+def verify_export(root: Path, expected: int | None = None) -> dict:
+    path = root / "g6618_firmware.ota" if root.is_dir() else root
+    return verify_package(path.read_bytes(), expected)
 
 
 if __name__ == "__main__":

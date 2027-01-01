@@ -6,6 +6,29 @@ from unittest.mock import patch
 
 import collect
 import version
+from gen_firmware_package import build_package
+from gen_image_header import build_image
+from verify_host_firmware import verify_package
+
+
+class TestSingleOTA(unittest.TestCase):
+    def test_package_and_corruption(self):
+        active = build_image(bytes(64) + b"first", 0, 351)
+        backup = build_image(bytes(64) + b"second", 1, 351)
+        ota = build_package(active, backup)
+        self.assertEqual(verify_package(ota, 351)["version"], 351)
+        with self.assertRaises(ValueError):
+            verify_package(ota, 350)
+        with self.assertRaises(ValueError):
+            verify_package(build_package(build_image(bytes(65), 0, 350), backup))
+        for bad in (ota[:92], ota[:-1], ota + b"!", b"BAD!" + ota[4:]):
+            with self.assertRaises(ValueError):
+                verify_package(bad)
+        for index in (44, 48, 96 + 64, len(ota) - 1):
+            damaged = bytearray(ota)
+            damaged[index] ^= 1
+            with self.assertRaises(ValueError):
+                verify_package(bytes(damaged))
 
 
 class TestVersion(unittest.TestCase):

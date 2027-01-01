@@ -71,16 +71,7 @@ if ($Publish) {
     $dist = Join-Path $stage 'windows'
     $firmware = Join-Path $stage 'firmware'
     New-Item -ItemType Directory -Path $stage,$dist,$firmware | Out-Null
-    New-Item -ItemType Directory -Path (Join-Path $firmware 'ota') | Out-Null
-    $files = @(
-        'HPM53M1_G6618Motor.elf','HPM53M1_G6618Motor.bin','FLASHING.txt',
-        'bootloader.bin','bootloader.elf','slot_active.bin','slot_active.elf',
-        'slot_backup.bin','slot_backup.elf','g6618_firmware.ota',
-        'ota\bootloader.bin','ota\slot_active.bin','ota\slot_backup.bin','ota\manifest.json'
-    )
-    foreach ($extra in 'HPM53M1_G6618Motor.asm','HPM53M1_G6618Motor.map') {
-        if (Test-Path -LiteralPath (Join-Path $export $extra)) { $files += $extra }
-    }
+    $files = @('HPM53M1_G6618Motor.elf','bootloader.bin','g6618_firmware.ota')
     foreach ($file in $files) {
         Copy-Item -LiteralPath (Join-Path $export $file) -Destination (Join-Path $firmware $file)
     }

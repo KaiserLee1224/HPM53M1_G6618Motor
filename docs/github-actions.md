@@ -15,7 +15,7 @@
 - 由 .github/hpm/Dockerfile 固定 Linux 工具链（riscv-collab 2026.02.13，GCC 15.2.0）与 HPM SDK v1.12.1 的上游提交。包含本机 FreeRTOS PLIC 边界检查、trap 诊断、向量表末端三处补丁，逐文件核对 SHA-256。与 Windows 本机 GCC 13.2.0 不同，不能认定固件字节相同。
 - 镜像只在 .github/hpm/ 或 toolchain.yml 改动或手动启动 HPM toolchain 时重新构建。审阅其 Summary 的两列内容，确认 SDK 变更及日志后复制到 .github/hpm.lock 提交；第一列为目录内容哈希，第二列为 GHCR 镜像 digest。常规工作流仅读取该摘要，不用 latest；不要删除正在使用的镜像。
 - 两端使用 Flutter 3.47.9、Rust 1.99.1 和各自的锁文件。Linux 采用 Ubuntu 22.04 x64；本地已有相同工具链时可在根目录执行 `bash Gui/scripts/package_linux.sh "$(git rev-list --count HEAD)"`，此前应在 Gui/app 执行 flutter pub get --enforce-lockfile 并已生成 build/output。Windows 使用 Gui/scripts/package_windows.ps1。
-- Windows 和 Linux 只下载同次运行的 firmware，不使用提交前的 build/ 或历史 releases/。草稿校验 ZIP、tar.gz、YAML、内置 OTA、A/B 槽和版本，附完整固件、独立 OTA、两端上位机和 SHA256SUMS.txt。说明模板见 scripts/ci/notes.md。工作流不接触硬件、不烧录。
+- Windows 和 Linux 只下载同次运行的 firmware，不使用提交前的 build/ 或历史 releases/。草稿校验 ZIP、tar.gz、YAML、内置 OTA、A/B 槽和版本，直接附版本化 CAN 协议、Bootloader BIN、单文件 OTA、独立调试 ELF、两端上位机和 SHA256SUMS.txt，共 7 项，不再附固件 ZIP。说明模板见 scripts/ci/notes.md。工作流不接触硬件、不烧录。
 
 ## GitHub 权限及验收
 

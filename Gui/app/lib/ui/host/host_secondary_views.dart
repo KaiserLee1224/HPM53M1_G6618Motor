@@ -2436,7 +2436,7 @@ class _HostDfuPageState extends State<HostDfuPage> {
   Future<void> _pickFirmware() async {
     const group = XTypeGroup(
       label: 'G6618 firmware',
-      extensions: <String>['ota', 'bin'],
+      extensions: <String>['ota'],
     );
     final file = await openFile(acceptedTypeGroups: <XTypeGroup>[group]);
     if (file == null || !mounted || _pending || _busy) return;
@@ -2599,14 +2599,15 @@ class _HostDfuPageState extends State<HostDfuPage> {
         widget.state.connected) {
       return;
     }
-    final version = info.isPackage
-        ? (target == 0 ? info.slotAVersion : info.slotBVersion)
-        : info.version;
-    if (version == null || (!info.isPackage && info.slot != target)) {
-      final want = target == 0 ? 'slot_active.bin' : 'slot_backup.bin';
+    final version = target == 0 ? info.slotAVersion : info.slotBVersion;
+    if (!path.toLowerCase().endsWith('.ota') ||
+        !info.isPackage ||
+        version == null ||
+        info.slotAVersion != info.slotBVersion ||
+        version != info.packageVersion) {
       showGuiToast(
         context,
-        '镜像槽位 ${info.slot == 0 ? 'A' : 'B'} 与 DFU 目标 ${target == 0 ? 'A' : 'B'} 不匹配，请选择 $want',
+        '请选择与设备匹配的完整 .ota 升级包，不要选择 Bootloader 或单槽镜像。',
         tone: ToastTone.error,
       );
       return;

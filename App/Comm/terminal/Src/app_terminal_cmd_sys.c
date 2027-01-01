@@ -279,7 +279,7 @@ static int cmd_dfu(int argc, char** argv) {
     }
 
     if (!app_boot_is_slot_build()) {
-        csh_printf(csh, "boot: legacy image (no active/backup slot; flash-ota not installed)\r\n");
+        csh_printf(csh, "boot: standalone image (no bootloader; USB OTA unavailable)\r\n");
         return 0;
     }
     if (app_boot_get_status(&st) != 0) {

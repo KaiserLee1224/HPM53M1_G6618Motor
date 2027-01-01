@@ -1,11 +1,12 @@
 """Cross-check the three GitHub artifacts before assembling any draft assets."""
 import hashlib
-import json
+import re
 import shutil
 import sys
 import tarfile
 import zipfile
 from pathlib import Path
+from urllib.parse import urljoin
 
 from version import git, version
 
@@ -74,19 +75,20 @@ def main():
     for archive in [windows, linux]:
         shutil.copyfile(archive, output / archive.name)
     (output / f"{device}.ota").write_bytes(ota)
-    with zipfile.ZipFile(output / f"{device}_Firmware.zip", "x", zipfile.ZIP_DEFLATED) as bundle:
-        for stem in ["HPM53M1_G6618Motor", "bootloader", "slot_active", "slot_backup"]:
-            for ext in ["elf", "bin"]:
-                item = f"{stem}.{ext}"
-                if (fw / item).stat().st_size == 0:
-                    raise ValueError(item)
-                bundle.write(fw / item, item)
-        for item in ["g6618_firmware.ota", "FLASHING.txt", "ota/manifest.json",
-                     "ota/bootloader.bin", "ota/slot_active.bin", "ota/slot_backup.bin"]:
-            bundle.write(fw / item, item)
-        for doc in ["can-protocol_v0.1.1.md", "protection-minimal.md"]:
-            bundle.write(Path("docs") / doc, f"docs/{doc}")
-        bundle.writestr("BUILD.json", json.dumps(dict(software=release, source=source, ota=checked), indent=2))
+    boot = fw / "bootloader.bin"
+    debug = fw / "HPM53M1_G6618Motor.elf"
+    elf = debug.read_bytes()
+    if not boot.stat().st_size or not elf.startswith(b"\x7fELF") or not all(
+            section in elf for section in (b".debug_info", b".debug_line", b".symtab")):
+        raise ValueError("Missing bootloader or standalone ELF debug sections")
+    shutil.copyfile(boot, output / f"G6618_Bootloader_{prefix}.bin")
+    shutil.copyfile(debug, output / f"G6618_HPM53M1_Standalone_Debug_{prefix}.elf")
+
+    # Asset downloads have no sibling repository files. Pin relative links to this build.
+    doc = Path("docs/can-protocol_v0.1.1.md").read_text(encoding="utf-8")
+    base = f"https://github.com/KaiserLee1224/HPM53M1_G6618Motor/blob/{source}/docs/"
+    doc = re.sub(r"\]\((?!#)([^)\s]+)\)", lambda m: f"]({urljoin(base, m[1])})", doc)
+    (output / f"G6618_CAN_Protocol_{prefix}.md").write_text(doc, encoding="utf-8")
     lines = "".join(f"{digest(p)}  {p.name}\n" for p in sorted(output.iterdir()))
     (output / "SHA256SUMS.txt").write_text(lines, encoding="ascii")
     print(lines)

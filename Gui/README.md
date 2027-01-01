@@ -115,7 +115,7 @@ make PYTHON=python3 ota-package
 build/output/g6618_firmware.ota
 ```
 
-`slot_active.bin` / `slot_backup.bin` 仅是该包内部的构建中间件。
+上位机仅接受完整 .ota，按 DFU 报告的目标自动选槽。不要选择 Bootloader BIN 或独立调试 ELF。
 
 ## 构建与测试
 

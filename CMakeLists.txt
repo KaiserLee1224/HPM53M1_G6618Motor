@@ -58,6 +58,10 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
         Driver/hpm_impl/drv_gpio.c Driver/hpm_impl/drv_flash.c
         APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-fkeep-static-functions>")
 endif()
+# Standalone debugger ELF: keep source/line info without changing release optimization.
+if(NOT DEFINED APP_SLOT_ID AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    sdk_compile_options("$<$<CONFIG:Release>:-g2>")
+endif()
 if(G6618_RELEASE_OPT)
     sdk_compile_options("$<$<CONFIG:Release>:${G6618_RELEASE_OPT}>")
 endif()

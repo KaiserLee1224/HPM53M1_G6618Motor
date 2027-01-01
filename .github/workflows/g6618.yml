@@ -64,7 +64,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: firmware
-          path: build/output/
+          path: |
+            build/output/bootloader.bin
+            build/output/g6618_firmware.ota
+            build/output/HPM53M1_G6618Motor.elf
           if-no-files-found: error
           retention-days: 7
 
@@ -176,7 +179,7 @@ jobs:
             --title "G6618 / Alice Dynamic $tag · fw$FW" \
             --notes-file build/notes.md build/assets/*
           gh api "repos/$GITHUB_REPOSITORY/releases" \
-            --jq ".[] | select(.tag_name == \"$tag\" and .draft == true and (.assets | length) == 5) | .html_url" \
+            --jq ".[] | select(.tag_name == \"$tag\" and .draft == true and (.assets | length) == 7) | .html_url" \
             | tee "$RUNNER_TEMP/draft-url"
           test -s "$RUNNER_TEMP/draft-url"
           echo "Draft: $(cat "$RUNNER_TEMP/draft-url")" >> "$GITHUB_STEP_SUMMARY"
