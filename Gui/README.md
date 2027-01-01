@@ -33,7 +33,7 @@ G6618Motor 上位机软件（产品名 **Gui**）：面向电机控制板的参�
   - 用户升级产物为 `g6618_firmware.ota`（归档后位于 `releases/v<版本>/firmware/`），包内同时含 A/B linked payload，主机按真实 DFU 目标槽自动选择；
   - 自动枚举 `34B7:6619` DFU 设备，并读取接口字符串中的真实目标槽 `G6618 DFU (A/B)`；
   - 「进入 DFU」可指定滚动更新目标或保留备份的原地更新目标；
-  - 使用 Windows 文件选择器选 `.ota`/`.bin`，本地校验包目录、64B 镜像头、CRC32；
+  - Windows 和 Linux 文件选择器仅选择 `.ota`；写入前校验包目录、双槽版本、64B 镜像头和 CRC32；
   - 自动读取 `BOOT_INFO`，显示 A/B 槽版本、当前 active/target/版本，并与选中包做差异对比；
   - 刷写过程显示逐块百分比、block 和字节进度条；
   - 支持设置下次启动活动槽 A/B 并重启，用于在两个已安装版本之间切换。
@@ -115,7 +115,7 @@ make PYTHON=python3 ota-package
 build/output/g6618_firmware.ota
 ```
 
-上位机仅接受完整 .ota，按 DFU 报告的目标自动选槽。不要选择 Bootloader BIN 或独立调试 ELF。
+上位机仅接受完整 `.ota`，按 DFU 报告的目标自动选槽。不要选择 Bootloader BIN 或独立调试 ELF。
 
 ## 构建与测试
 

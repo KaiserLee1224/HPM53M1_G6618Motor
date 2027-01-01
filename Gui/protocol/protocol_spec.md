@@ -807,7 +807,7 @@ v1.5 起 `caps = PARAM_WRITE | CONTROL | STREAM = 0x00000007`。
 
 **语义**：
 
-- 主机在发起升级前读取本命令；v1.9 起推荐发送单一 `g6618_firmware.ota` 包，
+- 主机在发起升级前读取本命令；fw351 起上位机只接收完整的 `.ota` 文件（内置文件名 `g6618_firmware.ota`），
   包内同时包含 A/B payload，主机按 DFU 目标槽自动选择。
 - bootloader 在首个下载块校验镜像头和目标槽，manifest 阶段复检镜像头及 payload CRC；不匹配返回 `DFU_STATUS_ERR_FIRMWARE`。
 - 旧固件对 `0x0E` 返回 `BAD_CMD`；主机应据此认为设备不支持 OTA。
@@ -817,7 +817,7 @@ v1.5 起 `caps = PARAM_WRITE | CONTROL | STREAM = 0x00000007`。
 - **联锁**：FOC 必须 `OFF` 且无停机挂起，否则 `LOCKED`；`value` 忽略。
 - 固件尝试应答 `OK`，并启动 50 个服务周期（约 50 ms）的倒计时，再请求自动目标 DFU 并复位。**超时不等于成功**，必须核对设备是否重新枚举到 DFU。
 - 复位后 bootloader 以 **PID `0x6619`** 枚举 DFU（VID `0x34B7`，序列号不变）；
-  用 `dfu-util -a 0 -D slot_<active|backup>.bin` 下载到 `target_slot`。
+  上位机读取 DFU 接口报告的目标槽，从同一份 `.ota` 提取对应的带头镜像，通过内置 DFU 写入。不要把整个容器直接发送给 Bootloader，也不要手动选择单槽 BIN。
 - manifest 成功后 bootloader 记录 pending 并复位；应用在约 2000 个 1 kHz 服务周期后开始确认，失败间隔约 1 s 再试，最多 3 次。待确认镜像已尝试启动 3 次仍未确认时，下次启动走回退路径。
 
 ### 12.3 `MP_CMD_BOOT_CTRL = 0x11`（v1.9：指定启动/DFU 目标槽）
